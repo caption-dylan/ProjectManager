@@ -8,8 +8,6 @@ fi
 xcodebuild -version
 for script in scripts/*.sh Sources/PMCore/Resources/*.sh; do /bin/bash -n "$script"; done
 /usr/bin/plutil -lint ProjectManager.xcodeproj/project.pbxproj
-# Verify geometry against the actual selected macOS SDK before the full build.
-/usr/bin/xcrun --sdk macosx swiftc -typecheck -sdk "$(/usr/bin/xcrun --sdk macosx --show-sdk-path)" Sources/PMCore/WorkspaceWindowZoomLayout.swift
 swift test
 for configuration in Debug Release; do
   xcodebuild -project ProjectManager.xcodeproj -scheme ProjectManager \

@@ -3,74 +3,7 @@ import SwiftUI
 import AppKit
 import Foundation
 import Combine
-import QuartzCore
 import PMCore
-
-/// Main-window title-bar double click. No global event tap or delegate replacement.
-@MainActor struct WorkspaceWindowZoomBridge: NSViewRepresentable {
-  func makeNSView(context: Context) -> WindowView { WindowView(frame: .zero) }
-  func updateNSView(_ nsView: WindowView, context: Context) {}
-  static func dismantleNSView(_ nsView: WindowView, coordinator: ()) { nsView.detach() }
-
-  @MainActor final class WindowView: NSView {
-    private var monitor: Any?
-    private weak var observedWindow: NSWindow?
-    private var layout = WorkspaceWindowZoomLayout()
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      guard observedWindow !== window || monitor == nil else { return }
-      detach()
-      guard let window else { return }
-      observedWindow = window
-      layout = WorkspaceWindowZoomLayout()
-      monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-        guard let self else { return event }
-        return self.handle(event)
-      }
-    }
-    func detach() {
-      if let monitor { NSEvent.removeMonitor(monitor) }
-      monitor = nil
-      observedWindow = nil
-    }
-    private func handle(_ event: NSEvent) -> NSEvent? {
-      guard event.clickCount == 2, let window = observedWindow,
-            event.window === window, window.isKeyWindow, window.isVisible,
-            !window.isMiniaturized, !window.styleMask.contains(.fullScreen),
-            window.styleMask.contains(.resizable), window.attachedSheet == nil,
-            !window.inLiveResize, let screen = window.screen else { return event }
-      let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")?.lowercased()
-      guard action != "minimize", action != "none" else { return event }
-      let point = event.locationInWindow
-      guard point.y >= window.contentLayoutRect.maxY,
-            point.y < window.frame.height, point.x >= 0, point.x < window.frame.width,
-            let frameView = window.contentView?.superview else { return event }
-      // Leave traffic lights and toolbar items to their native handlers.
-      for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-        if let button = window.standardWindowButton(kind), !button.isHiddenOrHasHiddenAncestor,
-           button.bounds.contains(button.convert(point, from: nil)) { return event }
-      }
-      for item in window.toolbar?.visibleItems ?? [] {
-        if let view = item.view, !view.isHiddenOrHasHiddenAncestor,
-           view.bounds.contains(view.convert(point, from: nil)) { return event }
-      }
-      let hitPoint = frameView.superview?.convert(point, from: nil) ?? point
-      var hit = frameView.hitTest(hitPoint)
-      while let view = hit {
-        if view is NSControl || view === window.contentView { return event }
-        hit = view.superview
-      }
-      let defaultFrame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 1050, height: 760))
-      let target = layout.nextFrame(current: window.frame, visible: screen.visibleFrame,
-                                    minimum: window.minSize, maximum: window.maxSize,
-                                    defaultSize: defaultFrame.size)
-      window.setFrame(target, display: true, animate: false)
-      return nil // Prevent a second, competing native zoom.
-    }
-  }
-}
 
 /// Shared desktop design tokens and adaptive neutral action surfaces.
 enum WorkspaceDesign {
