@@ -1,0 +1,13 @@
+V0.4.60 — refresh stability: terminal and import buttons
+
+Core regression (Jenkins mock harness, before final import-button UI-only adjustment): 162 tests, 0 failures, 0 skipped.
+CLI focused tests: 7/7.
+After import-button adjustment:
+- test-terminal-refresh.py: 16/16 structural checks passed.
+- test-configuration-import-ui.py: 17/17 passed.
+- test-dashboard-search.py: 9/9 passed.
+- test-project-hover.py: 14/14 passed.
+- Swift frontend syntax parse arm64/x86_64 macOS 14: passed.
+- Xcode project plutil lint: passed.
+Core unchanged by final import-button UI adjustment. ProjectStore actor serializes scan and import; transaction still revalidates confirmed preview.
+No database migration. Native macOS UI flicker and concurrent interaction require on-device acceptance; Linux syntax and structural checks do not establish native behavior.

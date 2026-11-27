@@ -1,0 +1,55 @@
+Building for debugging...
+[0/6] Write sources
+[3/6] Write swift-version--1BA0962812E73E12.txt
+[5/9] Compiling PMCore Models.swift
+[6/9] Compiling PMCore ProjectStore.swift
+[7/9] Emitting module PMCore
+[9/22] Compiling ProjectManagerApp App.swift
+[10/22] Emitting module ProjectManagerApp
+[11/22] Write Objects.LinkFileList
+[12/22] Linking ProjectManagerApp
+[14/22] Emitting module PMCoreTests
+[15/22] Compiling PMCoreTests CoreTests.swift
+[16/23] /mnt/data/ProjectManager/.build/x86_64-unknown-linux-gnu/debug/ProjectManagerPackageDiscoveredTests.derived/all-discovered-tests.swift
+[17/24] Write sources
+[18/24] Wrapping AST for PMCoreTests for debugging
+[20/27] Compiling ProjectManagerPackageDiscoveredTests PMCoreTests.swift
+[21/27] Emitting module ProjectManagerPackageDiscoveredTests
+[22/27] Compiling ProjectManagerPackageDiscoveredTests all-discovered-tests.swift
+[23/28] /mnt/data/ProjectManager/.build/x86_64-unknown-linux-gnu/debug/ProjectManagerPackageTests.derived/runner.swift
+[24/29] Write sources
+[25/29] Wrapping AST for ProjectManagerPackageDiscoveredTests for debugging
+[27/31] Compiling ProjectManagerPackageTests runner.swift
+[28/31] Emitting module ProjectManagerPackageTests
+[29/31] Write Objects.LinkFileList
+[30/31] Linking ProjectManagerPackageTests.xctest
+Build complete! (2.33s)
+Test Suite 'All tests' started at 2026-11-26 20:32:27.901
+Test Suite 'debug.xctest' started at 2026-11-26 20:32:27.902
+Test Suite 'CoreTests' started at 2026-11-26 20:32:27.902
+Test Case 'CoreTests.testConfigOnlyAndRootChange' started at 2026-11-26 20:32:27.902
+Test Case 'CoreTests.testConfigOnlyAndRootChange' passed (0.014 seconds)
+Test Case 'CoreTests.testImportAndCopy' started at 2026-11-26 20:32:27.916
+Test Case 'CoreTests.testImportAndCopy' passed (0.001 seconds)
+Test Case 'CoreTests.testJenkinsIdentityAndActiveProtection' started at 2026-11-26 20:32:27.917
+Test Case 'CoreTests.testJenkinsIdentityAndActiveProtection' passed (0.012 seconds)
+Test Case 'CoreTests.testOverwriteAndTransaction' started at 2026-11-26 20:32:27.929
+Test Case 'CoreTests.testOverwriteAndTransaction' passed (0.008 seconds)
+Test Case 'CoreTests.testPathTraversalAndSymlink' started at 2026-11-26 20:32:27.937
+Test Case 'CoreTests.testPathTraversalAndSymlink' passed (0.0 seconds)
+Test Case 'CoreTests.testRealLocalGitClone' started at 2026-11-26 20:32:27.938
+Test Case 'CoreTests.testRealLocalGitClone' passed (0.019 seconds)
+Test Case 'CoreTests.testScanConflictExcludeAndPreserve' started at 2026-11-26 20:32:27.956
+Test Case 'CoreTests.testScanConflictExcludeAndPreserve' passed (0.014 seconds)
+Test Case 'CoreTests.testSchemaAndSettings' started at 2026-11-26 20:32:27.970
+Test Case 'CoreTests.testSchemaAndSettings' passed (0.006 seconds)
+Test Suite 'CoreTests' passed at 2026-11-26 20:32:27.977
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.074 (0.074) seconds
+Test Suite 'debug.xctest' passed at 2026-11-26 20:32:27.977
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.074 (0.074) seconds
+Test Suite 'All tests' passed at 2026-11-26 20:32:27.977
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.074 (0.074) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.

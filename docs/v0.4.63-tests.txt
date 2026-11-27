@@ -1,0 +1,9 @@
+V0.4.63 verification (Linux Swift 6.2.1)
+- Explicit CoreGraphics import in geometry source and test when available; Foundation fallback on Linux.
+- Standalone swiftc typecheck of actual geometry source: PASS.
+- Standalone XCTest compiled from actual geometry source and test file: 5/5 PASS.
+- Window bridge/import static checks: 11/11 PASS.
+- macOS arm64/x86_64 frontend syntax parse: PASS (not SDK typechecking).
+- Xcode project plutil: PASS; verify-macos.sh bash syntax: PASS.
+- Full business regression not rerun: only imports, verification script, version and documentation changed; geometry algorithm unchanged.
+- No macOS SDK/runtime in environment: native CoreGraphics compilation and AppKit behavior must be checked on Mac. verify-macos.sh now explicitly typechecks the geometry source against selected macOS SDK before package tests and app builds.

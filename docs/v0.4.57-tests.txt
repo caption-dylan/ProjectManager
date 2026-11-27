@@ -1,0 +1,9 @@
+V0.4.57 — configuration import verification (Linux Swift 6.2.1)
+Full Swift regression via scripts/test-jenkins-mock.py: 153 tests, zero failures, zero skips (includes 6 ConfigurationImportTests).
+Jenkins mock harness: PASS.
+Configuration import UI static checks: 11/11.
+Export/button UI: 11/11; popup close: 12/12; scoped save: 8/8; editor stability: 17/17; editor action bar: 13/13; manual Git binding: 8/8; dashboard search: 9/9.
+Bundle helper simulated checks: 7/7; browser login JS: 11/11.
+Swift frontend syntax parse arm64 / x86_64 macOS14: PASS; project.pbxproj plutil: OK.
+No migration; original export JSON v1 unchanged.
+Limit: no macOS SDK/runtime; native type checking, visual layout, panel and Esc behavior require macOS verification.

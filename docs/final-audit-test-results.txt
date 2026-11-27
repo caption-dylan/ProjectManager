@@ -1,0 +1,134 @@
+[0/1] Planning build
+Building for debugging...
+[0/3] Write swift-version--1BA0962812E73E12.txt
+Build of product 'JenkinsHelper' complete! (0.24s)
+PASS Basic + CSRF + parameters + queue + incremental log + result
+PASS Form Auth + relative action + hidden field + session + no-wait
+PASS no-branch non-parameterized Job: POST /build, no fields
+PASS no-branch parameterized Job: POST /buildWithParameters, ENV only
+PASS exact git_branch=origin/test
+PASS check-login
+PASS queue recovery + queueId matching + log offset + no resubmit
+PASS build-number recovery + no-logs
+PASS cross-origin Location rejected
+PASS same-origin wrong queue path rejected
+[0/1] Planning build
+Building for debugging...
+[0/6] Write sources
+[1/6] Write swift-version--1BA0962812E73E12.txt
+[3/9] Compiling ProjectManagerApp CLILaunch.swift
+[4/9] Compiling ProjectManagerApp Editor.swift
+[5/10] Compiling ProjectManagerApp BuildUI.swift
+[6/10] Compiling ProjectManagerApp App.swift
+[7/10] Compiling ProjectManagerApp BrowserLogin.swift
+[8/10] Emitting module ProjectManagerApp
+[9/10] Compiling ProjectManagerApp PlatformMain.swift
+Build complete! (0.49s)
+Test Suite 'All tests' started at 2026-11-26 22:31:15.123
+Test Suite 'debug.xctest' started at 2026-11-26 22:31:15.125
+Test Suite 'AuditTests' started at 2026-11-26 22:31:15.125
+Test Case 'AuditTests.testParameterIdentityStableAndCodable' started at 2026-11-26 22:31:15.125
+Test Case 'AuditTests.testParameterIdentityStableAndCodable' passed (0.003 seconds)
+Test Case 'AuditTests.testRejectStaleBindingAfterConfigurationChange' started at 2026-11-26 22:31:15.127
+Test Case 'AuditTests.testRejectStaleBindingAfterConfigurationChange' passed (0.02 seconds)
+Test Case 'AuditTests.testWrapperFindsBundledHelperAndEmitsMissingDependency' started at 2026-11-26 22:31:15.148
+Test Case 'AuditTests.testWrapperFindsBundledHelperAndEmitsMissingDependency' passed (0.13 seconds)
+Test Suite 'AuditTests' passed at 2026-11-26 22:31:15.277
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.153 (0.153) seconds
+Test Suite 'CLILaunchTests' started at 2026-11-26 22:31:15.278
+Test Case 'CLILaunchTests.testBranchLaunchAgainstRealGitRemote' started at 2026-11-26 22:31:15.278
+Test Case 'CLILaunchTests.testBranchLaunchAgainstRealGitRemote' passed (1.332 seconds)
+Test Case 'CLILaunchTests.testCommandsAndQuotedDirectory' started at 2026-11-26 22:31:16.610
+Test Case 'CLILaunchTests.testCommandsAndQuotedDirectory' passed (0.054 seconds)
+Test Case 'CLILaunchTests.testGhosttyLaunchArguments' started at 2026-11-26 22:31:16.664
+Test Case 'CLILaunchTests.testGhosttyLaunchArguments' passed (0.001 seconds)
+Test Case 'CLILaunchTests.testMissingConflictAndConfigOnly' started at 2026-11-26 22:31:16.665
+Test Case 'CLILaunchTests.testMissingConflictAndConfigOnly' passed (0.015 seconds)
+Test Case 'CLILaunchTests.testProjectAndRepositoryPaths' started at 2026-11-26 22:31:16.680
+Test Case 'CLILaunchTests.testProjectAndRepositoryPaths' passed (0.009 seconds)
+Test Case 'CLILaunchTests.testSettingsMigrationAndPersistence' started at 2026-11-26 22:31:16.689
+Test Case 'CLILaunchTests.testSettingsMigrationAndPersistence' passed (0.021 seconds)
+Test Suite 'CLILaunchTests' passed at 2026-11-26 22:31:16.710
+	 Executed 6 tests, with 0 failures (0 unexpected) in 1.432 (1.432) seconds
+Test Suite 'CoreTests' started at 2026-11-26 22:31:16.710
+Test Case 'CoreTests.testConfigOnlyAndRootChange' started at 2026-11-26 22:31:16.710
+Test Case 'CoreTests.testConfigOnlyAndRootChange' passed (0.01 seconds)
+Test Case 'CoreTests.testImportAndCopy' started at 2026-11-26 22:31:16.719
+Test Case 'CoreTests.testImportAndCopy' passed (0.015 seconds)
+Test Case 'CoreTests.testJenkinsIdentityAndActiveProtection' started at 2026-11-26 22:31:16.735
+Test Case 'CoreTests.testJenkinsIdentityAndActiveProtection' passed (0.024 seconds)
+Test Case 'CoreTests.testOverwriteAndTransaction' started at 2026-11-26 22:31:16.759
+Test Case 'CoreTests.testOverwriteAndTransaction' passed (0.012 seconds)
+Test Case 'CoreTests.testPathTraversalAndSymlink' started at 2026-11-26 22:31:16.771
+Test Case 'CoreTests.testPathTraversalAndSymlink' passed (0.0 seconds)
+Test Case 'CoreTests.testRealLocalGitClone' started at 2026-11-26 22:31:16.772
+Test Case 'CoreTests.testRealLocalGitClone' passed (0.035 seconds)
+Test Case 'CoreTests.testScanConflictExcludeAndPreserve' started at 2026-11-26 22:31:16.807
+Test Case 'CoreTests.testScanConflictExcludeAndPreserve' passed (0.019 seconds)
+Test Case 'CoreTests.testSchemaAndSettings' started at 2026-11-26 22:31:16.826
+Test Case 'CoreTests.testSchemaAndSettings' passed (0.008 seconds)
+Test Suite 'CoreTests' passed at 2026-11-26 22:31:16.834
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.125 (0.125) seconds
+Test Suite 'JenkinsImportTests' started at 2026-11-26 22:31:16.834
+Test Case 'JenkinsImportTests.testLabeledAndAmbiguousJob' started at 2026-11-26 22:31:16.835
+Test Case 'JenkinsImportTests.testLabeledAndAmbiguousJob' passed (0.105 seconds)
+Test Case 'JenkinsImportTests.testLegacyNoBranchAndMultipleJobs' started at 2026-11-26 22:31:16.939
+Test Case 'JenkinsImportTests.testLegacyNoBranchAndMultipleJobs' passed (0.006 seconds)
+Test Case 'JenkinsImportTests.testPersistAndPreserveExistingJob' started at 2026-11-26 22:31:16.946
+Test Case 'JenkinsImportTests.testPersistAndPreserveExistingJob' passed (0.024 seconds)
+Test Case 'JenkinsImportTests.testPositionalJobAndOriginBranch' started at 2026-11-26 22:31:16.970
+Test Case 'JenkinsImportTests.testPositionalJobAndOriginBranch' passed (0.003 seconds)
+Test Suite 'JenkinsImportTests' passed at 2026-11-26 22:31:16.972
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.138 (0.138) seconds
+Test Suite 'JenkinsTests' started at 2026-11-26 22:31:16.972
+Test Case 'JenkinsTests.testBindingLogAndRecoveryPersistence' started at 2026-11-26 22:31:16.972
+Test Case 'JenkinsTests.testBindingLogAndRecoveryPersistence' passed (0.019 seconds)
+Test Case 'JenkinsTests.testBranchDetectionAndNoBranchArguments' started at 2026-11-26 22:31:16.991
+Test Case 'JenkinsTests.testBranchDetectionAndNoBranchArguments' passed (0.001 seconds)
+Test Case 'JenkinsTests.testBrowserPlans' started at 2026-11-26 22:31:16.992
+Test Case 'JenkinsTests.testBrowserPlans' passed (0.001 seconds)
+Test Case 'JenkinsTests.testFormAndCrossOrigin' started at 2026-11-26 22:31:16.993
+Test Case 'JenkinsTests.testFormAndCrossOrigin' passed (0.001 seconds)
+Test Case 'JenkinsTests.testHistoryRetention' started at 2026-11-26 22:31:16.994
+Test Case 'JenkinsTests.testHistoryRetention' passed (0.204 seconds)
+Test Case 'JenkinsTests.testJSONLineSplitUTF8AndInvalid' started at 2026-11-26 22:31:17.199
+Test Case 'JenkinsTests.testJSONLineSplitUTF8AndInvalid' passed (0.001 seconds)
+Test Case 'JenkinsTests.testMockDiscoveryIfConfigured' started at 2026-11-26 22:31:17.200
+Test Case 'JenkinsTests.testMockDiscoveryIfConfigured' passed (0.368 seconds)
+Test Case 'JenkinsTests.testMockProcessBridge' started at 2026-11-26 22:31:17.568
+Test Case 'JenkinsTests.testMockProcessBridge' passed (0.388 seconds)
+Test Case 'JenkinsTests.testRemoteBranchFormatAndMigration' started at 2026-11-26 22:31:17.957
+Test Case 'JenkinsTests.testRemoteBranchFormatAndMigration' passed (0.016 seconds)
+Test Suite 'JenkinsTests' passed at 2026-11-26 22:31:17.973
+	 Executed 9 tests, with 0 failures (0 unexpected) in 1.0 (1.0) seconds
+Test Suite 'ProjectGridTests' started at 2026-11-26 22:31:17.973
+Test Case 'ProjectGridTests.testAdaptiveColumns' started at 2026-11-26 22:31:17.973
+Test Case 'ProjectGridTests.testAdaptiveColumns' passed (0.0 seconds)
+Test Case 'ProjectGridTests.testGridPreferencePersists' started at 2026-11-26 22:31:17.973
+Test Case 'ProjectGridTests.testGridPreferencePersists' passed (0.014 seconds)
+Test Suite 'ProjectGridTests' passed at 2026-11-26 22:31:17.987
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.014 (0.014) seconds
+Test Suite 'SmartImportTests' started at 2026-11-26 22:31:17.987
+Test Case 'SmartImportTests.testAmbiguityDoesNotLeakCredentialsOrInventType' started at 2026-11-26 22:31:17.987
+Test Case 'SmartImportTests.testAmbiguityDoesNotLeakCredentialsOrInventType' passed (0.003 seconds)
+Test Case 'SmartImportTests.testInlineAndRepeatedSameType' started at 2026-11-26 22:31:17.991
+Test Case 'SmartImportTests.testInlineAndRepeatedSameType' passed (0.005 seconds)
+Test Case 'SmartImportTests.testNoHeadersMixedResources' started at 2026-11-26 22:31:17.996
+Test Case 'SmartImportTests.testNoHeadersMixedResources' passed (0.005 seconds)
+Test Case 'SmartImportTests.testPreserveExistingMetadata' started at 2026-11-26 22:31:18.001
+Test Case 'SmartImportTests.testPreserveExistingMetadata' passed (0.002 seconds)
+Test Case 'SmartImportTests.testURIsAndMultipleInstances' started at 2026-11-26 22:31:18.003
+Test Case 'SmartImportTests.testURIsAndMultipleInstances' passed (0.003 seconds)
+Test Case 'SmartImportTests.testUnorderedLabeledFieldsAndEnvironments' started at 2026-11-26 22:31:18.006
+Test Case 'SmartImportTests.testUnorderedLabeledFieldsAndEnvironments' passed (0.006 seconds)
+Test Suite 'SmartImportTests' passed at 2026-11-26 22:31:18.012
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.025 (0.025) seconds
+Test Suite 'debug.xctest' passed at 2026-11-26 22:31:18.012
+	 Executed 38 tests, with 0 failures (0 unexpected) in 2.886 (2.886) seconds
+Test Suite 'All tests' passed at 2026-11-26 22:31:18.012
+	 Executed 38 tests, with 0 failures (0 unexpected) in 2.886 (2.886) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+PASS discovery + parameters + cancel + stop

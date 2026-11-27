@@ -1,0 +1,9 @@
+V0.4.29 compiler crash workaround verification
+Actual user log: Apple Swift 6.2.3, PerformanceSILLinker, PMCore.BuildLogViewport.origin, CoreFoundation.CGSize.width deserialization failure.
+Changed PMCore interface to scalar Double inputs/output tuple; conversions live in AppKit.
+Linux Swift 6.2.1: 96 XCTest tests, 0 failures, with local Jenkins mock; four viewport tests.
+Independent module and consumer both compiled with -O; scalar cross-module call passed.
+Packaging mock: 7 cases passed. Browser JS mock: 10 cases passed.
+Swift frontend syntax parse arm64 and x86_64 macOS targets passed. plutil lint passed.
+Existing AppIcon assets unchanged. User build log confirms AppIcon.icns emitted into bundle before compiler crash.
+Native Xcode/macOS SDK build not run here. No claim of native fix confirmation.

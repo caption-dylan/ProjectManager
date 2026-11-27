@@ -1,0 +1,8 @@
+V0.4.32 validation (Linux, not native macOS)
+Swift + Jenkins mock: 100 tests, 0 failures; mock discovery/parameters/cancel/stop PASS.
+Browser JS simulated cases: 11 PASS.
+Browser adapter static regression: 2 PASS (does not execute AppleScript).
+Bundle helper simulated cases: 7 PASS.
+arm64 and x86_64 macOS-target Swift frontend parse: PASS (syntax only).
+AppIcon: 10 PNG files checked for dimensions, RGBA, transparent corner. Master alpha>32 bounds (32,33,992,990) on 1024 canvas.
+No native macOS SDK or actual Chrome/Safari Apple Events execution available.

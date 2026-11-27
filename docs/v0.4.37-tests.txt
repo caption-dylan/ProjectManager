@@ -1,0 +1,24 @@
+PASS section ordering
+PASS Jenkins test only and configured
+PASS mutually exclusive environment and type filter
+PASS endpoint title and rows guarded together
+PASS database section guarded by current environment
+PASS custom resource title and rows guarded together
+PASS no resource empty cards in detail
+PASS editor and repository empty states preserved
+PASS shared row and preserved open/login/copy
+PASS existing build and sync actions preserved
+10/10 static checks passed
+PASS toast in overlay, not list
+PASS five second timer
+PASS replacement/cancellation identity
+PASS login callback scoped and deduplicated
+PASS both sync entry points use same result callback
+PASS sheet lifetime and close
+PASS shared toast view
+7/7 static checks passed
+PASS Swift syntax arm64
+PASS Swift syntax x86_64
+ProjectManager.xcodeproj/project.pbxproj: OK
+
+Static checks only; macOS SDK type-check and native UI not verified. Core regression not rerun for display-only change.

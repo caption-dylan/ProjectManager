@@ -1,0 +1,9 @@
+V0.4.33 validation (Linux, not native macOS)
+Swift + Jenkins mock: 100 tests, 0 failures; mock discovery/parameters/cancel/stop PASS.
+Browser JS simulated cases: 11 PASS.
+Browser adapter static regression: 2 PASS.
+Bundle helper simulated cases: 7 PASS.
+arm64 and x86_64 macOS-target Swift frontend parse: PASS (syntax only).
+Xcode project plutil lint: PASS.
+Settings source structure: no Settings scene / SettingsLink; shared presentation binding, bounded Sheet, dismiss footer, removed fixed form sizing, local error routing: PASS (6 static checks).
+No native macOS SDK; actual sheet presentation, focused command routing and SwiftUI type checking remain unverified.

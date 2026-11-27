@@ -1,0 +1,1083 @@
+#if os(macOS)
+  import SwiftUI
+  import Foundation
+  import Combine
+  import AppKit
+  import PMCore
+  import UserNotifications
+  import UniformTypeIdentifiers
+
+  @MainActor final class AppModel: ObservableObject {
+    @Published var projects: [Project] = []
+    @Published var root = ""
+    @Published var appearance = "system"
+    @Published var browser = "CHROME"
+    @Published var scriptMode = "builtin"
+    @Published var scriptPath = ""
+    @Published var gridMode: ProjectGridMode = .adaptive
+    @Published var terminalClient = "TERMINAL"
+    @Published var cliClient = "SHELL"
+    @Published var customCLICommand = ""
+    @Published var niceDBCLIPath = ""
+    @Published var niceDBSyncBusy = false
+    @Published var error: String?
+    @Published var scanning = false
+    @Published var initializing = true
+    @Published var candidates: [ScanCandidate] = []
+    @Published var cloneLogs: [Int64: String] = [:]
+    @Published var editing: EditorSession?
+    @Published var detail: Project?
+    var store: ProjectStore?
+    var dataDirectory: URL?
+    @Published var bindings: [JenkinsBinding] = []
+    @Published var builds: [BuildRecord] = []
+    @Published var launching = Set<Int64>()
+    @Published var buildLaunchErrors: [Int64: String] = [:]
+    @Published var buildActions = Set<Int64>()
+    @Published var buildActionErrors: [Int64: String] = [:]
+    @Published var processes: [Int64: JenkinsProcess] = [:]
+    var monitorTasks: [Int64: Task<Void, Never>] = [:]
+    @Published var buildNotice = ""
+    private var started = false
+    // Scoped saves commit immediately, but do not republish the dashboard while
+    // the editor sheet is open. Keep these flags outside ObservableObject state.
+    private var editorNeedsRefresh = false
+    private var editorScanSnapshot: (root: String, candidates: [ScanCandidate])?
+    func start() async {
+      guard !started else { return }
+      started = true
+      defer { initializing = false }
+      do {
+        let dir = try FileManager.default.url(
+          for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+        ).appendingPathComponent("ProjectManager")
+        let s = try await Task.detached { try ProjectStore(directory: dir) }.value
+        store = s
+        dataDirectory = dir
+        root = try await s.setting("project_root_path")
+        appearance = try await s.setting("appearance_mode")
+        browser = try await s.setting("default_browser")
+        scriptMode = try await s.setting("jenkins_script_mode")
+        scriptPath = try await s.setting("jenkins_script_path")
+        terminalClient = TerminalClient(rawValue: try await s.setting("default_terminal"))?.rawValue ?? "TERMINAL"
+        cliClient = CLIClient(rawValue: try await s.setting("default_cli"))?.rawValue ?? "SHELL"
+        customCLICommand = try await s.setting("custom_cli_command")
+        niceDBCLIPath = try await s.setting("nicedb_cli_path")
+        gridMode = ProjectGridMode(rawValue: try await s.setting("project_grid_mode")) ?? .adaptive
+        try await reload()
+        if !root.isEmpty { await scan() }
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [
+          .alert, .sound,
+        ])
+        await recoverBuilds()
+      } catch { self.error = error.localizedDescription }
+    }
+    func reload() async throws {
+      guard let store else { return }
+      let snapshot = try await store.projects()
+      if projects != snapshot { projects = snapshot }
+      try await refreshBuilds()
+      if let d = detail {
+        let updated = projects.first(where: { $0.id == d.id })
+        if detail != updated { detail = updated }
+      }
+    }
+    func scan(_ newRoot: String? = nil) async {
+      guard !scanning, let store else { return }
+      let path = newRoot ?? root
+      guard !path.isEmpty else { return }
+      scanning = true
+      defer { scanning = false }
+      do {
+        let found = try await store.scan(root: URL(fileURLWithPath: path))
+        let scannedRoot = try await store.setting("project_root_path")
+        if candidates != found { candidates = found }
+        if root != scannedRoot { root = scannedRoot }
+        try await reload()
+      } catch { self.error = error.localizedDescription }
+    }
+    func chooseRoot() {
+      let p = NSOpenPanel()
+      p.canChooseDirectories = true
+      p.canChooseFiles = false
+      p.allowsMultipleSelection = false
+      if p.runModal() == .OK, let u = p.url { Task { await scan(u.path) } }
+    }
+    func update(_ key: String, _ value: String) {
+      Task {
+        do {
+          guard let store else { return }
+          try await store.setSetting(key, value)
+          switch key {
+          case "appearance_mode":
+            appearance = value
+            NSApp.appearance =
+              value == "system" ? nil : NSAppearance(named: value == "dark" ? .darkAqua : .aqua)
+          case "default_browser": browser = value
+          case "jenkins_script_mode": scriptMode = value
+          case "jenkins_script_path": scriptPath = value
+          case "project_grid_mode": gridMode = ProjectGridMode(rawValue: value) ?? .adaptive
+          case "default_terminal": terminalClient = value
+          case "default_cli": cliClient = value
+          case "custom_cli_command": customCLICommand = value
+          case "nicedb_cli_path": niceDBCLIPath = value
+          default: break
+          }
+        } catch { self.error = error.localizedDescription }
+      }
+    }
+    func syncNiceDB(draft: ProjectDraft, environment: String, only: UUID? = nil,
+                    onResult: @escaping @MainActor (String, Bool) -> Void) {
+      guard !niceDBSyncBusy else { return }
+      niceDBSyncBusy = true
+      let path = niceDBCLIPath
+      Task {
+        defer { niceDBSyncBusy = false }
+        do {
+          let report = try await Task.detached(priority: .utility) {
+            let plan = try NiceDBImportPlan.make(projectName: draft.name, databases: draft.databases,
+                                                 environment: environment, only: only)
+            return try NiceDBCLI.sync(plan, configuredPath: path)
+          }.value
+          onResult(report.message, report.failed > 0 || !report.warnings.isEmpty)
+        } catch {
+          // Core errors are deliberately sanitized; never display third-party raw stderr.
+          onResult((error as? PMError)?.message ?? "NiceDB 同步失败，请检查配置。", true)
+        }
+      }
+    }
+    func edit(_ p: Project? = nil) {
+      Task {
+        do {
+          guard let store else { return }
+          let draft: ProjectDraft
+          if let p {
+            draft = try await store.draft(projectID: p.id)
+          } else {
+            draft = ProjectDraft()
+          }
+          editing = EditorSession(projectID: p?.id, draft: draft, root: root)
+        } catch { self.error = error.localizedDescription }
+      }
+    }
+    // A save error belongs to the editor that initiated the operation, not
+    // the dashboard's alert behind its modal sheet. Distinguish commit and refresh.
+    func save(_ d: ProjectDraft, id: Int64?, clone: Bool) async throws -> (id: Int64, refreshFailed: Bool) {
+      guard let store else { throw PMError("数据库未初始化") }
+      let pid = try await store.save(d, projectID: id)
+      editorNeedsRefresh = true
+      do {
+        if !root.isEmpty {
+          let found = try await store.scan(root: URL(fileURLWithPath: root))
+          let scannedRoot = try await store.setting("project_root_path")
+          editorScanSnapshot = (scannedRoot, found)
+        }
+        if clone {
+          let current = try await store.projects()
+          for t in RepoType.allCases where !(d.git[t] ?? "").isEmpty {
+            if let p = current.first(where: { $0.id == pid }),
+              let r = p.repositories.first(where: { $0.type == t }),
+              r.manualPath.isEmpty, ["NOT_CLONED", "FAILURE", "MISSING"].contains(r.status) {
+              startClone(pid, t)
+            }
+          }
+        }
+        return (pid, false)
+      } catch {
+        return (pid, true)
+      }
+    }
+    /// Commit immediately, keeping the editor's draft and dashboard presentation stable.
+    /// Git/new-project directory discovery still runs before any requested clone, but
+    /// the scan's UI snapshot is published only after the editor is dismissed.
+    func saveSection(_ d: ProjectDraft, id: Int64?, section: ProjectEditSection,
+                     clone: Bool) async throws -> (id: Int64, refreshFailed: Bool) {
+      guard let store else { throw PMError("数据库未初始化") }
+      let pid = try await store.save(d, projectID: id, section: section)
+      editorNeedsRefresh = true
+      do {
+        if (section == .git || id == nil), !root.isEmpty {
+          let found = try await store.scan(root: URL(fileURLWithPath: root))
+          let scannedRoot = try await store.setting("project_root_path")
+          editorScanSnapshot = (scannedRoot, found)
+        }
+        if section == .git, clone {
+          // Dashboard projects may intentionally be stale during editing.
+          let current = try await store.projects()
+          for t in RepoType.allCases where !(d.git[t] ?? "").isEmpty {
+            if let p = current.first(where: { $0.id == pid }),
+               let r = p.repositories.first(where: { $0.type == t }),
+               r.manualPath.isEmpty, ["NOT_CLONED", "FAILURE", "MISSING"].contains(r.status) {
+              startClone(pid, t)
+            }
+          }
+        }
+        return (pid, false)
+      } catch {
+        // The commit succeeded. Never let a follow-up error create a second project.
+        return (pid, true)
+      }
+    }
+    func editorDidDismiss() {
+      guard editing == nil, editorNeedsRefresh else { return }
+      editorNeedsRefresh = false
+      let scanSnapshot = editorScanSnapshot
+      editorScanSnapshot = nil
+      Task {
+        do {
+          if let scanSnapshot {
+            root = scanSnapshot.root
+            candidates = scanSnapshot.candidates
+          }
+          try await reload()
+        } catch { self.error = error.localizedDescription }
+      }
+    }
+    private func refreshAfterClone() async throws {
+      if editing != nil {
+        editorNeedsRefresh = true
+      } else {
+        try await reload()
+      }
+    }
+    func setArchived(_ p: Project, archived: Bool) {
+      Task {
+        do {
+          guard let store else { throw PMError("数据库未初始化") }
+          try await store.setArchived(projectID: p.id, archived: archived)
+          // Status does not affect active tasks; refresh only local project metadata.
+          projects = try await store.projects()
+        } catch { self.error = error.localizedDescription }
+      }
+    }
+    func remove(_ p: Project) {
+      Task {
+        do {
+          try await store?.delete(projectID: p.id)
+          try await reload()
+        } catch { self.error = error.localizedDescription }
+      }
+    }
+    func choose(_ p: Project, _ t: RepoType, _ path: String) {
+      Task {
+        do {
+          try await store?.chooseRepository(projectID: p.id, type: t, relative: path)
+          try await reload()
+        } catch { self.error = error.localizedDescription }
+      }
+    }
+    func startClone(_ id: Int64, _ type: RepoType) {
+      guard let store else { return }
+      Task {
+        do {
+          try await GitClone.run(store: store, projectID: id, type: type) { [weak self] line in
+            Task { @MainActor in self?.cloneLogs[id, default: ""] += line }
+          }
+          try await refreshAfterClone()
+        } catch {
+          self.error = error.localizedDescription
+          try? await refreshAfterClone()
+        }
+      }
+      Task {
+        try? await Task.sleep(for: .milliseconds(200))
+        try? await refreshAfterClone()
+      }
+    }
+    func open(
+      _ address: String, override: String = "",
+      onFailure: (@MainActor (String) -> Void)? = nil
+    ) {
+      // Ordinary Open retains its existing error handling. A login fallback supplies
+      // a dedicated toast failure handler instead of the global alert state.
+      let report: @MainActor (String) -> Void = onFailure ?? { [weak self] message in
+        self?.error = message
+      }
+      guard let url = BrowserLoginPlan.webAddress(address) else {
+        report("访问地址无效，请填写完整的 http:// 或 https:// 地址")
+        return
+      }
+      let bundle =
+        (override.isEmpty ? browser : override) == "SAFARI"
+        ? "com.apple.Safari" : "com.google.Chrome"
+      guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
+        report("指定浏览器未安装")
+        return
+      }
+      let configuration = NSWorkspace.OpenConfiguration()
+      configuration.activates = true
+      NSWorkspace.shared.open([url], withApplicationAt: app, configuration: configuration) { application, failure in
+        if failure != nil || application == nil {
+          Task { @MainActor in report("无法打开浏览器，请检查浏览器安装状态及访问地址。") }
+        }
+      }
+    }
+    var colorScheme: ColorScheme? {
+      appearance == "dark" ? .dark : appearance == "light" ? .light : nil
+    }
+  }
+  /// One menu for all export entry points. A native save panel is presented in
+  /// the active window context; no dashboard alert is used from a detail sheet.
+  @MainActor struct ConfigurationExportMenu: View {
+    @EnvironmentObject var m: AppModel
+    var project: Project? = nil
+    var iconOnly = false
+    @State private var busy = false
+    @State private var failure: String?
+    var body: some View {
+      Menu {
+        ForEach(ConfigurationExportScope.allCases) { scope in
+          Button(scope.title) { export(scope) }
+        }
+      } label: {
+        if iconOnly {
+          Image(systemName: "square.and.arrow.up").workspaceIconGlyph()
+        } else {
+          Label("导出配置", systemImage: "square.and.arrow.up")
+        }
+      }
+      .menuStyle(.borderlessButton)
+      .menuIndicator(iconOnly ? .hidden : .visible)
+      .fixedSize()
+      .disabled(busy || m.store == nil || (project == nil && m.projects.isEmpty))
+      .workspaceTooltip(project == nil ? "导出所有项目配置" : "导出当前项目配置")
+      .accessibilityLabel(project == nil ? "导出所有项目配置" : "导出当前项目配置")
+      .alert("导出失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+        Button("确定") { failure = nil }
+      } message: { Text(failure ?? "") }
+    }
+    private func export(_ scope: ConfigurationExportScope) {
+      guard !busy, let store = m.store else { return }
+      // Explain credential exposure before fetching or writing the snapshot.
+      let panel = NSSavePanel()
+      panel.title = scope.title
+      panel.message = "导出文件包含明文账号、密码及连接配置，请妥善保管。不会导出本机绑定路径。"
+      panel.allowedContentTypes = [.json]
+      panel.canCreateDirectories = true
+      panel.nameFieldStringValue = ConfigurationExport.filename(projectName: project?.name, scope: scope)
+      guard panel.runModal() == .OK, let url = panel.url else { return }
+      busy = true
+      let id = project?.id
+      Task {
+        defer { busy = false }
+        do {
+          let data = try await store.exportConfiguration(projectID: id, scope: scope)
+          try await Task.detached(priority: .utility) { try ConfigurationExport.write(data, to: url) }.value
+        } catch { failure = (error as? PMError)?.message ?? "无法导出配置，请检查项目和目标目录权限。" }
+      }
+    }
+  }
+
+  /// A global import entry: preview matching before writing any configuration.
+  @MainActor struct ConfigurationImportButton: View {
+    @EnvironmentObject var m: AppModel
+    @State private var session: ImportSession?
+    @State private var reading = false
+    @State private var failure: String?
+    private struct ImportSession: Identifiable {
+      let id = UUID()
+      let file: ConfigurationImport
+      let preview: ConfigurationImportPreview
+    }
+    var body: some View {
+      Button { chooseFile() } label: {
+        Label("导入配置", systemImage: "square.and.arrow.down").labelStyle(.iconOnly).workspaceIconGlyph()
+      }
+      .workspaceIconAction()
+      .workspaceTooltip("导入配置（按 Git 地址覆盖）")
+      .accessibilityLabel("导入配置")
+      // Ordinary refresh must not change the import button's appearance.
+      // ProjectStore serializes scanning and preview/commit; commit revalidates the preview.
+      .disabled(reading || session != nil || m.store == nil)
+      .sheet(item: $session) { selected in
+        WorkspaceSheet(width: 680, height: 480) {
+          ConfigurationImportSheet(file: selected.file, preview: selected.preview).environmentObject(m)
+        }
+      }
+      .alert("无法读取导入配置", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+        Button("确定") { failure = nil }
+      } message: { Text(failure ?? "") }
+    }
+    private func chooseFile() {
+      guard let store = m.store, !reading, session == nil else { return }
+      let panel = NSOpenPanel()
+      panel.title = "导入项目配置"
+      panel.message = "请选择 ProjectManager 导出的 JSON 文件。导入前将预览匹配结果。"
+      panel.allowedContentTypes = [.json]
+      panel.canChooseFiles = true; panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
+      guard panel.runModal() == .OK, let url = panel.url else { return }
+      reading = true
+      Task {
+        defer { reading = false }
+        do {
+          let file = try await Task.detached(priority: .utility) { try ConfigurationImport.read(from: url) }.value
+          let preview = try await store.previewConfigurationImport(file)
+          session = ImportSession(file: file, preview: preview)
+        } catch { failure = (error as? PMError)?.message ?? "读取配置文件失败，请检查文件权限。" }
+      }
+    }
+  }
+
+  @MainActor private struct ConfigurationImportSheet: View {
+    @EnvironmentObject var m: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let file: ConfigurationImport
+    let preview: ConfigurationImportPreview
+    @State private var resolvedPreview: ConfigurationImportPreview
+    init(file: ConfigurationImport, preview: ConfigurationImportPreview) {
+      self.file = file; self.preview = preview
+      _resolvedPreview = State(initialValue: preview)
+    }
+    @State private var saving = false
+    @State private var completed = false
+    @State private var message: String?
+    @State private var warning = false
+    private var scopeTitle: String {
+      switch preview.scope { case .all: return "全部环境"; case .test: return "测试环境"; case .production: return "生产环境" }
+    }
+    var body: some View {
+      VStack(spacing: 0) {
+        HStack(alignment: .top) {
+          VStack(alignment: .leading, spacing: 5) {
+            Text(completed ? "配置导入完成" : "导入项目配置").font(.title3.weight(.semibold))
+            Text("\(scopeTitle) · 覆盖 \(resolvedPreview.overwriteCount) 个 · 新增 \(resolvedPreview.createCount) 个").foregroundStyle(.secondary)
+          }
+          Spacer()
+          WorkspaceCloseButton { if !saving { dismiss() } }.disabled(saving)
+        }.padding(16)
+        Divider()
+        VStack(alignment: .leading, spacing: 8) {
+          Text("按 Git 地址自动匹配；未匹配时可新增或手动绑定已有项目。名称不参与自动匹配。导入范围内的旧配置将被替换（包括空列表），共用项目名称、备注及 Git 远程地址也会更新。本地目录、其他环境及构建历史保留。")
+            .font(.callout).fixedSize(horizontal: false, vertical: true)
+          if preview.noGitCount > 0 {
+            Label("\(preview.noGitCount) 个项目没有远程 Git 地址；未手动绑定时将新增，重复导入可能产生重复项目。", systemImage: "exclamationmark.triangle")
+              .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+          }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
+        Divider()
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(resolvedPreview.rows) { row in
+              HStack(alignment: .top, spacing: 12) {
+                Image(systemName: row.existingID == nil ? "plus.circle" : "arrow.triangle.2.circlepath")
+                  .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(row.importedName).font(.callout.weight(.medium))
+                  Text(row.existingName.map { "覆盖现有项目：\($0)" } ?? "未匹配到相同 Git 地址 · 新建项目").font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if preview.rows[row.id].existingID == nil {
+                  Menu {
+                    Button("新增项目（不绑定）") { chooseTarget(nil, for: row.id) }
+                    Divider()
+                    if preview.candidates.isEmpty { Text("没有可绑定的本地项目") }
+                    ForEach(preview.candidates) { candidate in
+                      Button("\(candidate.name) · \(candidate.folder)") { chooseTarget(candidate.id, for: row.id) }
+                        .disabled(resolvedPreview.rows.contains { $0.id != row.id && $0.existingID == candidate.id })
+                    }
+                  } label: {
+                    Label(resolvedPreview.manualBindings[row.id] == nil ? "手动绑定" : "更换绑定", systemImage: "link")
+                      .font(.callout)
+                  }
+                  .menuStyle(.borderlessButton).fixedSize().disabled(saving || completed)
+                }
+                Text(resolvedPreview.manualBindings[row.id] != nil ? "手动覆盖" : (row.existingID == nil ? "新增" : "覆盖"))
+                  .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+              }.padding(.vertical, 10).padding(.horizontal, 16)
+              Divider().padding(.leading, 16)
+            }
+          }
+        }.frame(maxHeight: .infinity)
+        Divider()
+        if let message {
+          Label(message, systemImage: warning ? "exclamationmark.triangle" : "checkmark.circle")
+            .font(.callout).foregroundStyle(warning ? Color.orange : Color.green)
+            .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(12)
+        }
+        HStack(spacing: 12) {
+          Text("仅写入本地配置，不执行 Git Clone 或 Jenkins 请求。")
+            .font(.caption).foregroundStyle(.secondary)
+          Spacer()
+          if saving { ProgressView().controlSize(.small) }
+          if !completed {
+            Button("确认导入") { commit() }.workspacePrimaryAction().disabled(saving)
+          }
+        }.padding(16)
+      }.interactiveDismissDisabled(saving)
+    }
+    private func chooseTarget(_ target: Int64?, for rowID: Int) {
+      guard !saving, !completed else { return }
+      var choices = resolvedPreview.manualBindings
+      choices[rowID] = target
+      do {
+        resolvedPreview = try preview.applyingManualBindings(choices)
+        message = nil
+      } catch {
+        warning = true; message = (error as? PMError)?.message ?? "无法绑定该项目"
+      }
+    }
+    private func commit() {
+      guard !saving, !completed, let store = m.store else { return }
+      saving = true; message = nil
+      Task {
+        defer { saving = false }
+        do {
+          let result = try await store.importConfiguration(file, confirmed: resolvedPreview)
+          completed = true
+          do {
+            try await m.reload()
+            warning = false; message = "导入成功：覆盖 \(result.overwriteCount) 个，新增 \(result.createCount) 个项目。"
+          } catch {
+            warning = true; message = "配置已导入，但刷新失败，请重新打开软件查看。"
+          }
+        } catch {
+          warning = true; message = (error as? PMError)?.message ?? "导入失败，配置未写入，请检查文件内容。"
+        }
+      }
+    }
+  }
+
+  struct EditorSession: Identifiable {
+    let id = UUID()
+    let projectID: Int64?
+    let draft: ProjectDraft
+    let root: String
+  }
+  @MainActor final class ProjectAppDelegate: NSObject, NSApplicationDelegate {
+    weak var model: AppModel?
+    func applicationWillTerminate(_ notification: Notification) { model?.stopMonitoring() }
+  }
+  @main @MainActor struct ProjectManagerApp: App {
+    @NSApplicationDelegateAdaptor(ProjectAppDelegate.self) private var delegate
+    @StateObject private var model = AppModel()
+    var body: some Scene {
+      WindowGroup {
+        GeometryReader { geometry in
+          Dashboard().environment(\.workspaceSize, geometry.size)
+        }.frame(minWidth: 720, minHeight: 520)
+          .background(WorkspaceWindowZoomBridge().allowsHitTesting(false))
+          .environmentObject(model).preferredColorScheme(model.colorScheme).task {
+          delegate.model = model
+          await model.start()
+          NSApp.appearance =
+            model.appearance == "system"
+            ? nil : NSAppearance(named: model.appearance == "dark" ? .darkAqua : .aqua)
+        }
+      }.defaultSize(width: 1050, height: 760)
+        .commands { WorkspaceSettingsCommands() }
+    }
+  }
+  // Route the application menu and Command-comma to the active dashboard,
+  // rather than letting SwiftUI create a separate Settings window.
+  private struct WorkspaceSettingsPresentationKey: FocusedValueKey {
+    typealias Value = Binding<Bool>
+  }
+  private extension FocusedValues {
+    var workspaceSettingsPresentation: Binding<Bool>? {
+      get { self[WorkspaceSettingsPresentationKey.self] }
+      set { self[WorkspaceSettingsPresentationKey.self] = newValue }
+    }
+  }
+  @MainActor private struct WorkspaceSettingsCommands: Commands {
+    @FocusedValue(\.workspaceSettingsPresentation) private var presentation
+    var body: some Commands {
+      CommandGroup(replacing: .appSettings) {
+        Button("设置…") { presentation?.wrappedValue = true }
+          .keyboardShortcut(",", modifiers: .command)
+          .disabled(presentation == nil || presentation?.wrappedValue == true)
+      }
+    }
+  }
+  // Sheets use the presenting window's content size, not their form's ideal size.
+  private struct WorkspaceSizeKey: EnvironmentKey {
+    static let defaultValue = CGSize(width: 1050, height: 760)
+  }
+  extension EnvironmentValues {
+    var workspaceSize: CGSize {
+      get { self[WorkspaceSizeKey.self] }
+      set { self[WorkspaceSizeKey.self] = newValue }
+    }
+  }
+  @MainActor struct WorkspaceSheet<Content: View>: View {
+    @Environment(\.workspaceSize) private var parentSize
+    let preferredWidth: CGFloat
+    let preferredHeight: CGFloat
+    let content: Content
+    init(width: CGFloat, height: CGFloat, @ViewBuilder content: () -> Content) {
+      preferredWidth = width; preferredHeight = height; self.content = content()
+    }
+    var body: some View {
+      let bounds = WorkspaceSheetLayout.size(parentWidth: Double(parentSize.width), parentHeight: Double(parentSize.height), preferredWidth: Double(preferredWidth), preferredHeight: Double(preferredHeight))
+      let size = CGSize(width: CGFloat(bounds.width), height: CGFloat(bounds.height))
+      content.frame(width: size.width, height: size.height)
+        .environment(\.workspaceSize, size)
+    }
+  }
+  @MainActor struct CopyButton: View {
+    let value: String
+    var title = "复制"
+    @State private var copied = false
+    @State private var reset: Task<Void, Never>?
+    var body: some View {
+      Button {
+        let paste = NSPasteboard.general
+        paste.clearContents()
+        guard paste.setString(value, forType: .string) else { return }
+        copied = true
+        reset?.cancel()
+        reset = Task {
+          try? await Task.sleep(for: .seconds(2))
+          if !Task.isCancelled { copied = false }
+        }
+      } label: {
+        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+          .workspaceIconGlyph()
+          .accessibilityLabel(copied ? "已复制" : title)
+          .foregroundStyle(copied ? Color.green : Color.primary)
+      }.buttonStyle(.borderless).workspaceTooltip(copied ? "已复制" : title)
+    }
+  }
+  func statusName(_ s: String) -> String {
+    switch s {
+    case "SUCCESS": return "已拉取"
+    case "NOT_GIT": return "非 Git 仓库"
+    case "MISSING": return "目录缺失"
+    case "CONFLICT": return "目录冲突"
+    case "CLONING": return "拉取中"
+    case "FAILURE": return "拉取失败"
+    case "PRESENT": return "本地目录已关联"
+    case "UNLINKED": return "仅配置"
+    default: return "未拉取"
+    }
+  }
+  @MainActor struct Dashboard: View {
+    @EnvironmentObject var m: AppModel
+    @State private var search = ""
+    @State private var remove: Project?
+    @State private var configuringProject: Project?
+    @State private var showSettings = false
+    private var settingsPresentation: Binding<Bool> {
+      Binding(get: { showSettings }, set: { value in
+        if !value || (m.editing == nil && m.detail == nil && configuringProject == nil) {
+          showSettings = value
+        }
+      })
+    }
+    var filtered: [Project] {
+      m.projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+    }
+    private var archivedCount: Int { m.projects.filter { $0.isArchived }.count }
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var dashboardState: ProjectDashboardState {
+      ProjectDashboardState.resolve(loading: m.initializing || m.scanning, ready: m.store != nil,
+        root: m.root, total: m.projects.count, matches: filtered.count, searching: !query.isEmpty)
+    }
+    @ViewBuilder private var projectContent: some View {
+      switch dashboardState {
+      case .loading:
+        VStack(spacing: 12) {
+          ProgressView().controlSize(.large)
+          Text(m.scanning ? "正在扫描项目" : "正在加载项目").font(.headline)
+          Text("读取本地目录和项目配置").font(.callout).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      case .setup:
+        WorkspaceEmptyPage(title: "开始管理你的项目", detail: "选择代码根目录，自动发现 API 和 Admin API 仓库；也可以手动创建仅配置项目。", symbol: "folder.badge.plus") {
+          Button("选择根目录") { m.chooseRoot() }.workspacePrimaryAction()
+          Button("手动新增") { m.edit() }.workspaceSecondaryAction()
+        }
+      case .empty:
+        WorkspaceEmptyPage(title: "还没有项目", detail: "当前目录未发现符合规则的仓库。可以刷新扫描、选择其他目录或手动新增项目。", symbol: "folder") {
+          Button("新增项目") { m.edit() }.workspacePrimaryAction()
+          Button("重新扫描") { Task { await m.scan() } }.workspaceSecondaryAction()
+          Button("更换目录") { m.chooseRoot() }.buttonStyle(.link)
+        }
+      case .noMatches:
+        WorkspaceEmptyPage(title: "没有匹配的项目", detail: "请尝试其他项目名称，或清除当前搜索条件。", symbol: "magnifyingglass") {
+          Button("清除搜索") { search = "" }.workspacePrimaryAction()
+        }
+      case .unavailable:
+        WorkspaceEmptyPage(title: "无法加载项目", detail: "项目配置尚未初始化。请查看错误信息，关闭并重新启动应用。", symbol: "exclamationmark.triangle") {
+          Button("关闭应用") { NSApp.terminate(nil) }.workspaceSecondaryAction()
+        }
+      case .projects:
+        projectGrid
+      }
+    }
+    private var projectGrid: some View {
+      GeometryReader { geometry in
+        let spacing = CGFloat(ProjectGridMode.spacing)
+        let count = m.gridMode.columnCount(contentWidth: Double(geometry.size.width - 48))
+        ScrollView {
+          LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: spacing, alignment: .top), count: count), alignment: .leading, spacing: spacing) {
+            ForEach(filtered) { p in card(p) }
+          }.padding(24)
+        }
+      }
+    }
+    // Reserve the clear-button slot even when the search is empty. Its 28 pt
+    // hit target must not increase the header height when typing starts.
+    private var projectSearchField: some View {
+      HStack(spacing: 8) {
+        Image(systemName: "magnifyingglass")
+          .font(.system(size: WorkspaceDesign.iconSize))
+          .foregroundStyle(.secondary)
+          .workspaceTooltip("搜索项目")
+        TextField("搜索项目", text: $search)
+          .textFieldStyle(.plain)
+          .frame(maxWidth: .infinity)
+        ZStack {
+          Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+          if !search.isEmpty {
+            WorkspaceIconButton(symbol: "xmark.circle.fill", title: "清空搜索") { search = "" }
+          }
+        }
+        .frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.iconTarget)
+      }
+      .padding(.horizontal, 8)
+      .frame(width: 200, height: 32)
+      .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+      .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary).allowsHitTesting(false) }
+    }
+    var body: some View {
+      VStack(spacing: 0) {
+        HStack {
+          VStack(alignment: .leading, spacing: 4) {
+            Text("全部项目").font(.title2.weight(.semibold))
+            Text("\(m.projects.count - archivedCount) 个在架 · \(archivedCount) 个已下架 · \(m.projects.reduce(0){$0+$1.repositories.count}) 个仓库")
+              .foregroundStyle(.secondary).font(.subheadline)
+          }
+          Spacer()
+          projectSearchField
+          ConfigurationImportButton()
+          ConfigurationExportMenu()
+          Button {
+            Task { await m.scan() }
+          } label: {
+            Label("刷新", systemImage: "arrow.clockwise").imageScale(.large)
+          }.workspaceSecondaryAction().disabled(m.scanning || m.root.isEmpty).workspaceTooltip("刷新项目")
+          Button {
+            m.edit()
+          } label: {
+            Label("新增项目", systemImage: "plus").imageScale(.large)
+          }.workspacePrimaryAction().disabled(m.store == nil).workspaceTooltip("新增项目")
+        }.padding(.horizontal, 24).padding(.vertical, 16)
+        Divider()
+        projectContent.frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(Color(nsColor: .windowBackgroundColor))
+        Divider()
+        HStack {
+          Image(systemName: "folder").font(.system(size: 14)).workspaceTooltip("项目根目录")
+          Text(m.root.isEmpty ? "未设置根目录" : m.root).lineLimit(1).truncationMode(.middle)
+          Spacer()
+          if m.scanning {
+            ProgressView().controlSize(.small)
+            Text("扫描中")
+          } else {
+            Text("\(filtered.count) 个项目")
+          }
+        }.foregroundStyle(.secondary).font(.caption).padding(12)
+        if !m.buildNotice.isEmpty {
+          Text(m.buildNotice).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
+        }
+      }.frame(minWidth: 720, minHeight: 520).toolbar {
+        ToolbarItemGroup(placement: .primaryAction) {
+          Button {
+            m.update("project_grid_mode", m.gridMode == .adaptive ? "single" : "adaptive")
+          } label: {
+            Image(systemName: m.gridMode == .adaptive ? "square.grid.2x2" : "rectangle.grid.1x2")
+          }
+          .disabled(m.store == nil)
+          .workspaceTooltip(m.gridMode == .adaptive ? "切换为单列网格" : "切换为自适应网格")
+          .accessibilityLabel(m.gridMode == .adaptive ? "切换为单列网格" : "切换为自适应网格")
+          Menu {
+            ForEach([("system", "跟随系统"), ("light", "浅色模式"), ("dark", "暗黑模式")], id: \.0) { v in
+              Button {
+                m.update("appearance_mode", v.0)
+              } label: {
+                if m.appearance == v.0 { Label(v.1, systemImage: "checkmark") } else { Text(v.1) }
+              }
+            }
+          } label: {
+            Image(
+              systemName: m.appearance == "dark"
+                ? "moon" : m.appearance == "light" ? "sun.max" : "circle.lefthalf.filled")
+          }.workspaceTooltip("切换外观").accessibilityLabel("切换外观")
+          Button { settingsPresentation.wrappedValue = true } label: { Image(systemName: "gearshape") }
+            .workspaceTooltip("系统设置").accessibilityLabel("系统设置")
+        }
+      }.focusedSceneValue(\.workspaceSettingsPresentation, settingsPresentation)
+      .sheet(isPresented: $showSettings) {
+        WorkspaceSheet(width: 760, height: 580) { SettingsView().environmentObject(m) }
+      }.sheet(item: $m.editing, onDismiss: { m.editorDidDismiss() }) { s in
+        WorkspaceSheet(width: 960, height: 680) { ProjectEditor(session: s, m: m) }
+      }.sheet(item: $m.detail) { p in
+        WorkspaceSheet(width: 880, height: 680) { ProjectDetail(projectID: p.id).environmentObject(m) }
+      }.sheet(item: $configuringProject) { p in
+        JobConfigurationSheet(projectID: p.id).environmentObject(m)
+      }.alert(
+        "操作失败", isPresented: Binding(get: { m.error != nil && m.detail == nil && m.editing == nil && configuringProject == nil && !showSettings }, set: { if !$0 && m.detail == nil && m.editing == nil && configuringProject == nil && !showSettings { m.error = nil } })
+      ) {
+        Button("确定") { m.error = nil }
+      } message: {
+        Text(m.error ?? "")
+      }.confirmationDialog(
+        "移除项目管理记录？", isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }),
+        titleVisibility: .visible
+      ) {
+        Button("移除", role: .destructive) {
+          if let p = remove { m.remove(p) }
+          remove = nil
+        }
+        Button("取消", role: .cancel) { remove = nil }
+      } message: {
+        Text("不会删除本地源码。")
+      }
+    }
+    private func projectActions(_ p: Project) -> some View {
+      HStack(spacing: 4) {
+        WorkspaceIconButton(symbol: "sidebar.right", title: "项目详情") { m.detail = p }
+        WorkspaceIconButton(symbol: "pencil", title: "编辑项目") { m.edit(p) }
+        ConfigurationExportMenu(project: p, iconOnly: true)
+        WorkspaceIconButton(symbol: p.isArchived ? "arrow.uturn.up" : "archivebox",
+                            title: p.isArchived ? "重新上架" : "下架项目") {
+          m.setArchived(p, archived: !p.isArchived)
+        }
+        WorkspaceIconButton(symbol: "trash", title: "移除项目", role: .destructive) { remove = p }
+      }.fixedSize()
+    }
+    func card(_ p: Project) -> some View {
+      VStack(alignment: .leading, spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(p.name).font(.headline).lineLimit(1).workspaceTooltip(p.name)
+            HStack(spacing: 6) {
+              Label(statusName(p.state), systemImage: p.state == "MISSING" ? "folder.badge.questionmark" : "folder")
+                .font(.caption).imageScale(.large).foregroundStyle(.secondary).lineLimit(1).workspaceTooltip(statusName(p.state))
+              if p.isArchived {
+                Label("已下架", systemImage: "archivebox")
+                  .font(.caption).imageScale(.large).foregroundStyle(.secondary).fixedSize().workspaceTooltip("已下架")
+              }
+            }
+          }.frame(maxWidth: .infinity, alignment: .leading)
+          projectActions(p)
+        }.frame(height: 40, alignment: .center)
+        Divider()
+        BuildControls(projectID: p.id, inGrid: true) { configuringProject = p }
+      }.workspaceProjectHoverSurface(
+        padding: WorkspaceDesign.row,
+        archived: p.isArchived
+      )
+      .accessibilityElement(children: .contain)
+    }
+  }
+  @MainActor struct SettingsView: View {
+    @EnvironmentObject var m: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var section = "general"
+    @State private var browserTesting = false
+    @State private var browserTestResult = ""
+    @State private var niceDBTesting = false
+    @State private var niceDBTestResult = ""
+    private let menuItems: [WorkspaceMenuItem] = [
+      .init(id: "general", title: "通用", symbol: "gearshape"),
+      .init(id: "cli", title: "终端与 CLI", symbol: "terminal"),
+      .init(id: "browser", title: "浏览器", symbol: "globe"),
+      .init(id: "jenkins", title: "Jenkins", symbol: "hammer"),
+      .init(id: "nicedb", title: "NiceDB", symbol: "externaldrive")
+    ]
+    private func testBrowser() {
+      let selected = m.browser
+      let bundle = selected == "SAFARI" ? "com.apple.Safari" : "com.google.Chrome"
+      guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) != nil else {
+        browserTestResult = "所选浏览器未安装。"
+        return
+      }
+      browserTesting = true
+      browserTestResult = ""
+      Task {
+        defer { browserTesting = false }
+        do {
+          let result = try await Task.detached {
+            try BrowserLoginService.open(address: "about:blank", browser: selected, diagnostic: true)
+          }.value
+          browserTestResult = result == "TEST_OK" ? "浏览器自动化及 JavaScript 检测通过（1 + 1 = 2）。" : "未能确认 JavaScript 执行结果，请检查浏览器设置。"
+        } catch { browserTestResult = error.localizedDescription }
+      }
+    }
+    var body: some View {
+      VStack(spacing: 0) {
+        settingsHeader
+        Divider()
+        settingsContent
+        Divider()
+        settingsFooter
+      }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        .alert("操作失败", isPresented: Binding(get: { m.error != nil }, set: { if !$0 { m.error = nil } })) {
+          Button("确定") { m.error = nil }
+        } message: { Text(m.error ?? "") }
+    }
+    private var settingsHeader: some View {
+      HStack {
+        Text("系统设置").font(.title2.weight(.semibold))
+        Spacer()
+        WorkspaceCloseButton { dismiss() }
+      }.padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.group)
+        .background(.bar)
+    }
+    private var settingsContent: some View {
+      HStack(spacing: 0) {
+        WorkspaceSidebar(title: "设置分类", items: menuItems, selection: $section, width: 152)
+        Divider()
+        settingsForm
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    private var settingsFooter: some View {
+      HStack {
+        Text("修改自动保存").font(.caption).foregroundStyle(.secondary)
+        Spacer()
+      }.padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.row)
+        .background(.bar)
+    }
+    private var niceDBSettings: some View {
+      Section("NiceDB CLI") {
+        LabeledContent("可执行文件") {
+          HStack {
+            Text(m.niceDBCLIPath.isEmpty ? "自动查找" : m.niceDBCLIPath)
+              .lineLimit(3).textSelection(.enabled)
+            Button("选择…") {
+              let panel = NSOpenPanel()
+              panel.canChooseDirectories = false
+              panel.canChooseFiles = true
+              panel.allowsMultipleSelection = false
+              if panel.runModal() == .OK, let url = panel.url {
+                niceDBTestResult = ""
+                m.update("nicedb_cli_path", url.path)
+              }
+            }
+            if !m.niceDBCLIPath.isEmpty {
+              Button("自动查找") {
+                niceDBTestResult = ""
+                m.update("nicedb_cli_path", "")
+              }
+            }
+          }
+        }
+        HStack {
+          Button("检测 CLI") { testNiceDB() }.workspaceSecondaryAction().disabled(niceDBTesting)
+          if niceDBTesting { ProgressView().controlSize(.small) }
+        }
+        if !niceDBTestResult.isEmpty {
+          Text(niceDBTestResult).font(.callout).textSelection(.enabled)
+        }
+        Text("默认查找 ~/.local/bin/nicedb-cli、Homebrew、/usr/local/bin 和应用 PATH。检测只读取协议版本，不打开配置库。同步前请正常退出 NiceDB GUI；完成后重新打开。新连接：测试 → 开发环境，生产 → 生产环境，均不使用 TLS。重复连接默认跳过，不覆盖已有密码、环境、TLS 或分组。")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+    }
+    private func testNiceDB() {
+      let path = m.niceDBCLIPath
+      niceDBTesting = true
+      niceDBTestResult = ""
+      Task {
+        defer { niceDBTesting = false }
+        do {
+          try await Task.detached(priority: .utility) { try NiceDBCLI.check(configuredPath: path) }.value
+          niceDBTestResult = "NiceDB CLI 协议 V1 检测通过。"
+        } catch {
+          niceDBTestResult = (error as? PMError)?.message ?? "NiceDB CLI 检测失败。"
+        }
+      }
+    }
+    private var settingsForm: some View {
+      Form {
+        if section == "general" {
+        Section("项目管理") {
+          LabeledContent("项目根目录") {
+            HStack {
+              Text(m.root.isEmpty ? "未设置" : m.root).lineLimit(2)
+              Button("选择…") { m.chooseRoot() }
+            }
+          }
+          Text("启动时自动扫描，支持手动刷新").foregroundStyle(.secondary)
+        }
+        Section("外观") {
+          Picker(
+            "外观模式",
+            selection: Binding(get: { m.appearance }, set: { m.update("appearance_mode", $0) })
+          ) {
+            Text("跟随系统").tag("system")
+            Text("浅色模式").tag("light")
+            Text("暗黑模式").tag("dark")
+          }.pickerStyle(.menu)
+        }
+        }
+        if section == "cli" {
+        Section("CLI 客户端") {
+          Picker("默认终端", selection: Binding(get: { m.terminalClient }, set: { m.update("default_terminal", $0) })) {
+            ForEach(TerminalClient.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+          }.pickerStyle(.menu)
+          Picker("默认 CLI", selection: Binding(get: { m.cliClient }, set: { m.update("default_cli", $0) })) {
+            ForEach(CLIClient.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+          }
+          if m.cliClient == "CUSTOM" { CustomCLICommandField() }
+          Text("仓库图标：终端 = 当前位置（仅打开 Shell）；T = checkout test 后 pull；M = checkout master 后 pull。T/M 的 Git 操作成功后启动默认 CLI，失败时保留终端。需事先安装所选 CLI，首次使用可能需要 macOS 自动化授权。Terminal、iTerm2、Ghostty 均优先在当前窗口新建标签；当前终端无窗口时创建首个窗口。首次使用需授予 macOS 自动化权限，Ghostty 需 1.3.0 或更高版本并启用 AppleScript。仅支持 zsh / Bash 兼容 Shell。").font(.caption).foregroundStyle(.secondary)
+        }
+        }
+        if section == "browser" {
+        Section("浏览器") {
+          Picker(
+            "默认浏览器",
+            selection: Binding(get: { m.browser }, set: { m.update("default_browser", $0) })
+          ) {
+            Text("Chrome").tag("CHROME")
+            Text("Safari").tag("SAFARI")
+          }
+          HStack {
+            Button("检测浏览器自动化") { testBrowser() }.workspaceSecondaryAction().disabled(browserTesting)
+            if browserTesting { ProgressView().controlSize(.small) }
+            Button("打开自动化设置") {
+              if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+                NSWorkspace.shared.open(url)
+              }
+            }.workspaceSecondaryAction()
+          }
+          if !browserTestResult.isEmpty {
+            Text(browserTestResult).font(.callout).textSelection(.enabled)
+          }
+          Text("允许 Chrome / Safari 的 Apple Events JavaScript，并在系统设置 → 隐私与安全性 → 自动化授予访问权限。").font(
+            .caption
+          ).foregroundStyle(.secondary)
+        }
+        }
+        if section == "nicedb" { niceDBSettings }
+        if section == "jenkins" {
+        Section("Jenkins") {
+          LabeledContent("默认分支", value: "test")
+          LabeledContent("历史保留", value: "100 次 / Job")
+          Picker(
+            "脚本",
+            selection: Binding(get: { m.scriptMode }, set: { m.update("jenkins_script_mode", $0) })
+          ) {
+            Text("内置脚本").tag("builtin")
+            Text("外部脚本").tag("external")
+          }
+          if m.scriptMode == "external" {
+            HStack {
+              Text(m.scriptPath.isEmpty ? "未选择" : m.scriptPath).lineLimit(2)
+              Button("选择…") {
+                let panel = NSOpenPanel()
+                panel.canChooseDirectories = false
+                panel.canChooseFiles = true
+                if panel.runModal() == .OK, let u = panel.url {
+                  m.update("jenkins_script_path", u.path)
+                }
+              }
+            }
+            Text("外部脚本必须兼容 JSON Lines 协议。").font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        }
+      }.formStyle(.grouped).textFieldStyle(.roundedBorder).id(section)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+#endif

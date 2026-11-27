@@ -1,0 +1,16 @@
+V0.4.44 scoped editor save stability verification
+Environment: Linux Swift 6.2.1, no macOS SDK.
+python scripts/test-jenkins-mock.py: 127 XCTest cases, 0 failures, 0 skips; mock Jenkins flow passed.
+Three new tests cover committed snapshot versus later edits, changed/new pending Job actions, and changed server identity.
+python scripts/test-editor-stability.py: 17/17 static checks.
+python scripts/test-editor-section-save.py: 8/8 static checks.
+python scripts/test-toast-layout.py: 7/7 static checks.
+python scripts/test-project-hover.py: 14/14 static checks.
+python scripts/test-detail-layout.py: 10/10 static checks.
+python scripts/test-browser-adapter.py: 2/2 tests.
+python scripts/test-bundle-helper.py: 7/7 mocked packaging flows.
+node scripts/test-browser-login-js.js: 11/11 tests.
+swiftc -frontend -parse: arm64-apple-macosx14.0 and x86_64-apple-macosx14.0 passed (syntax only).
+plutil -lint: Xcode project passed.
+No database migration. Native Xcode type-checking, real SwiftUI animation/focus and visual flicker must be verified on macOS.
+Manual acceptance: edit existing project, expand several database entries, scroll, click current-category Save repeatedly; only save/close buttons may change enabled appearance, fields and list remain in place, Toast expires at five seconds. Test failure, switch category while Git save waits, retain later draft edits, save all, close/Esc while idle. New project first save intentionally changes header/locks committed folder. Successfully committed pending Jenkins Job rows intentionally disappear; new/edited ones remain.

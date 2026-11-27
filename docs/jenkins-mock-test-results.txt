@@ -1,0 +1,87 @@
+[0/1] Planning build
+Building for debugging...
+[0/3] Write sources
+[1/3] Write swift-version--1BA0962812E73E12.txt
+[3/5] Compiling PMCore ProjectStore.swift
+[4/5] Emitting module PMCore
+[5/9] Wrapping AST for PMCore for debugging
+[6/8] Write Objects.LinkFileList
+[7/8] Linking JenkinsHelper
+Build of product 'JenkinsHelper' complete! (2.31s)
+PASS Basic + CSRF + parameters + queue + incremental log + result
+PASS Form Auth + relative action + hidden field + session + no-wait
+PASS check-login
+PASS queue recovery + queueId matching + log offset + no resubmit
+PASS build-number recovery + no-logs
+PASS cross-origin Location rejected
+[0/1] Planning build
+Building for debugging...
+[0/6] Write sources
+[2/6] Write swift-version--1BA0962812E73E12.txt
+[4/16] Emitting module ProjectManagerApp
+[5/16] Compiling ProjectManagerApp BuildUI.swift
+[6/16] Write Objects.LinkFileList
+[7/16] Linking ProjectManagerApp
+[9/16] Emitting module PMCoreTests
+[10/16] Compiling PMCoreTests JenkinsTests.swift
+[11/19] /mnt/data/ProjectManager/.build/x86_64-unknown-linux-gnu/debug/ProjectManagerPackageDiscoveredTests.derived/all-discovered-tests.swift
+[12/20] Write sources
+[13/20] Wrapping AST for PMCoreTests for debugging
+[15/23] Compiling ProjectManagerPackageDiscoveredTests PMCoreTests.swift
+[16/23] Compiling ProjectManagerPackageDiscoveredTests all-discovered-tests.swift
+[17/23] Emitting module ProjectManagerPackageDiscoveredTests
+[18/24] /mnt/data/ProjectManager/.build/x86_64-unknown-linux-gnu/debug/ProjectManagerPackageTests.derived/runner.swift
+[19/24] Write sources
+[20/24] Wrapping AST for ProjectManagerPackageDiscoveredTests for debugging
+[22/26] Compiling ProjectManagerPackageTests runner.swift
+[23/26] Emitting module ProjectManagerPackageTests
+[24/26] Write Objects.LinkFileList
+[25/26] Linking ProjectManagerPackageTests.xctest
+Build complete! (1.79s)
+Test Suite 'All tests' started at 2026-11-26 20:39:46.268
+Test Suite 'debug.xctest' started at 2026-11-26 20:39:46.270
+Test Suite 'CoreTests' started at 2026-11-26 20:39:46.270
+Test Case 'CoreTests.testConfigOnlyAndRootChange' started at 2026-11-26 20:39:46.270
+Test Case 'CoreTests.testConfigOnlyAndRootChange' passed (0.01 seconds)
+Test Case 'CoreTests.testImportAndCopy' started at 2026-11-26 20:39:46.280
+Test Case 'CoreTests.testImportAndCopy' passed (0.001 seconds)
+Test Case 'CoreTests.testJenkinsIdentityAndActiveProtection' started at 2026-11-26 20:39:46.282
+Test Case 'CoreTests.testJenkinsIdentityAndActiveProtection' passed (0.011 seconds)
+Test Case 'CoreTests.testOverwriteAndTransaction' started at 2026-11-26 20:39:46.293
+Test Case 'CoreTests.testOverwriteAndTransaction' passed (0.108 seconds)
+Test Case 'CoreTests.testPathTraversalAndSymlink' started at 2026-11-26 20:39:46.400
+Test Case 'CoreTests.testPathTraversalAndSymlink' passed (0.001 seconds)
+Test Case 'CoreTests.testRealLocalGitClone' started at 2026-11-26 20:39:46.401
+Test Case 'CoreTests.testRealLocalGitClone' passed (0.02 seconds)
+Test Case 'CoreTests.testScanConflictExcludeAndPreserve' started at 2026-11-26 20:39:46.421
+Test Case 'CoreTests.testScanConflictExcludeAndPreserve' passed (0.012 seconds)
+Test Case 'CoreTests.testSchemaAndSettings' started at 2026-11-26 20:39:46.433
+Test Case 'CoreTests.testSchemaAndSettings' passed (0.005 seconds)
+Test Suite 'CoreTests' passed at 2026-11-26 20:39:46.439
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.169 (0.169) seconds
+Test Suite 'JenkinsTests' started at 2026-11-26 20:39:46.439
+Test Case 'JenkinsTests.testBindingLogAndRecoveryPersistence' started at 2026-11-26 20:39:46.439
+Test Case 'JenkinsTests.testBindingLogAndRecoveryPersistence' passed (0.114 seconds)
+Test Case 'JenkinsTests.testBrowserPlans' started at 2026-11-26 20:39:46.553
+Test Case 'JenkinsTests.testBrowserPlans' passed (0.001 seconds)
+Test Case 'JenkinsTests.testFormAndCrossOrigin' started at 2026-11-26 20:39:46.554
+Test Case 'JenkinsTests.testFormAndCrossOrigin' passed (0.002 seconds)
+Test Case 'JenkinsTests.testHistoryRetention' started at 2026-11-26 20:39:46.556
+Test Case 'JenkinsTests.testHistoryRetention' passed (0.127 seconds)
+Test Case 'JenkinsTests.testJSONLineSplitUTF8AndInvalid' started at 2026-11-26 20:39:46.683
+Test Case 'JenkinsTests.testJSONLineSplitUTF8AndInvalid' passed (0.001 seconds)
+Test Case 'JenkinsTests.testMockDiscoveryIfConfigured' started at 2026-11-26 20:39:46.684
+Test Case 'JenkinsTests.testMockDiscoveryIfConfigured' passed (0.364 seconds)
+Test Case 'JenkinsTests.testMockProcessBridge' started at 2026-11-26 20:39:47.049
+Test Case 'JenkinsTests.testMockProcessBridge' passed (0.38 seconds)
+Test Suite 'JenkinsTests' passed at 2026-11-26 20:39:47.429
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.99 (0.99) seconds
+Test Suite 'debug.xctest' passed at 2026-11-26 20:39:47.429
+	 Executed 15 tests, with 0 failures (0 unexpected) in 1.158 (1.158) seconds
+Test Suite 'All tests' passed at 2026-11-26 20:39:47.429
+	 Executed 15 tests, with 0 failures (0 unexpected) in 1.158 (1.158) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+PASS discovery + parameters + cancel + stop

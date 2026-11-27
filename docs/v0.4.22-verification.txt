@@ -1,0 +1,35 @@
+V0.4.22 验证记录
+环境：Linux / Swift 6.2.1 / Node 22；无 macOS SDK、osascript 或真实浏览器自动化环境。
+PASS Basic + CSRF + parameters + queue + incremental log + result
+PASS Form Auth + relative action + hidden field + session + no-wait
+PASS no-branch non-parameterized Job: POST /build, no fields
+PASS no-branch parameterized Job: POST /buildWithParameters, ENV only
+PASS exact git_branch=origin/test
+PASS check-login
+PASS queue recovery + queueId matching + log offset + no resubmit
+PASS build-number recovery + no-logs
+PASS cross-origin Location rejected
+PASS same-origin wrong queue path rejected
+	 Executed 75 tests, with 0 failures (0 unexpected) in 3.538 (3.538) seconds
+	 Executed 75 tests, with 0 failures (0 unexpected) in 3.538 (3.538) seconds
+PASS discovery + parameters + cancel + stop
+PASS credentials filled, deferred submit, no duplicate submit
+PASS CAPTCHA requires manual verification
+PASS cross-origin form rejected
+PASS cross-origin page rejected
+PASS loading / blank page is retried
+PASS Jenkins login link detected
+PASS logged-in session reused
+PASS whoAmI confirms session without logout link
+PASS anonymous session does not count as success
+PASS rejected login detected
+PASS isolated packaging flow: arm64
+PASS isolated packaging flow: x86_64
+PASS isolated packaging flow: arm64 x86_64
+PASS unsupported architecture fails without replacing helper
+PASS legacy invalid verify_arch order rejected
+PASS failed architecture verification preserves previous helper: wrong-slice
+PASS failed architecture verification preserves previous helper: bad-merge
+PASS arm64 syntax parse
+PASS x86_64 syntax parse
+ProjectManager.xcodeproj/project.pbxproj: OK

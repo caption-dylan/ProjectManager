@@ -1,0 +1,8 @@
+V0.4.41 validation (Linux Swift 6.2.1)
+- IPv4ImportTests + DatabaseImportNameTests: 15 tests, 0 failures; 6 newly added tests.
+- Jenkins local mock + full swift test: 124 tests, 0 failures, no skipped tests.
+- Swift frontend syntax parse for arm64-apple-macosx14.0 and x86_64-apple-macosx14.0: PASS.
+- Editor section-save static checks: 8/8.
+- Packaging mock: 7/7; browser JS mock: 11/11; browser adapter static tests: 2/2.
+- Xcode project plist lint: PASS.
+- No macOS SDK or SwiftUI runtime available. Native compile/UI and the original platform-specific truncation are not verified here.

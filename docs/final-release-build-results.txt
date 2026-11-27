@@ -1,0 +1,13 @@
+Building for production...
+[0/10] Copying 001_init.sql
+[0/10] Copying jenkins-build.sh
+[0/10] Write sources
+[5/10] Write swift-version--1BA0962812E73E12.txt
+[7/11] Compiling PMCore BrowserLoginPlan.swift
+[8/13] Compiling ProjectManagerApp App.swift
+[8/13] Write Objects.LinkFileList
+[10/13] Compiling JenkinsHelper main.swift
+[10/13] Write Objects.LinkFileList
+[11/13] Linking ProjectManagerApp
+[12/13] Linking JenkinsHelper
+Build complete! (21.23s)

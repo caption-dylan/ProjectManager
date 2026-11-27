@@ -1,0 +1,7 @@
+V0.4.54 validation — Linux Swift 6.2.1
+- scripts/test-jenkins-mock.py: exit 0; 18 PASS scenarios, 144 XCTest cases, 0 failures.
+- New HTTP cases: relative queue Location (302), alternate origin with matching queue ID, missing Location, Job redirect, mismatched queue ID. Unknown submissions are never re-POSTed.
+- New XCTest cases: manual build GET verification, invalid Job/number, persisted association, duplicate prevention, resume arguments, wrong origin.
+- Build log recovery UI static: 8/8; build submission UI static: 13/13; manual Git binding UI: 8/8.
+- Bundle helper checks: PASS; arm64 and x86_64 macOS 14 frontend syntax: PASS; Xcode project plutil: PASS.
+- No database migration. macOS native build/UI, actual user's Jenkins responses and live recovery not verified here.

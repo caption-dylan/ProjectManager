@@ -1,0 +1,21 @@
+	 Executed 81 tests, with 0 failures (0 unexpected) in 3.496 (3.496) seconds
+	 Executed 81 tests, with 0 failures (0 unexpected) in 3.496 (3.496) seconds
+PASS discovery + parameters + cancel + stop
+PASS isolated packaging flow: arm64
+PASS isolated packaging flow: x86_64
+PASS isolated packaging flow: arm64 x86_64
+PASS unsupported architecture fails without replacing helper
+PASS legacy invalid verify_arch order rejected
+PASS failed architecture verification preserves previous helper: wrong-slice
+PASS failed architecture verification preserves previous helper: bad-merge
+PASS credentials filled, deferred submit, no duplicate submit
+PASS CAPTCHA requires manual verification
+PASS cross-origin form rejected
+PASS cross-origin page rejected
+PASS loading / blank page is retried
+PASS Jenkins login link detected
+PASS logged-in session reused
+PASS whoAmI confirms session without logout link
+PASS anonymous session does not count as success
+PASS rejected login detected
+arm64/x86_64 Swift syntax parse: passed

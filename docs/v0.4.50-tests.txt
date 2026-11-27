@@ -1,0 +1,16 @@
+V0.4.50 CLI terminal tab validation
+Environment: Linux Swift 6.2.1; no macOS SDK/runtime or AppleScript runtime.
+
+- CLI terminal AppleScript structure test: PASS
+  - Terminal.app: do script in front window when a window exists; fallback when no window.
+  - iTerm2: create tab in front window when a window exists; create first window when none.
+  - Ghostty: new tab in front window; fallback to new window; send command to focused terminal and Enter.
+  - No open -n / independent Ghostty instance path.
+- Swift package full tests: 133 passed, 0 failed, 0 skipped (via Jenkins mock harness).
+- Jenkins mock: PASS 10 scenarios, including queue, log, CSRF, parameters, cross-origin checks.
+- Browser JS tests: 10/10 PASS.
+- Bundle helper tests: 7/7 PASS.
+- Swift frontend parse: arm64 macOS 14 PASS; x86_64 macOS 14 PASS.
+- Xcode project plutil: PASS.
+- No SQLite migration.
+- Native AppleScript and macOS window/tab behavior not verified in this environment; requires macOS acceptance.

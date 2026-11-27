@@ -1,0 +1,9 @@
+Linux Swift 6.2.1 validation (macOS SDK/runtime unavailable)
+- Full Swift tests via local Jenkins mock: 135 passed, 0 failed, 0 skipped.
+- Jenkins mock: 13 PASS scenarios (including original cross-origin Location rejection, verified alternate advertised origin, mismatched queueId rejection, queue-to-build stop).
+- Bundle helper and browser JS tests passed.
+- Independent save static checks: 8/8 passed.
+- Swift frontend parse arm64 and x86_64 macOS 14: passed (syntax only).
+- Xcode project plutil: passed.
+- No SQLite migration.
+- Actual macOS build/UI/AppleScript and production Jenkins verification pending.

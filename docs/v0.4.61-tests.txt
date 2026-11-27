@@ -1,0 +1,8 @@
+V0.4.61 — settings and project detail category headings
+Settings layout static checks: 8/8 passed.
+Project detail layout static checks: 14/14 passed.
+Popup close static checks: 12/12 passed.
+Editor action bar static checks: 13/13 passed.
+Swift frontend parse (arm64 and x86_64 macOS 14 targets): passed.
+Xcode project plutil lint: passed.
+UI-only changes; full core suite not rerun. Native macOS build/rendering not verified.

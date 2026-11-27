@@ -1,0 +1,14 @@
+V0.4.59 validation (Linux Swift 6.2.1)
+- Full Swift test suite via Jenkins mock harness: 161 passed, 0 failures, 0 skipped.
+- New manual import binding tests: 3 passed (manual overwrite and local/other environment/history preservation; conflicting/missing/automatic target rejection and no-Git manual binding; stale/deleted target rejection).
+- Jenkins mock harness: 18 PASS scenarios, exit 0.
+- Import UI static checks: 17/17.
+- Export UI static checks: 11/11.
+- Popup close static checks: 12/12.
+- Manual Git directory static checks: 8/8 (updated preexisting assertion to match V0.4.58 origin scan branch).
+- Editor stability static checks: 17/17.
+- Swift frontend syntax parse for macOS arm64 and x86_64: PASS.
+- Xcode project plist lint: PASS.
+- Initial test fixture log directory mismatch corrected; full rerun passed.
+- No SQLite or export schema migration.
+- macOS native compilation, menu appearance and interaction not verified.

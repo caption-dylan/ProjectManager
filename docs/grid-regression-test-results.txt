@@ -1,0 +1,146 @@
+[0/1] Planning build
+Building for debugging...
+[0/3] Write swift-version--1BA0962812E73E12.txt
+[1/5] Copying 001_init.sql
+[2/5] Write sources
+[4/8] Compiling PMCore ProjectStore.swift
+[5/8] Compiling PMCore Models.swift
+[6/8] Emitting module PMCore
+[7/14] Compiling PMCore BrowserLoginPlan.swift
+[8/14] Compiling PMCore CLILaunchPlan.swift
+[9/14] Compiling PMCore JenkinsProcess.swift
+[10/14] Compiling PMCore ImportParser.swift
+[11/14] Compiling PMCore GitClone.swift
+[12/14] Compiling PMCore Jenkins.swift
+/mnt/data/work05/ProjectManager/Sources/PMCore/Jenkins.swift:71:25: warning: result of call to 'createFile(atPath:contents:attributes:)' is unused [#no-usage]
+ 69 |     try FileManager.default.createDirectory(
+ 70 |       at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+ 71 |     FileManager.default.createFile(
+    |                         `- warning: result of call to 'createFile(atPath:contents:attributes:)' is unused [#no-usage]
+ 72 |       atPath: cookie.path, contents: Data(), attributes: [.posixPermissions: 0o600])
+ 73 |   }
+[14/17] Emitting module JenkinsHelper
+[15/17] Compiling JenkinsHelper main.swift
+[16/19] Wrapping AST for PMCore for debugging
+[17/19] Write Objects.LinkFileList
+[18/19] Linking JenkinsHelper
+Build of product 'JenkinsHelper' complete! (5.21s)
+PASS Basic + CSRF + parameters + queue + incremental log + result
+PASS Form Auth + relative action + hidden field + session + no-wait
+PASS check-login
+PASS queue recovery + queueId matching + log offset + no resubmit
+PASS build-number recovery + no-logs
+PASS cross-origin Location rejected
+[0/1] Planning build
+Building for debugging...
+[0/14] Write sources
+[2/14] Write swift-version--1BA0962812E73E12.txt
+[4/21] Compiling ProjectManagerApp BuildUI.swift
+[5/21] Emitting module ProjectManagerApp
+[6/21] Compiling ProjectManagerApp App.swift
+[7/21] Write Objects.LinkFileList
+[9/21] Compiling PMCoreTests ProjectGridTests.swift
+[10/22] Compiling PMCoreTests JenkinsTests.swift
+[11/22] Compiling PMCoreTests CoreTests.swift
+[12/22] Emitting module PMCoreTests
+[13/22] Compiling PMCoreTests CLILaunchTests.swift
+[14/22] Compiling PMCoreTests SmartImportTests.swift
+[15/23] /mnt/data/work05/ProjectManager/.build/x86_64-unknown-linux-gnu/debug/ProjectManagerPackageDiscoveredTests.derived/all-discovered-tests.swift
+[16/24] Write sources
+[17/24] Wrapping AST for PMCoreTests for debugging
+[18/24] Linking ProjectManagerApp
+[20/27] Compiling ProjectManagerPackageDiscoveredTests PMCoreTests.swift
+[21/27] Compiling ProjectManagerPackageDiscoveredTests all-discovered-tests.swift
+[22/27] Emitting module ProjectManagerPackageDiscoveredTests
+[23/28] /mnt/data/work05/ProjectManager/.build/x86_64-unknown-linux-gnu/debug/ProjectManagerPackageTests.derived/runner.swift
+[24/29] Write sources
+[25/29] Wrapping AST for ProjectManagerPackageDiscoveredTests for debugging
+[27/31] Emitting module ProjectManagerPackageTests
+[28/31] Compiling ProjectManagerPackageTests runner.swift
+[29/31] Write Objects.LinkFileList
+[30/31] Linking ProjectManagerPackageTests.xctest
+Build complete! (2.26s)
+Test Suite 'All tests' started at 2026-11-26 21:53:50.124
+Test Suite 'debug.xctest' started at 2026-11-26 21:53:50.126
+Test Suite 'CLILaunchTests' started at 2026-11-26 21:53:50.126
+Test Case 'CLILaunchTests.testBranchLaunchAgainstRealGitRemote' started at 2026-11-26 21:53:50.126
+Test Case 'CLILaunchTests.testBranchLaunchAgainstRealGitRemote' passed (1.343 seconds)
+Test Case 'CLILaunchTests.testCommandsAndQuotedDirectory' started at 2026-11-26 21:53:51.469
+Test Case 'CLILaunchTests.testCommandsAndQuotedDirectory' passed (0.054 seconds)
+Test Case 'CLILaunchTests.testGhosttyLaunchArguments' started at 2026-11-26 21:53:51.523
+Test Case 'CLILaunchTests.testGhosttyLaunchArguments' passed (0.001 seconds)
+Test Case 'CLILaunchTests.testMissingConflictAndConfigOnly' started at 2026-11-26 21:53:51.524
+Test Case 'CLILaunchTests.testMissingConflictAndConfigOnly' passed (0.012 seconds)
+Test Case 'CLILaunchTests.testProjectAndRepositoryPaths' started at 2026-11-26 21:53:51.536
+Test Case 'CLILaunchTests.testProjectAndRepositoryPaths' passed (0.009 seconds)
+Test Case 'CLILaunchTests.testSettingsMigrationAndPersistence' started at 2026-11-26 21:53:51.545
+Test Case 'CLILaunchTests.testSettingsMigrationAndPersistence' passed (0.011 seconds)
+Test Suite 'CLILaunchTests' passed at 2026-11-26 21:53:51.556
+	 Executed 6 tests, with 0 failures (0 unexpected) in 1.43 (1.43) seconds
+Test Suite 'CoreTests' started at 2026-11-26 21:53:51.556
+Test Case 'CoreTests.testConfigOnlyAndRootChange' started at 2026-11-26 21:53:51.556
+Test Case 'CoreTests.testConfigOnlyAndRootChange' passed (0.01 seconds)
+Test Case 'CoreTests.testImportAndCopy' started at 2026-11-26 21:53:51.566
+Test Case 'CoreTests.testImportAndCopy' passed (0.013 seconds)
+Test Case 'CoreTests.testJenkinsIdentityAndActiveProtection' started at 2026-11-26 21:53:51.578
+Test Case 'CoreTests.testJenkinsIdentityAndActiveProtection' passed (0.013 seconds)
+Test Case 'CoreTests.testOverwriteAndTransaction' started at 2026-11-26 21:53:51.591
+Test Case 'CoreTests.testOverwriteAndTransaction' passed (0.013 seconds)
+Test Case 'CoreTests.testPathTraversalAndSymlink' started at 2026-11-26 21:53:51.604
+Test Case 'CoreTests.testPathTraversalAndSymlink' passed (0.0 seconds)
+Test Case 'CoreTests.testRealLocalGitClone' started at 2026-11-26 21:53:51.604
+Test Case 'CoreTests.testRealLocalGitClone' passed (0.024 seconds)
+Test Case 'CoreTests.testScanConflictExcludeAndPreserve' started at 2026-11-26 21:53:51.628
+Test Case 'CoreTests.testScanConflictExcludeAndPreserve' passed (0.013 seconds)
+Test Case 'CoreTests.testSchemaAndSettings' started at 2026-11-26 21:53:51.642
+Test Case 'CoreTests.testSchemaAndSettings' passed (0.009 seconds)
+Test Suite 'CoreTests' passed at 2026-11-26 21:53:51.651
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.095 (0.095) seconds
+Test Suite 'JenkinsTests' started at 2026-11-26 21:53:51.651
+Test Case 'JenkinsTests.testBindingLogAndRecoveryPersistence' started at 2026-11-26 21:53:51.651
+Test Case 'JenkinsTests.testBindingLogAndRecoveryPersistence' passed (0.017 seconds)
+Test Case 'JenkinsTests.testBrowserPlans' started at 2026-11-26 21:53:51.668
+Test Case 'JenkinsTests.testBrowserPlans' passed (0.001 seconds)
+Test Case 'JenkinsTests.testFormAndCrossOrigin' started at 2026-11-26 21:53:51.669
+Test Case 'JenkinsTests.testFormAndCrossOrigin' passed (0.001 seconds)
+Test Case 'JenkinsTests.testHistoryRetention' started at 2026-11-26 21:53:51.670
+Test Case 'JenkinsTests.testHistoryRetention' passed (0.194 seconds)
+Test Case 'JenkinsTests.testJSONLineSplitUTF8AndInvalid' started at 2026-11-26 21:53:51.864
+Test Case 'JenkinsTests.testJSONLineSplitUTF8AndInvalid' passed (0.001 seconds)
+Test Case 'JenkinsTests.testMockDiscoveryIfConfigured' started at 2026-11-26 21:53:51.865
+Test Case 'JenkinsTests.testMockDiscoveryIfConfigured' passed (0.367 seconds)
+Test Case 'JenkinsTests.testMockProcessBridge' started at 2026-11-26 21:53:52.232
+Test Case 'JenkinsTests.testMockProcessBridge' passed (0.388 seconds)
+Test Suite 'JenkinsTests' passed at 2026-11-26 21:53:52.619
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.968 (0.968) seconds
+Test Suite 'ProjectGridTests' started at 2026-11-26 21:53:52.619
+Test Case 'ProjectGridTests.testAdaptiveColumns' started at 2026-11-26 21:53:52.619
+Test Case 'ProjectGridTests.testAdaptiveColumns' passed (0.0 seconds)
+Test Case 'ProjectGridTests.testGridPreferencePersists' started at 2026-11-26 21:53:52.620
+Test Case 'ProjectGridTests.testGridPreferencePersists' passed (0.01 seconds)
+Test Suite 'ProjectGridTests' passed at 2026-11-26 21:53:52.630
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.011 (0.011) seconds
+Test Suite 'SmartImportTests' started at 2026-11-26 21:53:52.630
+Test Case 'SmartImportTests.testAmbiguityDoesNotLeakCredentialsOrInventType' started at 2026-11-26 21:53:52.630
+Test Case 'SmartImportTests.testAmbiguityDoesNotLeakCredentialsOrInventType' passed (0.004 seconds)
+Test Case 'SmartImportTests.testInlineAndRepeatedSameType' started at 2026-11-26 21:53:52.635
+Test Case 'SmartImportTests.testInlineAndRepeatedSameType' passed (0.007 seconds)
+Test Case 'SmartImportTests.testNoHeadersMixedResources' started at 2026-11-26 21:53:52.641
+Test Case 'SmartImportTests.testNoHeadersMixedResources' passed (0.005 seconds)
+Test Case 'SmartImportTests.testPreserveExistingMetadata' started at 2026-11-26 21:53:52.647
+Test Case 'SmartImportTests.testPreserveExistingMetadata' passed (0.002 seconds)
+Test Case 'SmartImportTests.testURIsAndMultipleInstances' started at 2026-11-26 21:53:52.648
+Test Case 'SmartImportTests.testURIsAndMultipleInstances' passed (0.002 seconds)
+Test Case 'SmartImportTests.testUnorderedLabeledFieldsAndEnvironments' started at 2026-11-26 21:53:52.651
+Test Case 'SmartImportTests.testUnorderedLabeledFieldsAndEnvironments' passed (0.004 seconds)
+Test Suite 'SmartImportTests' passed at 2026-11-26 21:53:52.655
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.024 (0.024) seconds
+Test Suite 'debug.xctest' passed at 2026-11-26 21:53:52.655
+	 Executed 29 tests, with 0 failures (0 unexpected) in 2.527 (2.527) seconds
+Test Suite 'All tests' passed at 2026-11-26 21:53:52.655
+	 Executed 29 tests, with 0 failures (0 unexpected) in 2.527 (2.527) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+PASS discovery + parameters + cancel + stop

@@ -1,0 +1,50 @@
+PASS fixed outer geometry independent of query
+PASS no vertical padding causing clear-button height expansion
+PASS permanent fixed clear slot
+PASS clear button only when nonempty, same action
+PASS preserve plain text field and search binding
+PASS header uses extracted field alongside unchanged actions
+PASS clear icon target fits outer geometry
+PASS search filter unchanged
+PASS border does not intercept mouse
+9/9 static checks passed
+PASS arm64 syntax parse
+PASS x86_64 syntax parse
+ProjectManager.xcodeproj/project.pbxproj: OK
+PASS dashboard-only card wiring
+PASS stable layout
+PASS pointer stored in local state
+PASS normalized pointer center
+PASS clipped low-opacity glow
+PASS fixed stroke widths and archived red
+PASS decoration ignores hit testing
+PASS hover animation and fixed shadow
+PASS clears stale hover
+PASS accessibility motion and transparency
+PASS icon scope and disabled state
+PASS semantic colors retained
+PASS build and CLI glyphs included
+PASS tooltip unchanged
+14/14 static checks passed
+PASS toolbar outside scroll and stable scroll identity
+PASS toolbar and body share right pane background
+PASS one row with resource actions and trailing save
+PASS database actions in toolbar
+PASS Jenkins actions in toolbar
+PASS endpoint actions in toolbar
+PASS custom resource action in toolbar
+PASS basic and Git save only
+PASS no duplicated category action in scrolling content
+PASS no repeated group title
+PASS full import action fixed and preview still explicit
+PASS save prerequisites and localized lock preserved
+PASS existing import panels remain inside form
+13/13 static checks passed
+Scope: UI-only; no native macOS SDK/type checking/rendering or full core test rerun.
+PASS isolated packaging flow: arm64
+PASS isolated packaging flow: x86_64
+PASS isolated packaging flow: arm64 x86_64
+PASS unsupported architecture fails without replacing helper
+PASS legacy invalid verify_arch order rejected
+PASS failed architecture verification preserves previous helper: wrong-slice
+PASS failed architecture verification preserves previous helper: bad-merge

@@ -1,0 +1,11 @@
+V0.4.52 — submission recovery and sheet-local save feedback
+Linux Swift 6.2.1 (no macOS SDK/AppKit/SwiftUI runtime).
+- Full Swift regression with Jenkins mock: 139 passed, 0 failures, 0 skipped.
+- Added BuildSubmissionRecoveryTests: 4 passed (unknown submission, queued/terminal protection, retired/cross-project identity, bounded deadline).
+- Jenkins HTTP mock scenarios: 13 passed.
+- Build submission UI static checks: 13/13.
+- Editor stability: 17/17; scoped save: 8/8; toast: 7/7; editor action bar: 13/13; project hover: 14/14; detail layout: 10/10.
+- Bundle helper and browser JS simulated checks passed.
+- arm64 and x86_64 macOS-target frontend parse, Xcode project plutil passed.
+- No SQLite schema migration. Existing active records retained.
+- Local unlock is NOT remote cancellation. No automatic resubmission. External scripts or remote requests may still finish after local cancellation. Native Xcode compile, actual sheet layout and timer/process behavior require macOS verification.

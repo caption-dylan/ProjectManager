@@ -1,0 +1,9 @@
+V0.4.56 — popup close button and Escape
+- Popup close static wiring: 12/12 PASS.
+- All previous Python static / helper tests (excluding Jenkins mock): PASS.
+- Browser login JS: 11/11 PASS.
+- Swift frontend parse (arm64 and x86_64 macOS 14): PASS.
+- Xcode project plutil: PASS.
+- PMCore and PMCoreTests byte-for-byte unchanged from V0.4.55; full Swift/Jenkins mock tests not rerun in this UI-only release.
+- No database migration.
+- Native macOS compile and UI/key routing (including nested popovers, text field focus, native confirmation dialogs) require actual Mac acceptance. Linux syntax/static checks are not a native runtime test.

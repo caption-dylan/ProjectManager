@@ -1,0 +1,4 @@
+PASS isolated packaging flow: arm64
+PASS isolated packaging flow: x86_64
+PASS isolated packaging flow: arm64 x86_64
+PASS unsupported architecture fails without replacing helper

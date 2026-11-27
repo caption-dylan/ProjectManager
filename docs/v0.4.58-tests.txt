@@ -1,0 +1,6 @@
+Linux Swift 6.2.1 / Git 2.47.3
+ScannedGitOriginTests: 5 tests, 0 failures (real Git, worktree, scan and overwrite, legacy fallback, stale preview, conflict and missing origin).
+Full suite via scripts/test-jenkins-mock.py: 158 tests, 0 failures, 0 skipped; mock harness passed.
+Swift frontend syntax parse arm64/x86_64 macOS 14: PASS.
+Xcode project plutil lint: PASS.
+No database migration. macOS native build/runtime not verified.

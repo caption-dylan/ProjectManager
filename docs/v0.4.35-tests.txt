@@ -1,0 +1,9 @@
+V0.4.35 (Linux Swift 6.2.1)
+Toast source contract: 7/7 PASS (static checks only)
+Swift syntax parse arm64 + x86_64 Apple targets: PASS
+Xcode project plist lint: PASS
+Bundle helper mock: 7/7 PASS
+Browser login JS mock: 11/11 PASS
+Browser adapter source tests: 2/2 PASS
+PMCore unchanged from V0.4.34; full core regression not rerun for this UI-only change.
+Native macOS SwiftUI compilation, toast rendering and actual timing not verified.

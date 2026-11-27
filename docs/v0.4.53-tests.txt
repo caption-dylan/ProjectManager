@@ -1,0 +1,14 @@
+V0.4.53 — manual local Git repository binding
+Linux Swift 6.2.1, no macOS SDK.
+- python scripts/test-jenkins-mock.py: exit 0; 142 Swift tests, 0 failures; all mock scenarios passed.
+- ManualGitBindingTests: 3/3, actual git init, config-only/external and distinct names, restart, import, missing path, scan precedence, clearing, invalid/duplicate paths, symlink replacement, scoped save.
+- ProjectArchiveTests migration from v1/v2/v3 to v4 passed.
+- test-manual-git-binding.py: 8/8.
+- test-editor-section-save.py: 8/8.
+- test-editor-stability.py: 17/17.
+- test-editor-action-bar.py: 13/13.
+- test-editor-menu-order.py: 4/4.
+- test-bundle-helper.py: 7/7.
+- Swift frontend parse for arm64 and x86_64 macOS 14: passed.
+- plutil -lint project.pbxproj: passed.
+- UI native typechecking, NSOpenPanel display, AppleScript and macOS runtime not verified.

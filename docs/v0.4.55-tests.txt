@@ -1,0 +1,14 @@
+V0.4.55 — configuration export and neutral button styles
+Linux Swift 6.2.1; no macOS SDK or runtime.
+- Swift package regression: 147/147 passed, no failures, via Jenkins HTTP mock harness.
+- Jenkins HTTP mock: 18/18 scenarios passed.
+- ConfigurationExportTests: 3/3 passed (scope separation, portable fields, all/individual projects, file permission/replacement, remote Git filtering).
+- Export/button UI static checks: 11/11 passed.
+- Existing static checks: build log recovery 8/8, build submission 13/13, project hover 14/14, editor action bar 13/13, editor stability 17/17, editor scoped save 8/8, dashboard search 9/9, detail layout 10/10, menu order 4/4, import example 10/10, manual Git binding 8/8, toast layout 7/7.
+- Bundle helper mock: 7/7 passed.
+- Browser login JS: passed.
+- Swift frontend parse arm64/x86_64 macOS 14: passed.
+- Xcode project plutil lint: passed.
+- No database migration.
+- macOS SwiftUI native compile, menu/save panel, keyboard focus and actual appearance not verified.
+- JSON export only; no JSON import. Arbitrary free text is not scrubbed.

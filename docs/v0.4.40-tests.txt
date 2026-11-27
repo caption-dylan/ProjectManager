@@ -1,0 +1,8 @@
+V0.4.40 NiceDB 同步规则调整
+Linux Swift 6.2.1：python scripts/test-jenkins-mock.py 完整通过，118 tests, 0 failures（NiceDB 8 项，含新增全驱动、双环境、单双同步及端口保留测试）。
+python scripts/test-bundle-helper.py：7 项通过。
+node scripts/test-browser-login-js.js：11 项通过。
+python scripts/test-browser-adapter.py：2 项通过。
+详情布局 10 项、Toast 7 项、独立保存 8 项静态检查通过。
+arm64/x86_64 macOS14 Swift frontend parse：通过（仅语法）。plutil 工程格式检查通过。
+未使用实际 NiceDB CLI / Keychain / macOS SDK。关闭 TLS 不代表远程数据库能够连接；原端口不改，重复连接仍 skip。

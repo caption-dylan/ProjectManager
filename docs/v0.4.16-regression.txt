@@ -1,0 +1,226 @@
+Building for debugging...
+[0/9] Write sources
+[0/9] Copying 001_init.sql
+[2/9] Write sources
+[3/9] Copying jenkins-build.sh
+[4/9] Write swift-version--1BA0962812E73E12.txt
+[6/18] Emitting module PMCore
+[7/20] Compiling PMCore BrowserLoginPlan.swift
+[8/20] Compiling PMCore CLILaunchPlan.swift
+[9/20] Compiling PMCore Jenkins.swift
+[10/20] Compiling PMCore JenkinsProcess.swift
+[11/20] Compiling PMCore Models.swift
+[12/20] Compiling PMCore ProjectStore.swift
+[13/20] Compiling PMCore GitClone.swift
+[14/20] Compiling PMCore ImportParser.swift
+[15/20] Compiling PMCore SQLite.swift
+[16/20] Compiling PMCore resource_bundle_accessor.swift
+[17/21] Wrapping AST for PMCore for debugging
+[19/23] Emitting module JenkinsHelper
+[20/23] Compiling JenkinsHelper main.swift
+[21/24] Wrapping AST for JenkinsHelper for debugging
+[22/24] Write Objects.LinkFileList
+[23/24] Linking JenkinsHelper
+Build of product 'JenkinsHelper' complete! (7.98s)
+PASS Basic + CSRF + parameters + queue + incremental log + result
+PASS Form Auth + relative action + hidden field + session + no-wait
+PASS no-branch non-parameterized Job: POST /build, no fields
+PASS no-branch parameterized Job: POST /buildWithParameters, ENV only
+PASS exact git_branch=origin/test
+PASS check-login
+PASS queue recovery + queueId matching + log offset + no resubmit
+PASS build-number recovery + no-logs
+PASS cross-origin Location rejected
+PASS same-origin wrong queue path rejected
+[0/1] Planning build
+Building for debugging...
+[0/18] Write sources
+[2/18] Write swift-version--1BA0962812E73E12.txt
+[4/32] Compiling ProjectManagerApp App.swift
+[5/32] Compiling ProjectManagerApp BrowserLogin.swift
+[6/32] Emitting module ProjectManagerApp
+[7/32] Compiling ProjectManagerApp PlatformMain.swift
+[8/33] Compiling ProjectManagerApp Editor.swift
+[9/33] Compiling ProjectManagerApp BuildUI.swift
+[10/33] Compiling ProjectManagerApp CLILaunch.swift
+[11/33] Compiling ProjectManagerApp WorkspaceDesign.swift
+[12/34] Wrapping AST for ProjectManagerApp for debugging
+[13/34] Write Objects.LinkFileList
+[14/34] Linking ProjectManagerApp
+[16/34] Compiling PMCoreTests JenkinsImportTests.swift
+[17/34] Compiling PMCoreTests JenkinsTests.swift
+[18/36] Compiling PMCoreTests ProjectGridTests.swift
+[19/36] Compiling PMCoreTests SmartImportTests.swift
+[22/36] Compiling PMCoreTests ClickHouseImportTests.swift
+[25/36] Emitting module PMCoreTests
+[26/36] Compiling PMCoreTests WorkspaceSheetLayoutTests.swift
+[27/36] Compiling PMCoreTests XXLJobEditorTests.swift
+[28/37] /mnt/data/work0416/ProjectManager/.build/x86_64-unknown-linux-gnu/debug/ProjectManagerPackageDiscoveredTests.derived/all-discovered-tests.swift
+[29/37] Write sources
+[30/37] Wrapping AST for PMCoreTests for debugging
+[32/40] Emitting module ProjectManagerPackageDiscoveredTests
+[33/40] Compiling ProjectManagerPackageDiscoveredTests all-discovered-tests.swift
+[34/40] Compiling ProjectManagerPackageDiscoveredTests PMCoreTests.swift
+[35/41] /mnt/data/work0416/ProjectManager/.build/x86_64-unknown-linux-gnu/debug/ProjectManagerPackageTests.derived/runner.swift
+[36/41] Write sources
+[37/41] Wrapping AST for ProjectManagerPackageDiscoveredTests for debugging
+[39/43] Compiling ProjectManagerPackageTests runner.swift
+[40/43] Emitting module ProjectManagerPackageTests
+[41/44] Wrapping AST for ProjectManagerPackageTests for debugging
+[42/44] Write Objects.LinkFileList
+[43/44] Linking ProjectManagerPackageTests.xctest
+Build complete! (6.26s)
+Test Suite 'All tests' started at 2026-11-27 00:00:06.519
+Test Suite 'debug.xctest' started at 2026-11-27 00:00:06.521
+Test Suite 'AuditTests' started at 2026-11-27 00:00:06.521
+Test Case 'AuditTests.testParameterIdentityStableAndCodable' started at 2026-11-27 00:00:06.521
+Test Case 'AuditTests.testParameterIdentityStableAndCodable' passed (0.002 seconds)
+Test Case 'AuditTests.testRejectStaleBindingAfterConfigurationChange' started at 2026-11-27 00:00:06.523
+Test Case 'AuditTests.testRejectStaleBindingAfterConfigurationChange' passed (0.117 seconds)
+Test Case 'AuditTests.testWrapperFindsBundledHelperAndEmitsMissingDependency' started at 2026-11-27 00:00:06.640
+Test Case 'AuditTests.testWrapperFindsBundledHelperAndEmitsMissingDependency' passed (0.227 seconds)
+Test Suite 'AuditTests' passed at 2026-11-27 00:00:06.867
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.346 (0.346) seconds
+Test Suite 'CLILaunchTests' started at 2026-11-27 00:00:06.867
+Test Case 'CLILaunchTests.testBranchLaunchAgainstRealGitRemote' started at 2026-11-27 00:00:06.867
+Test Case 'CLILaunchTests.testBranchLaunchAgainstRealGitRemote' passed (1.252 seconds)
+Test Case 'CLILaunchTests.testCommandsAndQuotedDirectory' started at 2026-11-27 00:00:08.119
+Test Case 'CLILaunchTests.testCommandsAndQuotedDirectory' passed (0.054 seconds)
+Test Case 'CLILaunchTests.testGhosttyLaunchArguments' started at 2026-11-27 00:00:08.173
+Test Case 'CLILaunchTests.testGhosttyLaunchArguments' passed (0.001 seconds)
+Test Case 'CLILaunchTests.testMissingConflictAndConfigOnly' started at 2026-11-27 00:00:08.174
+Test Case 'CLILaunchTests.testMissingConflictAndConfigOnly' passed (0.012 seconds)
+Test Case 'CLILaunchTests.testProjectAndRepositoryPaths' started at 2026-11-27 00:00:08.186
+Test Case 'CLILaunchTests.testProjectAndRepositoryPaths' passed (0.011 seconds)
+Test Case 'CLILaunchTests.testSettingsMigrationAndPersistence' started at 2026-11-27 00:00:08.197
+Test Case 'CLILaunchTests.testSettingsMigrationAndPersistence' passed (0.015 seconds)
+Test Suite 'CLILaunchTests' passed at 2026-11-27 00:00:08.212
+	 Executed 6 tests, with 0 failures (0 unexpected) in 1.344 (1.344) seconds
+Test Suite 'ClickHouseImportTests' started at 2026-11-27 00:00:08.212
+Test Case 'ClickHouseImportTests.testDistinctJDBCResourcesAndOtherDatabases' started at 2026-11-27 00:00:08.212
+Test Case 'ClickHouseImportTests.testDistinctJDBCResourcesAndOtherDatabases' passed (0.007 seconds)
+Test Case 'ClickHouseImportTests.testJDBCExportWithDuplicateAddressAndCombinedCredentials' started at 2026-11-27 00:00:08.218
+Test Case 'ClickHouseImportTests.testJDBCExportWithDuplicateAddressAndCombinedCredentials' passed (0.104 seconds)
+Test Case 'ClickHouseImportTests.testJDBCPersistenceAndCopy' started at 2026-11-27 00:00:08.322
+Test Case 'ClickHouseImportTests.testJDBCPersistenceAndCopy' passed (0.015 seconds)
+Test Case 'ClickHouseImportTests.testSeparateCredentialsAndExactQueryPreservation' started at 2026-11-27 00:00:08.337
+Test Case 'ClickHouseImportTests.testSeparateCredentialsAndExactQueryPreservation' passed (0.005 seconds)
+Test Suite 'ClickHouseImportTests' passed at 2026-11-27 00:00:08.342
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.13 (0.13) seconds
+Test Suite 'CoreTests' started at 2026-11-27 00:00:08.342
+Test Case 'CoreTests.testConfigOnlyAndRootChange' started at 2026-11-27 00:00:08.342
+Test Case 'CoreTests.testConfigOnlyAndRootChange' passed (0.011 seconds)
+Test Case 'CoreTests.testImportAndCopy' started at 2026-11-27 00:00:08.352
+Test Case 'CoreTests.testImportAndCopy' passed (0.011 seconds)
+Test Case 'CoreTests.testJenkinsIdentityAndActiveProtection' started at 2026-11-27 00:00:08.364
+Test Case 'CoreTests.testJenkinsIdentityAndActiveProtection' passed (0.017 seconds)
+Test Case 'CoreTests.testOverwriteAndTransaction' started at 2026-11-27 00:00:08.380
+Test Case 'CoreTests.testOverwriteAndTransaction' passed (0.011 seconds)
+Test Case 'CoreTests.testPathTraversalAndSymlink' started at 2026-11-27 00:00:08.391
+Test Case 'CoreTests.testPathTraversalAndSymlink' passed (0.101 seconds)
+Test Case 'CoreTests.testRealLocalGitClone' started at 2026-11-27 00:00:08.492
+Test Case 'CoreTests.testRealLocalGitClone' passed (0.033 seconds)
+Test Case 'CoreTests.testScanConflictExcludeAndPreserve' started at 2026-11-27 00:00:08.526
+Test Case 'CoreTests.testScanConflictExcludeAndPreserve' passed (0.018 seconds)
+Test Case 'CoreTests.testSchemaAndSettings' started at 2026-11-27 00:00:08.544
+Test Case 'CoreTests.testSchemaAndSettings' passed (0.011 seconds)
+Test Suite 'CoreTests' passed at 2026-11-27 00:00:08.555
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.213 (0.213) seconds
+Test Suite 'ImportRuleTests' started at 2026-11-27 00:00:08.555
+Test Case 'ImportRuleTests.testAdminAPIWinsOverThinkPHP' started at 2026-11-27 00:00:08.555
+Test Case 'ImportRuleTests.testAdminAPIWinsOverThinkPHP' passed (0.004 seconds)
+Test Case 'ImportRuleTests.testInlineBranchAndNoBranchJob' started at 2026-11-27 00:00:08.559
+Test Case 'ImportRuleTests.testInlineBranchAndNoBranchJob' passed (0.003 seconds)
+Test Case 'ImportRuleTests.testInlineBranchWithTabAndSeparateBranch' started at 2026-11-27 00:00:08.562
+Test Case 'ImportRuleTests.testInlineBranchWithTabAndSeparateBranch' passed (0.004 seconds)
+Test Case 'ImportRuleTests.testOnlyExactGitSuffixes' started at 2026-11-27 00:00:08.566
+Test Case 'ImportRuleTests.testOnlyExactGitSuffixes' passed (0.005 seconds)
+Test Case 'ImportRuleTests.testReimportMixedJobsExplicitlyDisablesPreviousBranch' started at 2026-11-27 00:00:08.571
+Test Case 'ImportRuleTests.testReimportMixedJobsExplicitlyDisablesPreviousBranch' passed (0.019 seconds)
+Test Suite 'ImportRuleTests' passed at 2026-11-27 00:00:08.590
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.035 (0.035) seconds
+Test Suite 'JenkinsImportTests' started at 2026-11-27 00:00:08.590
+Test Case 'JenkinsImportTests.testLabeledAndAmbiguousJob' started at 2026-11-27 00:00:08.590
+Test Case 'JenkinsImportTests.testLabeledAndAmbiguousJob' passed (0.005 seconds)
+Test Case 'JenkinsImportTests.testLegacyNoBranchAndMultipleJobs' started at 2026-11-27 00:00:08.595
+Test Case 'JenkinsImportTests.testLegacyNoBranchAndMultipleJobs' passed (0.004 seconds)
+Test Case 'JenkinsImportTests.testPersistAndPreserveExistingJob' started at 2026-11-27 00:00:08.600
+Test Case 'JenkinsImportTests.testPersistAndPreserveExistingJob' passed (0.016 seconds)
+Test Case 'JenkinsImportTests.testPositionalJobAndOriginBranch' started at 2026-11-27 00:00:08.616
+Test Case 'JenkinsImportTests.testPositionalJobAndOriginBranch' passed (0.003 seconds)
+Test Suite 'JenkinsImportTests' passed at 2026-11-27 00:00:08.618
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.028 (0.028) seconds
+Test Suite 'JenkinsTests' started at 2026-11-27 00:00:08.618
+Test Case 'JenkinsTests.testBindingLogAndRecoveryPersistence' started at 2026-11-27 00:00:08.618
+Test Case 'JenkinsTests.testBindingLogAndRecoveryPersistence' passed (0.02 seconds)
+Test Case 'JenkinsTests.testBranchDetectionAndNoBranchArguments' started at 2026-11-27 00:00:08.638
+Test Case 'JenkinsTests.testBranchDetectionAndNoBranchArguments' passed (0.001 seconds)
+Test Case 'JenkinsTests.testBrowserPlans' started at 2026-11-27 00:00:08.639
+Test Case 'JenkinsTests.testBrowserPlans' passed (0.0 seconds)
+Test Case 'JenkinsTests.testFormAndCrossOrigin' started at 2026-11-27 00:00:08.640
+Test Case 'JenkinsTests.testFormAndCrossOrigin' passed (0.001 seconds)
+Test Case 'JenkinsTests.testHistoryRetention' started at 2026-11-27 00:00:08.641
+Test Case 'JenkinsTests.testHistoryRetention' passed (0.204 seconds)
+Test Case 'JenkinsTests.testJSONLineSplitUTF8AndInvalid' started at 2026-11-27 00:00:08.845
+Test Case 'JenkinsTests.testJSONLineSplitUTF8AndInvalid' passed (0.001 seconds)
+Test Case 'JenkinsTests.testMockDiscoveryIfConfigured' started at 2026-11-27 00:00:08.846
+Test Case 'JenkinsTests.testMockDiscoveryIfConfigured' passed (0.371 seconds)
+Test Case 'JenkinsTests.testMockProcessBridge' started at 2026-11-27 00:00:09.217
+Test Case 'JenkinsTests.testMockProcessBridge' passed (0.399 seconds)
+Test Case 'JenkinsTests.testRemoteBranchFormatAndMigration' started at 2026-11-27 00:00:09.616
+Test Case 'JenkinsTests.testRemoteBranchFormatAndMigration' passed (0.021 seconds)
+Test Suite 'JenkinsTests' passed at 2026-11-27 00:00:09.637
+	 Executed 9 tests, with 0 failures (0 unexpected) in 1.018 (1.018) seconds
+Test Suite 'ProjectGridTests' started at 2026-11-27 00:00:09.637
+Test Case 'ProjectGridTests.testAdaptiveColumns' started at 2026-11-27 00:00:09.637
+Test Case 'ProjectGridTests.testAdaptiveColumns' passed (0.0 seconds)
+Test Case 'ProjectGridTests.testCardBuildAreaReservesTwoRows' started at 2026-11-27 00:00:09.637
+Test Case 'ProjectGridTests.testCardBuildAreaReservesTwoRows' passed (0.0 seconds)
+Test Case 'ProjectGridTests.testDashboardEmptyAndSearch' started at 2026-11-27 00:00:09.637
+Test Case 'ProjectGridTests.testDashboardEmptyAndSearch' passed (0.0 seconds)
+Test Case 'ProjectGridTests.testDashboardLoadingAndSetup' started at 2026-11-27 00:00:09.637
+Test Case 'ProjectGridTests.testDashboardLoadingAndSetup' passed (0.0 seconds)
+Test Case 'ProjectGridTests.testGridPreferencePersists' started at 2026-11-27 00:00:09.638
+Test Case 'ProjectGridTests.testGridPreferencePersists' passed (0.01 seconds)
+Test Suite 'ProjectGridTests' passed at 2026-11-27 00:00:09.648
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.011 (0.011) seconds
+Test Suite 'SmartImportTests' started at 2026-11-27 00:00:09.648
+Test Case 'SmartImportTests.testAmbiguityDoesNotLeakCredentialsOrInventType' started at 2026-11-27 00:00:09.648
+Test Case 'SmartImportTests.testAmbiguityDoesNotLeakCredentialsOrInventType' passed (0.003 seconds)
+Test Case 'SmartImportTests.testInlineAndRepeatedSameType' started at 2026-11-27 00:00:09.651
+Test Case 'SmartImportTests.testInlineAndRepeatedSameType' passed (0.005 seconds)
+Test Case 'SmartImportTests.testNoHeadersMixedResources' started at 2026-11-27 00:00:09.657
+Test Case 'SmartImportTests.testNoHeadersMixedResources' passed (0.005 seconds)
+Test Case 'SmartImportTests.testPreserveExistingMetadata' started at 2026-11-27 00:00:09.662
+Test Case 'SmartImportTests.testPreserveExistingMetadata' passed (0.002 seconds)
+Test Case 'SmartImportTests.testURIsAndMultipleInstances' started at 2026-11-27 00:00:09.664
+Test Case 'SmartImportTests.testURIsAndMultipleInstances' passed (0.015 seconds)
+Test Case 'SmartImportTests.testUnorderedLabeledFieldsAndEnvironments' started at 2026-11-27 00:00:09.679
+Test Case 'SmartImportTests.testUnorderedLabeledFieldsAndEnvironments' passed (0.007 seconds)
+Test Suite 'SmartImportTests' passed at 2026-11-27 00:00:09.686
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.038 (0.038) seconds
+Test Suite 'WorkspaceSheetLayoutTests' started at 2026-11-27 00:00:09.686
+Test Case 'WorkspaceSheetLayoutTests.testDefaultWindow' started at 2026-11-27 00:00:09.686
+Test Case 'WorkspaceSheetLayoutTests.testDefaultWindow' passed (0.0 seconds)
+Test Case 'WorkspaceSheetLayoutTests.testLargeWindowKeepsPreferredSize' started at 2026-11-27 00:00:09.686
+Test Case 'WorkspaceSheetLayoutTests.testLargeWindowKeepsPreferredSize' passed (0.0 seconds)
+Test Case 'WorkspaceSheetLayoutTests.testMinimumWindowAndNestedSheet' started at 2026-11-27 00:00:09.687
+Test Case 'WorkspaceSheetLayoutTests.testMinimumWindowAndNestedSheet' passed (0.0 seconds)
+Test Suite 'WorkspaceSheetLayoutTests' passed at 2026-11-27 00:00:09.687
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds
+Test Suite 'XXLJobEditorTests' started at 2026-11-27 00:00:09.687
+Test Case 'XXLJobEditorTests.testImportSeparatesXXLJobFromOtherEndpoints' started at 2026-11-27 00:00:09.687
+Test Case 'XXLJobEditorTests.testImportSeparatesXXLJobFromOtherEndpoints' passed (0.002 seconds)
+Test Case 'XXLJobEditorTests.testSeparateEditingPreservesBothEndpointGroups' started at 2026-11-27 00:00:09.689
+Test Case 'XXLJobEditorTests.testSeparateEditingPreservesBothEndpointGroups' passed (0.02 seconds)
+Test Suite 'XXLJobEditorTests' passed at 2026-11-27 00:00:09.709
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.023 (0.023) seconds
+Test Suite 'debug.xctest' passed at 2026-11-27 00:00:09.709
+	 Executed 55 tests, with 0 failures (0 unexpected) in 3.187 (3.187) seconds
+Test Suite 'All tests' passed at 2026-11-27 00:00:09.709
+	 Executed 55 tests, with 0 failures (0 unexpected) in 3.187 (3.187) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+PASS discovery + parameters + cancel + stop

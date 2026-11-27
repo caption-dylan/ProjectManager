@@ -1,0 +1,8 @@
+V0.4.39 validation (Linux Swift 6.2.1)
+Original 0.4.38: reported input format with synthetic password passes on Linux; truncation not reproduced.
+New IPv4ImportTests: 5/5 passed, including both parser entrypoints, address formats, URI credentials, IPv6/domain, SQLite persistence and copy.
+Jenkins mock/full Swift regression: 117/117 passed, no skips.
+Editor section save static checks: 8/8; detail layout 10/10; toast 7/7.
+Swift syntax parse: arm64 and x86_64 macOS target passed; not native SwiftUI type-check.
+Bundle helper and browser JS simulation completed successfully.
+Actual macOS SDK behavior and UI remain unverified.

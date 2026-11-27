@@ -1,0 +1,8 @@
+V0.4.62 verification
+- Standalone XCTest compiled from the actual new PMCore source and test file: 5/5 pass (repeated exact restore, manual resize, previously filled, second display, smaller display).
+- Window bridge static wiring: 10/10 pass.
+- Existing settings layout 8/8, detail layout 14/14, popup close 12/12, hover 14/14, dashboard search 9/9 pass (57 total).
+- Swift frontend syntax arm64 and x86_64 macOS targets: pass.
+- Xcode project plutil: pass.
+- Full Swift package regression not rerun; no storage or existing service logic modified.
+- Linux has no macOS SDK or AppKit runtime. Actual native compilation, title bar event delivery, and visible window restoration are not verified. On Mac verify normal -> fill -> restore, manually resize then repeat, toolbar buttons, sheets, multiple monitors, full screen, and system double-click preferences.

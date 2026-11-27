@@ -1,0 +1,7 @@
+V0.4.42 validation (Linux Swift 6.2.1)
+- Jenkins local mock + full Swift regression: 124 tests, 0 failures, no skipped tests.
+- Editor stability static checks: 11/11; independent save static checks: 8/8; Toast static checks: 7/7.
+- Browser JS mock: 11/11; browser adapter static tests: 2/2; packaging mock: 7/7.
+- Swift frontend syntax parse (arm64-apple-macosx14.0, x86_64-apple-macosx14.0): PASS.
+- Xcode project plist lint: PASS.
+- No SQLite migration. No macOS SDK or SwiftUI runtime available. The original jitter and native rendering, sheet dismissal callbacks and type checking require Mac validation.

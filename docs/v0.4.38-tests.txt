@@ -1,0 +1,11 @@
+V0.4.38 verification (Linux, Swift 6.2.1)
+python scripts/test-jenkins-mock.py: PASS, Swift suite 112 tests, 0 failures, 0 skipped; 5 new ProjectSectionSaveTests included.
+python scripts/test-editor-section-save.py: 8/8 static checks PASS.
+python scripts/test-detail-layout.py: 10/10 PASS.
+python scripts/test-toast-layout.py: 7/7 PASS.
+python scripts/test-bundle-helper.py: 7/7 PASS.
+node scripts/test-browser-login-js.js: 11/11 PASS.
+python scripts/test-browser-adapter.py: 2/2 PASS.
+Swift frontend syntax parse for arm64-apple-macosx14.0 and x86_64-apple-macosx14.0: PASS.
+plutil -lint project.pbxproj: PASS.
+No macOS SDK available: native SwiftUI type checking, actual Sheet/Toast rendering and release build remain unverified.

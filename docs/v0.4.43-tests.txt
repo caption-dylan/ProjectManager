@@ -1,0 +1,13 @@
+V0.4.43 verification (Linux, Swift 6.2.1)
+- python scripts/test-jenkins-mock.py: 124 tests, 0 failures, 0 skipped; mock discovery/parameters/cancel/stop passed.
+- python scripts/test-project-hover.py: 14/14 static checks.
+- python scripts/test-editor-stability.py: 11/11 static checks.
+- python scripts/test-editor-section-save.py: 8/8 static checks.
+- python scripts/test-toast-layout.py: 7/7 static checks.
+- python scripts/test-detail-layout.py: 10/10 static checks.
+- python scripts/test-bundle-helper.py: 7/7 simulated packaging checks.
+- node scripts/test-browser-login-js.js: 11/11 simulated JS checks.
+- python scripts/test-browser-adapter.py: 2/2 checks.
+- swiftc -frontend -parse -target arm64-apple-macosx14.0 / x86_64-apple-macosx14.0: passed.
+- plutil -lint ProjectManager.xcodeproj/project.pbxproj: passed.
+Native macOS SwiftUI type checking, Release build, pointer tracking, light/dark rendering and accessibility interaction require real Mac verification. No native runtime or screenshot claimed.
