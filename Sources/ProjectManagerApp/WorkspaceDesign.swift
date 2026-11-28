@@ -11,8 +11,21 @@ enum WorkspaceDesign {
   static let row: CGFloat = 12
   static let group: CGFloat = 16
   static let page: CGFloat = 24
-  static let radius: CGFloat = 12
-  static let iconSize: CGFloat = 17
+  static let radius: CGFloat = 16
+  static let shortcutFace: CGFloat = 36
+  static let shortcutTarget: CGFloat = 44
+  static let shortcutRadius: CGFloat = 8
+  static let shortcutIconSize: CGFloat = 14
+  static let shortcutHitSpacing: CGFloat = 4 // 12pt between visible 36pt faces
+  static let logControlHeight: CGFloat = 30
+  static let controlRadius: CGFloat = 7
+  static let borderWidth: CGFloat = 1
+  static let pressScale: CGFloat = 0.96
+  static var shortcutBackground: Color { Color.primary.opacity(0.07) }
+  static var shortcutSelected: Color { Color.primary.opacity(0.16) }
+  static var shortcutHover: Color { Color.primary.opacity(0.12) }
+  static var shortcutBorder: Color { Color.primary.opacity(0.22) }
+  static let iconSize: CGFloat = 14
   static let iconTarget: CGFloat = 28
   static let tooltipDelay: Duration = .seconds(2)
 }
@@ -76,17 +89,17 @@ struct WorkspaceToastMessage: Identifiable {
     private var danger: Bool { kind == .danger || configuration.role == .destructive }
     private var ink: Color { danger ? Color(nsColor: .systemRed) : .primary }
     private var fill: Double {
-      if kind == .icon { return !enabled ? 0 : configuration.isPressed ? 0.15 : hovered ? 0.08 : 0 }
+      if kind == .icon { return !enabled ? 0.035 : configuration.isPressed ? 0.16 : hovered ? 0.12 : 0.06 }
       let base: Double = kind == .primary ? 0.12 : danger ? 0.045 : 0.04
       return base + (enabled ? (configuration.isPressed ? 0.09 : hovered ? 0.045 : 0) : 0)
     }
     var body: some View {
-      let shape = RoundedRectangle(cornerRadius: 7)
+      let shape = RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius)
       configuration.label
         .font(kind == .icon ? nil : .system(size: 13, weight: kind == .primary ? .semibold : .medium))
         .foregroundStyle(ink)
         .padding(.horizontal, kind == .icon ? 0 : 12)
-        .frame(minHeight: kind == .icon ? WorkspaceDesign.iconTarget : 30)
+        .frame(minHeight: WorkspaceDesign.logControlHeight)
         .background((danger ? ink : Color.primary).opacity(fill), in: shape)
         .overlay {
           shape.strokeBorder(ink.opacity(kind == .icon ? 0 : (contrast == .increased ? 0.48 : kind == .primary ? 0.22 : danger ? 0.27 : 0.12)), lineWidth: 1)
@@ -95,7 +108,9 @@ struct WorkspaceToastMessage: Identifiable {
         .contentShape(shape)
         .opacity(enabled ? 1 : 0.45)
         .onHover { hovered = $0 }
+        .scaleEffect(configuration.isPressed && !reduceMotion ? WorkspaceDesign.pressScale : 1)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: configuration.isPressed)
     }
   }
 }
@@ -376,9 +391,55 @@ extension View {
     modifier(WorkspaceTooltipModifier(title: title))
   }
   @MainActor func workspaceIconGlyph() -> some View {
-    self.font(.system(size: WorkspaceDesign.iconSize, weight: .medium))
+    self.font(.system(size: WorkspaceDesign.iconSize, weight: .regular))
       .frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.iconTarget)
       .contentShape(Rectangle())
+  }
+}
+
+/// Repository actions have a 36pt visual surface inside a 44pt hit area.
+@MainActor struct RepositoryShortcutStyle: ButtonStyle {
+  var selected = false
+  func makeBody(configuration: Configuration) -> some View {
+    Surface(configuration: configuration, selected: selected)
+  }
+  @MainActor private struct Surface: View {
+    let configuration: ButtonStyle.Configuration
+    let selected: Bool
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var hovered = false
+    var body: some View {
+      let shape = RoundedRectangle(cornerRadius: WorkspaceDesign.shortcutRadius)
+      configuration.label
+        .foregroundStyle(selected || hovered ? Color.primary : Color.secondary)
+        .frame(width: WorkspaceDesign.shortcutFace, height: WorkspaceDesign.shortcutFace)
+        .background(selected ? WorkspaceDesign.shortcutSelected : hovered ? WorkspaceDesign.shortcutHover : WorkspaceDesign.shortcutBackground, in: shape)
+        .overlay {
+          shape.strokeBorder(selected || contrast == .increased ? WorkspaceDesign.shortcutBorder : Color.clear, lineWidth: WorkspaceDesign.borderWidth)
+        }
+        .scaleEffect(configuration.isPressed && !reduceMotion ? WorkspaceDesign.pressScale : 1)
+        .frame(width: WorkspaceDesign.shortcutTarget, height: WorkspaceDesign.shortcutTarget)
+        .contentShape(Rectangle())
+        .opacity(enabled ? 1 : 0.45)
+        .onHover { hovered = enabled && $0 }
+        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: configuration.isPressed)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+    }
+  }
+}
+
+extension View {
+  @MainActor func workspaceLogField() -> some View {
+    self.textFieldStyle(.plain)
+      .font(.callout)
+      .padding(.horizontal, WorkspaceDesign.compact)
+      .frame(minHeight: WorkspaceDesign.logControlHeight)
+      .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius))
+      .overlay {
+        RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius).strokeBorder(.quaternary, lineWidth: WorkspaceDesign.borderWidth).allowsHitTesting(false)
+      }
   }
 }
 
