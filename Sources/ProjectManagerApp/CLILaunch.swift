@@ -162,27 +162,41 @@
     let action: (RepositoryShortcut) -> Void
     @State private var feedback = 0
 
+    private var terminalActions: [RepositoryShortcut] {
+      shortcuts.filter { $0 == .terminal || $0 == .test || $0 == .master }
+    }
+    private var applicationActions: [RepositoryShortcut] {
+      shortcuts.filter { $0 == .sourceTree || $0 == .idea }
+    }
+
     var body: some View {
       HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
-        ForEach(shortcuts) { shortcut in
-          let title = shortcut.title + " · " + context
-          Button {
-            feedback += 1
-            action(shortcut)
-          } label: {
-            Image(systemName: shortcut.symbol)
-              .font(.system(size: WorkspaceDesign.shortcutIconSize, weight: .regular))
-          }
-          .buttonStyle(RepositoryShortcutStyle(selected: selected.contains(shortcut)))
-          .disabled(!canOpen || ((shortcut == .test || shortcut == .master) && !canSwitch))
-          .workspaceTooltip(title)
-          .accessibilityLabel(Text(title))
-          .accessibilityValue(Text(selected.contains(shortcut) ? "已选中" : "未选中"))
-          .accessibilityAddTraits(selected.contains(shortcut) ? .isSelected : [])
+        ForEach(terminalActions) { shortcut in shortcutButton(shortcut) }
+        if !terminalActions.isEmpty && !applicationActions.isEmpty {
+          WorkspaceActionDivider()
         }
+        ForEach(applicationActions) { shortcut in shortcutButton(shortcut) }
       }
       .fixedSize(horizontal: true, vertical: false)
       .sensoryFeedback(.selection, trigger: feedback)
+    }
+
+    private func shortcutButton(_ shortcut: RepositoryShortcut) -> some View {
+      let title = shortcut.title + " · " + context
+      return Button {
+        feedback += 1
+        action(shortcut)
+      } label: {
+        Image(systemName: shortcut.symbol)
+          .workspaceIconGlyph()
+          .workspaceProjectActionHighlight()
+      }
+      .buttonStyle(WorkspaceActionStyle(kind: .icon, selected: selected.contains(shortcut)))
+      .disabled(!canOpen || ((shortcut == .test || shortcut == .master) && !canSwitch))
+      .workspaceTooltip(title)
+      .accessibilityLabel(Text(title))
+      .accessibilityValue(Text(selected.contains(shortcut) ? "已选中" : "未选中"))
+      .accessibilityAddTraits(selected.contains(shortcut) ? .isSelected : [])
     }
   }
 
@@ -213,9 +227,14 @@
       .padding(WorkspaceDesign.group)
     }
     private var strip: some View {
-      RepositoryShortcutStrip(shortcuts: RepositoryShortcut.allCases, context: "预览", selected: selected) {
-        if selected.contains($0) { selected.remove($0) } else { selected.insert($0) }
-      }
+      HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
+        WorkspaceIconButton(symbol: "hammer", title: "构建") {}
+        WorkspaceIconButton(symbol: "doc.text", title: "构建日志") {}
+        WorkspaceActionDivider()
+        RepositoryShortcutStrip(shortcuts: RepositoryShortcut.allCases, context: "预览", selected: selected) {
+          if selected.contains($0) { selected.remove($0) } else { selected.insert($0) }
+        }
+      }.fixedSize(horizontal: true, vertical: false)
     }
   }
 

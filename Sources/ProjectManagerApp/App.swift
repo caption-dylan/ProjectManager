@@ -352,6 +352,7 @@
       .menuStyle(.borderlessButton)
       .menuIndicator(iconOnly ? .hidden : .visible)
       .fixedSize()
+      .workspaceBorderedControl(iconOnly: iconOnly)
       .disabled(busy || m.store == nil || (project == nil && m.projects.isEmpty))
       .workspaceTooltip(project == nil ? "导出所有项目配置" : "导出当前项目配置")
       .accessibilityLabel(project == nil ? "导出所有项目配置" : "导出当前项目配置")
@@ -737,7 +738,7 @@
     // Reserve the clear-button slot even when the search is empty. Its 28 pt
     // hit target must not increase the header height when typing starts.
     private var projectSearchField: some View {
-      HStack(spacing: 8) {
+      HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
         Image(systemName: "magnifyingglass")
           .font(.system(size: WorkspaceDesign.iconSize))
           .foregroundStyle(.secondary)
@@ -751,9 +752,9 @@
             WorkspaceIconButton(symbol: "xmark.circle.fill", title: "清空搜索") { search = "" }
           }
         }
-        .frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.iconTarget)
+        .frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.logControlHeight, alignment: .trailing)
       }
-      .padding(.horizontal, 8)
+      .padding(.leading, WorkspaceDesign.compact)
       .frame(width: 200, height: 32)
       .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
       .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary).allowsHitTesting(false) }
@@ -773,7 +774,13 @@
           Button {
             Task { await m.scan() }
           } label: {
-            Label("刷新", systemImage: "arrow.clockwise").imageScale(.large)
+            HStack(alignment: .center, spacing: WorkspaceDesign.compact) {
+              Image(systemName: "arrow.clockwise")
+                .font(.system(size: WorkspaceDesign.iconSize, weight: .regular))
+                .accessibilityHidden(true)
+              Text("刷新")
+            }
+            .frame(minHeight: WorkspaceDesign.logControlHeight, alignment: .center)
           }.workspaceSecondaryAction().disabled(m.scanning || m.root.isEmpty).workspaceTooltip("刷新项目")
           Button {
             m.edit()

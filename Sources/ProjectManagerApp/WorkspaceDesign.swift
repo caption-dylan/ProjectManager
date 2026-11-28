@@ -12,18 +12,14 @@ enum WorkspaceDesign {
   static let group: CGFloat = 16
   static let page: CGFloat = 24
   static let radius: CGFloat = 16
-  static let shortcutFace: CGFloat = 36
-  static let shortcutTarget: CGFloat = 44
-  static let shortcutRadius: CGFloat = 8
-  static let shortcutIconSize: CGFloat = 14
-  static let shortcutHitSpacing: CGFloat = 4 // 12pt between visible 36pt faces
+  static let shortcutHitSpacing: CGFloat = 3
+  static let shortcutDividerHeight: CGFloat = 16
+  static let shortcutDividerWidth: CGFloat = 1
   static let logControlHeight: CGFloat = 30
   static let controlRadius: CGFloat = 7
   static let borderWidth: CGFloat = 1
   static let pressScale: CGFloat = 0.96
-  static var shortcutBackground: Color { Color.primary.opacity(0.07) }
   static var shortcutSelected: Color { Color.primary.opacity(0.16) }
-  static var shortcutHover: Color { Color.primary.opacity(0.12) }
   static var shortcutBorder: Color { Color.primary.opacity(0.22) }
   static let iconSize: CGFloat = 14
   static let iconTarget: CGFloat = 28
@@ -76,12 +72,14 @@ struct WorkspaceToastMessage: Identifiable {
 @MainActor struct WorkspaceActionStyle: ButtonStyle {
   enum Kind { case primary, secondary, danger, icon }
   var kind: Kind
+  var selected = false
   func makeBody(configuration: Configuration) -> some View {
-    Surface(configuration: configuration, kind: kind)
+    Surface(configuration: configuration, kind: kind, selected: selected)
   }
   @MainActor private struct Surface: View {
     let configuration: ButtonStyle.Configuration
     let kind: Kind
+    let selected: Bool
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -89,7 +87,7 @@ struct WorkspaceToastMessage: Identifiable {
     private var danger: Bool { kind == .danger || configuration.role == .destructive }
     private var ink: Color { danger ? Color(nsColor: .systemRed) : .primary }
     private var fill: Double {
-      if kind == .icon { return !enabled ? 0.035 : configuration.isPressed ? 0.16 : hovered ? 0.12 : 0.06 }
+      if kind == .icon { return !enabled ? 0.035 : configuration.isPressed || selected ? 0.16 : hovered ? 0.12 : 0.06 }
       let base: Double = kind == .primary ? 0.12 : danger ? 0.045 : 0.04
       return base + (enabled ? (configuration.isPressed ? 0.09 : hovered ? 0.045 : 0) : 0)
     }
@@ -102,7 +100,7 @@ struct WorkspaceToastMessage: Identifiable {
         .frame(minHeight: WorkspaceDesign.logControlHeight)
         .background((danger ? ink : Color.primary).opacity(fill), in: shape)
         .overlay {
-          shape.strokeBorder(ink.opacity(kind == .icon ? 0 : (contrast == .increased ? 0.48 : kind == .primary ? 0.22 : danger ? 0.27 : 0.12)), lineWidth: 1)
+          shape.strokeBorder(ink.opacity(kind == .icon ? (selected ? 0.22 : 0) : (contrast == .increased ? 0.48 : kind == .primary ? 0.22 : danger ? 0.27 : 0.12)), lineWidth: 1)
             .allowsHitTesting(false)
         }
         .contentShape(shape)
@@ -115,7 +113,40 @@ struct WorkspaceToastMessage: Identifiable {
   }
 }
 
+/// Give native menu and checkbox controls the same visual surface as toolbar
+/// buttons, without replacing their native menu, toggle or keyboard behavior.
+@MainActor private struct WorkspaceBorderedControl: ViewModifier {
+  let iconOnly: Bool
+  @Environment(\.isEnabled) private var enabled
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.colorSchemeContrast) private var contrast
+  @State private var hovered = false
+
+  func body(content: Content) -> some View {
+    let shape = RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius)
+    content
+      .font(.callout.weight(.medium))
+      .padding(.horizontal, iconOnly ? 0 : WorkspaceDesign.compact)
+      .frame(minWidth: iconOnly ? WorkspaceDesign.iconTarget : nil,
+             minHeight: WorkspaceDesign.logControlHeight)
+      .background(Color.primary.opacity(enabled && hovered ? 0.10 : 0.04), in: shape)
+      .overlay {
+        shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.48 : enabled && hovered ? 0.28 : 0.18),
+                           lineWidth: WorkspaceDesign.borderWidth)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
+      .contentShape(shape)
+      .onHover { hovered = enabled && $0 }
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+  }
+}
+
 extension View {
+  @MainActor func workspaceBorderedControl(iconOnly: Bool = false) -> some View {
+    modifier(WorkspaceBorderedControl(iconOnly: iconOnly))
+  }
+
   @MainActor func workspacePrimaryAction() -> some View {
     self.buttonStyle(WorkspaceActionStyle(kind: .primary))
   }
@@ -397,36 +428,14 @@ extension View {
   }
 }
 
-/// Repository actions have a 36pt visual surface inside a 44pt hit area.
-@MainActor struct RepositoryShortcutStyle: ButtonStyle {
-  var selected = false
-  func makeBody(configuration: Configuration) -> some View {
-    Surface(configuration: configuration, selected: selected)
-  }
-  @MainActor private struct Surface: View {
-    let configuration: ButtonStyle.Configuration
-    let selected: Bool
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
-    @State private var hovered = false
-    var body: some View {
-      let shape = RoundedRectangle(cornerRadius: WorkspaceDesign.shortcutRadius)
-      configuration.label
-        .foregroundStyle(selected || hovered ? Color.primary : Color.secondary)
-        .frame(width: WorkspaceDesign.shortcutFace, height: WorkspaceDesign.shortcutFace)
-        .background(selected ? WorkspaceDesign.shortcutSelected : hovered ? WorkspaceDesign.shortcutHover : WorkspaceDesign.shortcutBackground, in: shape)
-        .overlay {
-          shape.strokeBorder(selected || contrast == .increased ? WorkspaceDesign.shortcutBorder : Color.clear, lineWidth: WorkspaceDesign.borderWidth)
-        }
-        .scaleEffect(configuration.isPressed && !reduceMotion ? WorkspaceDesign.pressScale : 1)
-        .frame(width: WorkspaceDesign.shortcutTarget, height: WorkspaceDesign.shortcutTarget)
-        .contentShape(Rectangle())
-        .opacity(enabled ? 1 : 0.45)
-        .onHover { hovered = enabled && $0 }
-        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: configuration.isPressed)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
-    }
+/// A thin vertical separator; used only between nonempty action groups.
+@MainActor struct WorkspaceActionDivider: View {
+  var body: some View {
+    Rectangle()
+      .fill(Color.secondary.opacity(0.38))
+      .frame(width: WorkspaceDesign.shortcutDividerWidth, height: WorkspaceDesign.shortcutDividerHeight)
+      .accessibilityHidden(true)
+      .allowsHitTesting(false)
   }
 }
 
