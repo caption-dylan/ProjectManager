@@ -113,7 +113,40 @@ struct WorkspaceToastMessage: Identifiable {
   }
 }
 
+/// Give native menu and checkbox controls the same visual surface as toolbar
+/// buttons, without replacing their native menu, toggle or keyboard behavior.
+@MainActor private struct WorkspaceBorderedControl: ViewModifier {
+  let iconOnly: Bool
+  @Environment(\.isEnabled) private var enabled
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.colorSchemeContrast) private var contrast
+  @State private var hovered = false
+
+  func body(content: Content) -> some View {
+    let shape = RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius)
+    content
+      .font(.callout.weight(.medium))
+      .padding(.horizontal, iconOnly ? 0 : WorkspaceDesign.compact)
+      .frame(minWidth: iconOnly ? WorkspaceDesign.iconTarget : nil,
+             minHeight: WorkspaceDesign.logControlHeight)
+      .background(Color.primary.opacity(enabled && hovered ? 0.10 : 0.04), in: shape)
+      .overlay {
+        shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.48 : enabled && hovered ? 0.28 : 0.18),
+                           lineWidth: WorkspaceDesign.borderWidth)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
+      .contentShape(shape)
+      .onHover { hovered = enabled && $0 }
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+  }
+}
+
 extension View {
+  @MainActor func workspaceBorderedControl(iconOnly: Bool = false) -> some View {
+    modifier(WorkspaceBorderedControl(iconOnly: iconOnly))
+  }
+
   @MainActor func workspacePrimaryAction() -> some View {
     self.buttonStyle(WorkspaceActionStyle(kind: .primary))
   }

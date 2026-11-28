@@ -1013,8 +1013,8 @@
     }
     private var logActions: some View {
       HStack(alignment: .center, spacing: WorkspaceDesign.compact) {
-        Toggle("自动滚动（纵向）", isOn: $follow).toggleStyle(.checkbox)
-          .frame(minHeight: WorkspaceDesign.logControlHeight)
+        Toggle("自动滚动", isOn: $follow).toggleStyle(.checkbox)
+          .workspaceBorderedControl()
         CopyButton(value: log).disabled(log.isEmpty)
         Button("导出") { export() }.workspaceSecondaryAction().disabled(log.isEmpty)
         if let r, !r.buildURL.isEmpty {
