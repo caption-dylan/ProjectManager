@@ -196,8 +196,18 @@ public enum NiceDBCLI {
     let updated: Int?
     let skipped: Int?
     let failed: Int?
-    let total: Int?
-    let results: [TestItem]?
+  }
+  // Import results have a different item shape; decode test responses separately.
+  private struct TestEnvelope: Decodable {
+    let protocolVersion: Int
+    let success: Bool
+    let code: String
+    let data: TestData?
+  }
+  private struct TestData: Decodable {
+    let total: Int
+    let failed: Int
+    let results: [TestItem]
   }
   private struct TestItem: Decodable {
     let success: Bool
@@ -206,6 +216,7 @@ public enum NiceDBCLI {
   private struct Response {
     let status: Int32
     let envelope: Envelope?
+    let testEnvelope: TestEnvelope?
   }
   private static func run(_ executable: URL, arguments: [String], input: Data? = nil) throws -> Response {
     let process = Process()
@@ -234,7 +245,9 @@ public enum NiceDBCLI {
     guard process.terminationReason == .exit else {
       throw PMError("NiceDB CLI 异常终止，写入结果未知；请先核对 NiceDB 配置和凭据，不要自动重试。")
     }
-    return Response(status: process.terminationStatus, envelope: try? JSONDecoder().decode(Envelope.self, from: data))
+    return Response(status: process.terminationStatus,
+                    envelope: try? JSONDecoder().decode(Envelope.self, from: data),
+                    testEnvelope: try? JSONDecoder().decode(TestEnvelope.self, from: data))
   }
   private static func failure(_ response: Response) -> PMError {
     switch response.status {
@@ -286,9 +299,9 @@ public enum NiceDBCLI {
       if response.status == 2 {
         throw PMError("NiceDB CLI 拒绝临时测试命令或连接参数，请升级至支持临时连接测试的版本并核对数据库配置。")
       }
-      guard let envelope = response.envelope, envelope.protocolVersion == 1,
+      guard let envelope = response.testEnvelope, envelope.protocolVersion == 1,
             let data = envelope.data, data.total == 1,
-            let results = data.results, results.count == 1, let item = results.first,
+            data.results.count == 1, let item = data.results.first,
             (response.status == 0 && envelope.success && envelope.code == "OK" && data.failed == 0 && item.success)
               || (response.status == 7 && !envelope.success && envelope.code == "TEST_FAILED" && data.failed == 1 && !item.success)
       else { throw PMError("NiceDB CLI 未返回有效的临时连接测试结果，请检查 CLI 版本及运行状态。") }
