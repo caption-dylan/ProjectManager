@@ -408,7 +408,7 @@
       let busy = binding.map { m.active($0) } ?? false
       let pending = binding.map { m.launching.contains($0.id) && blocking == nil } ?? false
       let launchFailed = binding.map { m.buildLaunchErrors[$0.id] != nil } ?? false
-      let controls = HStack(spacing: WorkspaceDesign.compact) {
+      let controls = HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
         if let binding {
           branchControl(t, binding: binding)
           buildButton(t, binding: binding, latest: latest, blocking: blocking, busy: busy, pending: pending)
@@ -427,22 +427,23 @@
             .workspaceTooltip("本地仓库不可用").accessibilityLabel("本地仓库不可用")
         }
       }
+      let actions = HStack(alignment: .center, spacing: WorkspaceDesign.shortcutHitSpacing) {
+        controls
+        WorkspaceActionDivider()
+        shortcuts
+      }.fixedSize(horizontal: true, vertical: false)
       ViewThatFits(in: .horizontal) {
-        HStack(alignment: .center, spacing: WorkspaceDesign.row) {
+        HStack(alignment: .center, spacing: WorkspaceDesign.shortcutHitSpacing) {
           Text(t.title).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
-          Spacer(minLength: 0)
-          controls
-          shortcuts
+          Spacer(minLength: WorkspaceDesign.shortcutHitSpacing)
+          actions
         }
-        VStack(alignment: .leading, spacing: WorkspaceDesign.compact) {
-          HStack {
-            Text(t.title).font(.subheadline).foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-            controls
-          }
+        VStack(alignment: .leading, spacing: WorkspaceDesign.shortcutHitSpacing) {
+          Text(t.title).font(.subheadline).foregroundStyle(.secondary)
           ScrollView(.horizontal) {
-            shortcuts.frame(maxWidth: .infinity, alignment: .trailing)
-          }.scrollIndicators(.hidden)
+            actions
+          }.scrollIndicators(.automatic)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
       }
     }
