@@ -363,17 +363,21 @@
       }
     }
     var body: some View {
-      VStack(alignment: .leading, spacing: WorkspaceDesign.row) {
-        header
+      VStack(alignment: .leading, spacing: inGrid ? CGFloat(ProjectCardLayout.rowSpacing) : WorkspaceDesign.row) {
+        header.frame(height: inGrid ? CGFloat(ProjectCardLayout.headerHeight) : nil)
         if visibleTypes.isEmpty {
           WorkspaceEmptySection(title: "尚未配置构建", detail: "添加仓库或绑定 Jenkins Job", symbol: "hammer")
         } else {
           ForEach(visibleTypes) { t in
             backendRow(t)
+              .frame(height: inGrid ? CGFloat(ProjectCardLayout.rowHeight) : nil)
           }
         }
       }
       .frame(maxWidth: .infinity, alignment: .topLeading)
+      // Reserve two backend rows in every dashboard card, without creating a
+      // fake repository or an interactive placeholder for the missing backend.
+      .frame(height: inGrid ? CGFloat(ProjectCardLayout.buildHeight) : nil, alignment: .topLeading)
       .sheet(item: $log) { route in
         WorkspaceSheet(width: 920, height: 640) {
           BuildLogRouteView(projectID: projectID, route: route).environmentObject(m)
@@ -432,18 +436,32 @@
         WorkspaceActionDivider()
         shortcuts
       }.fixedSize(horizontal: true, vertical: false)
-      ViewThatFits(in: .horizontal) {
+      if inGrid {
+        // A narrow card must not grow taller simply because one backend has
+        // additional tools. Keep its label visible and its actions on one row.
         HStack(alignment: .center, spacing: WorkspaceDesign.shortcutHitSpacing) {
           Text(t.title).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
-          Spacer(minLength: WorkspaceDesign.shortcutHitSpacing)
-          actions
+          ViewThatFits(in: .horizontal) {
+            actions.frame(maxWidth: .infinity, alignment: .trailing)
+            ScrollView(.horizontal) {
+              actions
+            }.scrollIndicators(.hidden)
+          }
         }
-        VStack(alignment: .leading, spacing: WorkspaceDesign.shortcutHitSpacing) {
-          Text(t.title).font(.subheadline).foregroundStyle(.secondary)
-          ScrollView(.horizontal) {
+      } else {
+        ViewThatFits(in: .horizontal) {
+          HStack(alignment: .center, spacing: WorkspaceDesign.shortcutHitSpacing) {
+            Text(t.title).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: WorkspaceDesign.shortcutHitSpacing)
             actions
-          }.scrollIndicators(.automatic)
-            .frame(maxWidth: .infinity, alignment: .trailing)
+          }
+          VStack(alignment: .leading, spacing: WorkspaceDesign.shortcutHitSpacing) {
+            Text(t.title).font(.subheadline).foregroundStyle(.secondary)
+            ScrollView(.horizontal) {
+              actions
+            }.scrollIndicators(.automatic)
+              .frame(maxWidth: .infinity, alignment: .trailing)
+          }
         }
       }
     }
@@ -460,7 +478,15 @@
     }
     private func logButton(_ t: RepoType, binding: JenkinsBinding?, record: BuildRecord?, pending: Bool, enabled: Bool) -> some View {
       Button { openLog(t, binding: binding, record: record, pending: pending) } label: {
-        Image(systemName: "doc.text").workspaceIconGlyph().workspaceProjectActionHighlight()
+        HStack(alignment: .center, spacing: WorkspaceDesign.shortcutHitSpacing) {
+          Image(systemName: "doc.text").workspaceIconGlyph().workspaceProjectActionHighlight()
+            .accessibilityHidden(true)
+          if inGrid && visibleTypes.count == 1 {
+            Text("构建详情").font(.caption.weight(.medium))
+              .padding(.trailing, WorkspaceDesign.compact)
+              .fixedSize()
+          }
+        }
       }.workspaceIconAction().disabled(!enabled)
         .workspaceTooltip(t.title + " · 构建详情 / 日志").accessibilityLabel(t.title + " 构建详情 / 日志")
     }

@@ -117,6 +117,7 @@ struct WorkspaceToastMessage: Identifiable {
 /// buttons, without replacing their native menu, toggle or keyboard behavior.
 @MainActor private struct WorkspaceBorderedControl: ViewModifier {
   let iconOnly: Bool
+  let showsBorder: Bool
   @Environment(\.isEnabled) private var enabled
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorSchemeContrast) private var contrast
@@ -129,12 +130,16 @@ struct WorkspaceToastMessage: Identifiable {
       .padding(.horizontal, iconOnly ? 0 : WorkspaceDesign.compact)
       .frame(minWidth: iconOnly ? WorkspaceDesign.iconTarget : nil,
              minHeight: WorkspaceDesign.logControlHeight)
-      .background(Color.primary.opacity(enabled && hovered ? 0.10 : 0.04), in: shape)
+      .background(Color.primary.opacity(showsBorder
+        ? (enabled && hovered ? 0.10 : 0.04)
+        : (!enabled ? 0.035 : hovered ? 0.12 : 0.06)), in: shape)
       .overlay {
-        shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.48 : enabled && hovered ? 0.28 : 0.18),
-                           lineWidth: WorkspaceDesign.borderWidth)
-          .allowsHitTesting(false)
-          .accessibilityHidden(true)
+        if showsBorder {
+          shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.48 : enabled && hovered ? 0.28 : 0.18),
+                             lineWidth: WorkspaceDesign.borderWidth)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
       }
       .contentShape(shape)
       .onHover { hovered = enabled && $0 }
@@ -143,8 +148,8 @@ struct WorkspaceToastMessage: Identifiable {
 }
 
 extension View {
-  @MainActor func workspaceBorderedControl(iconOnly: Bool = false) -> some View {
-    modifier(WorkspaceBorderedControl(iconOnly: iconOnly))
+  @MainActor func workspaceBorderedControl(iconOnly: Bool = false, showsBorder: Bool = true) -> some View {
+    modifier(WorkspaceBorderedControl(iconOnly: iconOnly, showsBorder: showsBorder))
   }
 
   @MainActor func workspacePrimaryAction() -> some View {

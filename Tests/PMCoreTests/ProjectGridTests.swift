@@ -14,8 +14,8 @@ final class ProjectGridTests: XCTestCase {
     XCTAssertEqual(ProjectGridMode.single.columnCount(contentWidth: 1840), 1)
   }
   func testCardBuildAreaReservesTwoRows() {
-    XCTAssertEqual(ProjectCardLayout.buildHeight, 108)
-    XCTAssertGreaterThanOrEqual(ProjectCardLayout.headerHeight, 28)
+    XCTAssertEqual(ProjectCardLayout.buildHeight, 112)
+    XCTAssertGreaterThanOrEqual(ProjectCardLayout.headerHeight, 30)
     XCTAssertGreaterThanOrEqual(ProjectCardLayout.rowHeight, 28)
     XCTAssertEqual(ProjectCardLayout.buildHeight - ProjectCardLayout.headerHeight - ProjectCardLayout.rowSpacing, 2 * ProjectCardLayout.rowHeight + ProjectCardLayout.rowSpacing)
   }

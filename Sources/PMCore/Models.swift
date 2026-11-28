@@ -15,7 +15,7 @@ public enum ProjectGridMode: String, Sendable {
 public enum ProjectCardLayout {
   public static let rowHeight: Double = 32
   public static let rowSpacing: Double = 8
-  public static let headerHeight: Double = 28
+  public static let headerHeight: Double = 32
   public static var buildHeight: Double { headerHeight + rowSpacing + 2 * rowHeight + rowSpacing }
 }
 
