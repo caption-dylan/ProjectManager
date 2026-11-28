@@ -774,7 +774,13 @@
           Button {
             Task { await m.scan() }
           } label: {
-            Label("刷新", systemImage: "arrow.clockwise").imageScale(.large)
+            HStack(alignment: .center, spacing: WorkspaceDesign.compact) {
+              Image(systemName: "arrow.clockwise")
+                .font(.system(size: WorkspaceDesign.iconSize, weight: .regular))
+                .accessibilityHidden(true)
+              Text("刷新")
+            }
+            .frame(minHeight: WorkspaceDesign.logControlHeight, alignment: .center)
           }.workspaceSecondaryAction().disabled(m.scanning || m.root.isEmpty).workspaceTooltip("刷新项目")
           Button {
             m.edit()
