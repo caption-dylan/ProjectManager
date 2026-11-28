@@ -79,8 +79,9 @@ public struct NiceDBImportPlan: Sendable {
         record["tls"] = "disable"
         record["host"] = host
         record["port"] = db.port
-        if !c.schema.isEmpty { record["database"] = c.schema }
-        if !db.username.isEmpty { record["user"] = db.username }
+        // Explicit empty values replace stale saved settings too.
+        record["database"] = c.schema
+        record["user"] = db.username
         if driver == "clickhouse" {
           let proto = trim(db.extra["protocol"] ?? "").lowercased()
           if proto == "https" {
@@ -94,7 +95,8 @@ public struct NiceDBImportPlan: Sendable {
           }
         }
       }
-      if !db.password.isEmpty { record["password"] = db.password }
+      // An empty password explicitly clears the old NiceDB credential slot.
+      record["password"] = db.password
       records.append(record)
     }
     let payload = try JSONSerialization.data(withJSONObject: records, options: [.sortedKeys])
@@ -111,10 +113,54 @@ public struct NiceDBSyncReport: Sendable {
   public let warnings: [String]
   public var message: String {
     var lines = ["新增 \(created) · 更新 \(updated) · 跳过 \(skipped) · 失败 \(failed)"]
-    if skipped > 0 { lines.append("重复连接已保留原配置（包括环境、TLS、密码和原分组），不会覆盖或移动。") }
+    if skipped > 0 { lines.append("存在未更新的连接，请核对 NiceDB CLI 版本及同步结果。") }
     if failed > 0 { lines.append("部分导入失败，成功项已保留。请检查 NiceDB 中的连接配置后再同步。") }
     lines += warnings
     return lines.joined(separator: "\n")
+  }
+}
+
+/// One temporary CLI request per schema (the CLI accepts exactly one connection).
+public struct NiceDBTestPlan: Sendable {
+  public struct Entry: Sendable {
+    public let label: String
+    public let payload: Data
+  }
+  public let entries: [Entry]
+  public let warnings: [String]
+
+  public static func make(database: DBResource) throws -> Self {
+    // Reuse the sync mapping, including Redis index, MongoDB authSource and explicit TLS disable.
+    // Temporary tests do not require a saved project name or an existing NiceDB connection.
+    let plan = try NiceDBImportPlan.make(projectName: "临时连接测试", databases: [database],
+                                       environment: database.environment, only: database.id)
+    guard let rows = try JSONSerialization.jsonObject(with: plan.payload) as? [[String: Any]],
+          !rows.isEmpty else { throw PMError("无法生成临时连接测试配置。") }
+    let entries = try rows.map { row -> Entry in
+      let target = (row["target"] as? [String: Any]) ?? row
+      let label = (target["database"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        ?? (target["database"] as? Int).map { "DB \($0)" } ?? "默认库"
+      return Entry(label: label, payload: try JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]))
+    }
+    return Self(entries: entries, warnings: plan.warnings.map {
+      $0.replacingOccurrences(of: "同步", with: "测试").replacingOccurrences(of: "在 NiceDB 核对", with: "核对")
+    })
+  }
+}
+
+public struct NiceDBTestReport: Sendable {
+  public struct Item: Sendable {
+    public let label: String
+    public let success: Bool
+    public let reason: String
+  }
+  public let items: [Item]
+  public let warnings: [String]
+  public var failed: Int { items.filter { !$0.success }.count }
+  public var message: String {
+    (["不使用 TLS · 成功 \(items.count - failed) / \(items.count) · 失败 \(failed)"]
+      + items.map { "\($0.label)：\($0.success ? "连接成功" : $0.reason)" }
+      + warnings).joined(separator: "\n")
   }
 }
 
@@ -152,10 +198,52 @@ public enum NiceDBCLI {
     let updated: Int?
     let skipped: Int?
     let failed: Int?
+    let results: [ImportItem]?
+  }
+  private struct ImportItem: Decodable {
+    let index: Int
+    let action: String
+    let connection: ConnectionSummary?
+  }
+  private struct ConnectionSummary: Decodable {
+    let id: String
+    let name: String
+    let folder: String?
+    let environment: String
+    let driver: String
+  }
+  private struct FolderSummary: Decodable {
+    let id: String
+    let name: String
+    let parent: String?
+  }
+  private struct ListEnvelope<Item: Decodable>: Decodable {
+    let protocolVersion: Int
+    let success: Bool
+    let code: String
+    let data: [Item]?
+  }
+  // Import results have a different item shape; decode test responses separately.
+  private struct TestEnvelope: Decodable {
+    let protocolVersion: Int
+    let success: Bool
+    let code: String
+    let data: TestData?
+  }
+  private struct TestData: Decodable {
+    let total: Int
+    let failed: Int
+    let results: [TestItem]
+  }
+  private struct TestItem: Decodable {
+    let success: Bool
+    let code: String
   }
   private struct Response {
     let status: Int32
     let envelope: Envelope?
+    let testEnvelope: TestEnvelope?
+    let raw: Data
   }
   private static func run(_ executable: URL, arguments: [String], input: Data? = nil) throws -> Response {
     let process = Process()
@@ -184,7 +272,9 @@ public enum NiceDBCLI {
     guard process.terminationReason == .exit else {
       throw PMError("NiceDB CLI 异常终止，写入结果未知；请先核对 NiceDB 配置和凭据，不要自动重试。")
     }
-    return Response(status: process.terminationStatus, envelope: try? JSONDecoder().decode(Envelope.self, from: data))
+    return Response(status: process.terminationStatus,
+                    envelope: try? JSONDecoder().decode(Envelope.self, from: data),
+                    testEnvelope: try? JSONDecoder().decode(TestEnvelope.self, from: data), raw: data)
   }
   private static func failure(_ response: Response) -> PMError {
     switch response.status {
@@ -208,11 +298,126 @@ public enum NiceDBCLI {
       throw PMError("NiceDB CLI 协议不兼容，需要 protocolVersion 1 的 CLI。")
     }
   }
+  private static func testReason(_ code: String) -> String {
+    // Only known, sanitized reason categories may reach the UI.
+    switch code {
+    case "AUTH_FAILED": return "认证失败（AUTH_FAILED）"
+    case "TLS_FAILED": return "TLS 协商失败（TLS_FAILED）"
+    case "ROUTE_FAILED": return "网络路由失败（ROUTE_FAILED）"
+    case "INITIALIZATION_FAILED": return "初始化失败（INITIALIZATION_FAILED）"
+    case "TIMEOUT": return "连接超时（TIMEOUT）"
+    case "KEYCHAIN_ERROR": return "凭据错误（KEYCHAIN_ERROR）"
+    default: return "连接失败（CONNECTION_FAILED）"
+    }
+  }
+
+  public static func test(_ plan: NiceDBTestPlan, configuredPath: String) throws -> NiceDBTestReport {
+    let url = try executable(configuredPath: configuredPath)
+    try checkVersion(url)
+    var items: [NiceDBTestReport.Item] = []
+    for entry in plan.entries {
+      let response: Response
+      do {
+        response = try run(url, arguments: ["connection", "test", "--stdin", "--timeout", "15", "--json"],
+                           input: entry.payload)
+      } catch {
+        throw PMError("无法执行 NiceDB 临时连接测试，请检查 CLI 路径及运行状态。")
+      }
+      if response.status == 2 {
+        throw PMError("NiceDB CLI 拒绝临时测试命令或连接参数，请升级至支持临时连接测试的版本并核对数据库配置。")
+      }
+      guard let envelope = response.testEnvelope, envelope.protocolVersion == 1,
+            let data = envelope.data, data.total == 1,
+            data.results.count == 1, let item = data.results.first,
+            (response.status == 0 && envelope.success && envelope.code == "OK" && data.failed == 0 && item.success)
+              || (response.status == 7 && !envelope.success && envelope.code == "TEST_FAILED" && data.failed == 1 && !item.success)
+      else { throw PMError("NiceDB CLI 未返回有效的临时连接测试结果，请检查 CLI 版本及运行状态。") }
+      items.append(.init(label: entry.label, success: item.success,
+                         reason: item.success ? "" : testReason(item.code)))
+    }
+    return NiceDBTestReport(items: items, warnings: plan.warnings)
+  }
+
+  private static func readList<Item: Decodable>(_ url: URL, arguments: [String],
+                                                as type: Item.Type) throws -> [Item] {
+    let response = try run(url, arguments: arguments)
+    guard response.status == 0 else { throw failure(response) }
+    guard let e = try? JSONDecoder().decode(ListEnvelope<Item>.self, from: response.raw),
+          e.protocolVersion == 1, e.success, e.code == "OK", let data = e.data else {
+      throw PMError("无法核对 NiceDB 已有连接，请检查 CLI 版本；尚未同步。")
+    }
+    return data
+  }
+
+  /// NiceDB matches globally by name/endpoint. Preview first, restrict updates to the
+  /// selected project and environment, and pin the resulting IDs for the actual import.
+  private static func checkedImportPayload(_ plan: NiceDBImportPlan, url: URL,
+                                           arguments: [String]) throws -> Data {
+    let folders = try readList(url, arguments: ["folder", "list", "--json"], as: FolderSummary.self)
+    let existing = try readList(url, arguments: ["connection", "list", "--json"], as: ConnectionSummary.self)
+    func fold(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    let groups = folders.filter { $0.parent == nil && fold($0.name) == fold(plan.group) }
+    guard groups.count <= 1 else { throw PMError("NiceDB 存在同名项目分组，无法安全同步。") }
+    let groupID = groups.first?.id
+    let preview = try run(url, arguments: arguments + ["--dry-run"], input: plan.payload)
+    if preview.status == 9 {
+      throw PMError("NiceDB 更新预检失败（名称、端点冲突、生产环境保护或连接配置无效），尚未同步。")
+    }
+    guard preview.status == 0 else { throw failure(preview) }
+    guard let e = preview.envelope, e.protocolVersion == 1, e.success, e.code == "OK",
+          let d = e.data, d.failed == 0, d.skipped == 0,
+          let created = d.created, let updated = d.updated,
+          created >= 0, updated >= 0, created + updated == plan.count,
+          let items = d.results, items.count == plan.count,
+          var rows = try JSONSerialization.jsonObject(with: plan.payload) as? [[String: Any]],
+          rows.count == plan.count else {
+      throw PMError("NiceDB 未返回有效的更新预检结果，尚未同步。")
+    }
+    var seenIndices = Set<Int>()
+    var seenIDs = Set<String>()
+    for item in items {
+      guard rows.indices.contains(item.index), seenIndices.insert(item.index).inserted,
+            let connection = item.connection, UUID(uuidString: connection.id) != nil,
+            seenIDs.insert(connection.id).inserted,
+            let name = rows[item.index]["name"] as? String,
+            let environment = rows[item.index]["environment"] as? String,
+            fold(connection.name) == fold(name), connection.environment == environment else {
+        throw PMError("NiceDB 连接匹配不唯一或预检结果无效，尚未同步。")
+      }
+      let old = existing.filter { $0.id == connection.id }
+      switch item.action {
+      case "updated":
+        guard let groupID, old.count == 1, old[0].folder == groupID,
+              old[0].environment == environment, old[0].driver == connection.driver else {
+          throw PMError("NiceDB 已有匹配连接属于其他项目、环境或驱动，已阻止覆盖。")
+        }
+      case "created":
+        guard old.isEmpty else { throw PMError("NiceDB 预检连接 ID 冲突，尚未同步。") }
+        // Older duplicate labels include the endpoint. If it changed, do not silently
+        // create a duplicate when an old label with the same base still exists.
+        if let suffix = name.range(of: " [\(environment) ") {
+          let prefix = fold(String(name[..<suffix.upperBound]))
+          if existing.contains(where: { $0.folder == groupID && $0.environment == environment
+                                        && fold($0.name).hasPrefix(prefix) }) {
+            throw PMError("存在使用旧地址区分的同名数据库，请为连接设置唯一名称并核对 NiceDB 旧记录后再同步。")
+          }
+        }
+      default: throw PMError("NiceDB 更新预检返回未知操作，尚未同步。")
+      }
+      rows[item.index]["id"] = connection.id
+    }
+    let payload = try JSONSerialization.data(withJSONObject: rows, options: [.sortedKeys])
+    guard payload.count <= 16 * 1024 * 1024 else { throw PMError("同步内容超过 NiceDB CLI 的 16 MiB 输入限制。") }
+    return payload
+  }
+
   public static func sync(_ plan: NiceDBImportPlan, configuredPath: String) throws -> NiceDBSyncReport {
     let url = try executable(configuredPath: configuredPath)
     try checkVersion(url)
-    let response = try run(url, arguments: ["connection", "import", "--stdin", "--group", plan.group,
-      "--conflict", "skip", "--json"], input: plan.payload)
+    let arguments = ["connection", "import", "--stdin", "--group", plan.group,
+      "--conflict", "update", "--json"]
+    let payload = try checkedImportPayload(plan, url: url, arguments: arguments)
+    let response = try run(url, arguments: arguments, input: payload)
     guard response.status == 0 || response.status == 9 else { throw failure(response) }
     guard let e = response.envelope, e.protocolVersion == 1, let d = e.data,
           let created = d.created, let updated = d.updated, let skipped = d.skipped, let failed = d.failed,

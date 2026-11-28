@@ -530,6 +530,14 @@
                         get: { d.extra["protocol"] ?? "" }, set: { d.extra["protocol"] = $0 }))
                   }
                   EditorTextField("备注", text: $d.remark)
+                  HStack {
+                    Spacer()
+                    NiceDBConnectionTestButton(database: d, configuredPath: m.niceDBCLIPath) { message, warning in
+                      scopedSave.toast = WorkspaceToastMessage(source: .niceDBTest,
+                        title: warning ? "数据库连接测试提示" : "数据库连接测试成功",
+                        message: message, warning: warning)
+                    }
+                  }
                 }
               }
             }
@@ -1121,7 +1129,8 @@
       }
       endpointSection(draft: draft, isXXLJob: true)
       if draft.databases.contains(where: { $0.environment == section }) {
-        NiceDBResourceSection(draft: draft, environment: section, onResult: showNiceDBToast)
+        NiceDBResourceSection(draft: draft, environment: section, onResult: showNiceDBToast,
+                               onTestResult: showDatabaseTestToast)
       }
       endpointSection(draft: draft, isXXLJob: false)
       customResourceSection(draft)
@@ -1207,6 +1216,12 @@
       guard detailVisible else { return }
       toast = WorkspaceToastMessage(source: .niceDB, title: warning ? "NiceDB 同步提示" : "NiceDB 同步完成", message: message, warning: warning)
     }
+    private func showDatabaseTestToast(_ message: String, _ warning: Bool) {
+      guard detailVisible else { return }
+      toast = WorkspaceToastMessage(source: .niceDBTest,
+        title: warning ? "数据库连接测试提示" : "数据库连接测试成功",
+        message: message, warning: warning)
+    }
     @ViewBuilder private var toastOverlay: some View {
       if let notice = toast {
         WorkspaceToast(message: notice) {
@@ -1232,6 +1247,7 @@
     let draft: ProjectDraft
     let environment: String
     let onResult: @MainActor (String, Bool) -> Void
+    let onTestResult: @MainActor (String, Bool) -> Void
     private var databases: [DBResource] { draft.databases.filter { $0.environment == environment } }
     var body: some View {
       if !databases.isEmpty {
@@ -1249,7 +1265,7 @@
         Button("一键同步到 NiceDB") {
           m.syncNiceDB(draft: draft, environment: environment, onResult: onResult)
         }.workspaceSecondaryAction().disabled(databases.isEmpty || m.niceDBSyncBusy)
-          .workspaceTooltip("同步当前环境全部数据库；重复连接跳过。请先退出 NiceDB。")
+          .workspaceTooltip("同步当前环境全部数据库；不存在则新增，已存在则更新。请先退出 NiceDB。")
       }
     }
     private func databaseRow(_ db: DBResource) -> some View {
@@ -1257,6 +1273,7 @@
         HStack {
           Text(db.name.isEmpty ? db.type : db.name).font(.headline)
           Spacer()
+          NiceDBConnectionTestButton(database: db, configuredPath: m.niceDBCLIPath, onResult: onTestResult)
           Button("同步到 NiceDB") {
             m.syncNiceDB(draft: draft, environment: environment, only: db.id, onResult: onResult)
           }.workspaceSecondaryAction().disabled(m.niceDBSyncBusy)
@@ -1264,6 +1281,45 @@
         }
         Text(db.copyText).font(.system(.body, design: .monospaced)).textSelection(.enabled)
       }.workspaceContentSurface()
+    }
+  }
+
+  /// Shared by saved database cards and unsaved editor rows; testing never saves or syncs.
+  @MainActor private struct NiceDBConnectionTestButton: View {
+    let database: DBResource
+    let configuredPath: String
+    let onResult: @MainActor (String, Bool) -> Void
+    @State private var busy = false
+
+    var body: some View {
+      Button {
+        guard !busy else { return }
+        busy = true
+        let snapshot = database
+        let path = configuredPath
+        Task {
+          defer { busy = false }
+          do {
+            let report = try await Task.detached(priority: .utility) {
+              let plan = try NiceDBTestPlan.make(database: snapshot)
+              return try NiceDBCLI.test(plan, configuredPath: path)
+            }.value
+            onResult(report.message, report.failed > 0 || !report.warnings.isEmpty)
+          } catch {
+            onResult((error as? PMError)?.message ?? "数据库连接测试失败，请检查连接配置。", true)
+          }
+        }
+      } label: {
+        HStack(spacing: 6) {
+          if busy { ProgressView().controlSize(.small) }
+          else { Image(systemName: "network") }
+          Text(busy ? "测试中…" : "测试连接")
+        }
+      }
+      .workspaceSecondaryAction()
+      .disabled(busy)
+      .workspaceTooltip("临时测试当前数据库连接，不使用 TLS，不保存到 NiceDB")
+      .accessibilityLabel("测试数据库连接")
     }
   }
 #endif
