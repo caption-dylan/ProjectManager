@@ -58,8 +58,8 @@ public enum RepositoryShortcut: String, CaseIterable, Identifiable, Sendable {
   public var symbol: String {
     switch self {
     case .terminal: return "terminal"
-    case .test: return "t.circle"
-    case .master: return "m.circle"
+    case .test: return "t.square"
+    case .master: return "m.square"
     case .sourceTree: return "point.topleft.down.to.point.bottomright.curvepath"
     case .idea: return "chevron.left.forwardslash.chevron.right"
     }
