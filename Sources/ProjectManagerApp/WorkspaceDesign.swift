@@ -29,7 +29,7 @@ enum WorkspaceDesign {
 /// A single transient, project-scoped message. Each presentation has its own
 /// identity so a previous timeout cannot dismiss a replacement.
 struct WorkspaceToastMessage: Identifiable {
-  enum Source { case login, niceDB, editorSave }
+  enum Source { case login, niceDB, niceDBTest, editorSave }
   let id = UUID()
   let source: Source
   let title: String

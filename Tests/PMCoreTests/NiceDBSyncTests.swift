@@ -119,6 +119,65 @@ final class NiceDBSyncTests: XCTestCase {
     var a = db(); a.schemas = [Schema(name: "one"), Schema(name: "two")]
     return try NiceDBImportPlan.make(projectName: "商城", databases: [a], environment: "TEST")
   }
+  func testTemporaryPlansReuseTLSDisabledMapping() throws {
+    for type in ["MYSQL", "REDIS", "MONGODB", "CLICKHOUSE"] {
+      var resource = db(type, environment: "PROD")
+      resource.schemas = [Schema(name: "one"), Schema(name: "two"), Schema(name: "one")]
+      if type == "REDIS" { resource.index = 3 }
+      if type == "MONGODB" { resource.extra["authSource"] = "admin" }
+      let plan = try NiceDBTestPlan.make(database: resource)
+      XCTAssertEqual(plan.entries.count, type == "REDIS" ? 1 : 2)
+      for entry in plan.entries {
+        let row = try XCTUnwrap(JSONSerialization.jsonObject(with: entry.payload) as? [String: Any])
+        let target = (row["target"] as? [String: Any]) ?? row
+        XCTAssertEqual(target["tls"] as? String, "disable")
+        XCTAssertEqual(row["password"] as? String, resource.password)
+        XCTAssertNil(row["id"]); XCTAssertNil(row["folder"]); XCTAssertNil(row["session"])
+        if type == "REDIS" { XCTAssertEqual(target["database"] as? Int, 3) }
+        if type == "MONGODB" { XCTAssertEqual(target["auth_source"] as? String, "admin") }
+      }
+    }
+    var invalid = db(); invalid.host = ""
+    XCTAssertThrowsError(try NiceDBTestPlan.make(database: invalid))
+  }
+
+  func testTemporaryCLIProtocolAndRedaction() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("nicedb-cli")
+    let script = """
+    #!/usr/bin/env python3
+    import json, sys
+    def emit(data, success=True, code='OK', status=0):
+        print(json.dumps(dict(protocolVersion=1,success=success,code=code,data=data)))
+        sys.exit(status)
+    if sys.argv[1:] == ['version','--json']:
+        emit(dict(protocolVersion=1))
+    assert sys.argv[1:] == ['connection','test','--stdin','--timeout','15','--json']
+    row=json.load(sys.stdin)
+    assert row['tls']=='disable' and row['password']==\(String(reflecting: db().password))
+    assert 'id' not in row and 'folder' not in row
+    print('EXAMPLE_SECRET_SHOULD_NOT_LEAK',file=sys.stderr)
+    if row['database']=='two':
+        emit(dict(total=1,failed=1,results=[dict(id='temp',success=False,code='AUTH_FAILED',message='EXAMPLE_SECRET_SHOULD_NOT_LEAK')]),False,'TEST_FAILED',7)
+    if row['database']=='bad':
+        emit(dict(total=1,failed=0,results=[]))
+    emit(dict(total=1,failed=0,results=[dict(id='temp',success=True,code='OK')]))
+    """
+    try script.write(to: url, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+    var resource = db()
+    resource.schemas = [Schema(name: "one"), Schema(name: "two")]
+    let report = try NiceDBCLI.test(NiceDBTestPlan.make(database: resource), configuredPath: url.path)
+    XCTAssertEqual(report.items.map { $0.success }, [true, false])
+    XCTAssertEqual(report.failed, 1)
+    XCTAssertTrue(report.message.contains("AUTH_FAILED"))
+    XCTAssertFalse(report.message.contains("EXAMPLE_SECRET"))
+    resource.schemas = [Schema(name: "bad")]
+    XCTAssertThrowsError(try NiceDBCLI.test(NiceDBTestPlan.make(database: resource), configuredPath: url.path))
+  }
+
   func testImportSuccessAndSkip() throws {
     let plan = try mockPlan()
     try mock("success") { path in
