@@ -738,7 +738,7 @@
     // Reserve the clear-button slot even when the search is empty. Its 28 pt
     // hit target must not increase the header height when typing starts.
     private var projectSearchField: some View {
-      HStack(spacing: 8) {
+      HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
         Image(systemName: "magnifyingglass")
           .font(.system(size: WorkspaceDesign.iconSize))
           .foregroundStyle(.secondary)
@@ -752,9 +752,9 @@
             WorkspaceIconButton(symbol: "xmark.circle.fill", title: "清空搜索") { search = "" }
           }
         }
-        .frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.iconTarget)
+        .frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.logControlHeight, alignment: .trailing)
       }
-      .padding(.horizontal, 8)
+      .padding(.leading, WorkspaceDesign.compact)
       .frame(width: 200, height: 32)
       .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
       .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary).allowsHitTesting(false) }
