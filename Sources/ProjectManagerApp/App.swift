@@ -352,7 +352,7 @@
       .menuStyle(.borderlessButton)
       .menuIndicator(iconOnly ? .hidden : .visible)
       .fixedSize()
-      .workspaceBorderedControl(iconOnly: iconOnly)
+      .workspaceBorderedControl(iconOnly: iconOnly, showsBorder: project == nil)
       .disabled(busy || m.store == nil || (project == nil && m.projects.isEmpty))
       .workspaceTooltip(project == nil ? "导出所有项目配置" : "导出当前项目配置")
       .accessibilityLabel(project == nil ? "导出所有项目配置" : "导出当前项目配置")
