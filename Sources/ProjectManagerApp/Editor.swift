@@ -1265,7 +1265,7 @@
         Button("一键同步到 NiceDB") {
           m.syncNiceDB(draft: draft, environment: environment, onResult: onResult)
         }.workspaceSecondaryAction().disabled(databases.isEmpty || m.niceDBSyncBusy)
-          .workspaceTooltip("同步当前环境全部数据库；重复连接跳过。请先退出 NiceDB。")
+          .workspaceTooltip("同步当前环境全部数据库；不存在则新增，已存在则更新。请先退出 NiceDB。")
       }
     }
     private func databaseRow(_ db: DBResource) -> some View {

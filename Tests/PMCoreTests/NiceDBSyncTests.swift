@@ -42,7 +42,7 @@ final class NiceDBSyncTests: XCTestCase {
     let r = try rows(plan)
     let redis = try XCTUnwrap(r[0]["target"] as? [String: Any])
     XCTAssertEqual(redis["database"] as? Int, 3); XCTAssertEqual(redis["host"] as? String, "2001:db8::10")
-    XCTAssertNil(r[0]["password"]); XCTAssertEqual(redis["user"] as? String, ""); XCTAssertEqual(redis["tls"] as? String, "disable")
+    XCTAssertEqual(r[0]["password"] as? String, ""); XCTAssertEqual(redis["user"] as? String, ""); XCTAssertEqual(redis["tls"] as? String, "disable")
     let mongo = try XCTUnwrap(r[1]["target"] as? [String: Any])
     XCTAssertEqual(mongo["auth_source"] as? String, "admin"); XCTAssertEqual(mongo["driver"] as? String, "mongodb")
     XCTAssertEqual(r[2]["tls"] as? String, "disable"); XCTAssertNil(r[2]["uri"])
@@ -96,19 +96,33 @@ final class NiceDBSyncTests: XCTestCase {
         sys.exit(status)
     if sys.argv[1:] == ['version','--json']:
         result(dict(protocolVersion=2 if mode=='version' else 1,version='demo'))
-    if sys.argv[1:] != ['connection','import','--stdin','--group','商城','--conflict','skip','--json']:
+    ids=['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222']
+    existing=mode in ['update','foreign','duplicate']
+    def summary(i,name):
+        return dict(id=ids[i],name=name,folder='other' if mode=='foreign' else 'group',environment='development',driver='mysql')
+    if sys.argv[1:] == ['folder','list','--json']:
+        if mode=='busy': result({},False,'CONFIG_BUSY',status=5)
+        result([dict(id='group',name='商城',parent=None)])
+    if sys.argv[1:] == ['connection','list','--json']:
+        result([summary(0,'商城-mysql-test-one'),summary(1,'商城-mysql-test-two')] if existing else [])
+    args=['connection','import','--stdin','--group','商城','--conflict','update','--json']
+    if sys.argv[1:] not in [args,args+['--dry-run']]:
         sys.exit(2)
-    if mode == 'busy':
-        result({},False,'CONFIG_BUSY',status=5)
     rows=json.load(sys.stdin)
     assert len(rows)==2 and all(r['environment']=='development' and r['tls']=='disable' for r in rows)
     assert rows[0]['password']==\(String(reflecting: db().password))
+    if '--dry-run' in sys.argv:
+        action='updated' if existing else 'created'
+        results=[dict(index=i,action=action,connection=summary(0 if mode=='duplicate' else i,r['name'])) for i,r in enumerate(rows)]
+        result(dict(created=0 if existing else 2,updated=2 if existing else 0,skipped=0,failed=0,results=results))
+    assert mode not in ['foreign','duplicate']
+    assert [r['id'] for r in rows]==ids
     print('EXAMPLE_SECRET_SHOULD_NOT_LEAK',file=sys.stderr)
     if mode=='bad':
         print('EXAMPLE_SECRET_SHOULD_NOT_LEAK');sys.exit(0)
     if mode=='recovery': result({},False,'RECOVERY_REQUIRED',status=8)
     if mode=='partial': result(dict(created=1,updated=0,skipped=0,failed=1),False,'PARTIAL',status=9)
-    if mode=='skip': result(dict(created=0,updated=0,skipped=2,failed=0))
+    if mode=='update': result(dict(created=0,updated=2,skipped=0,failed=0))
     result(dict(created=2,updated=0,skipped=0,failed=0))
     """
     try script.write(to: url, atomically: true, encoding: .utf8)
@@ -178,16 +192,38 @@ final class NiceDBSyncTests: XCTestCase {
     XCTAssertThrowsError(try NiceDBCLI.test(NiceDBTestPlan.make(database: resource), configuredPath: url.path))
   }
 
-  func testImportSuccessAndSkip() throws {
+  func testImportSuccessAndUpdate() throws {
     let plan = try mockPlan()
     try mock("success") { path in
       try NiceDBCLI.check(configuredPath: path)
       XCTAssertEqual(try NiceDBCLI.sync(plan, configuredPath: path).created, 2)
     }
-    try mock("skip") { path in
+    try mock("update") { path in
       let report = try NiceDBCLI.sync(plan, configuredPath: path)
-      XCTAssertEqual(report.skipped, 2); XCTAssertTrue(report.message.contains("不会覆盖"))
+      XCTAssertEqual(report.updated, 2); XCTAssertEqual(report.created, 0)
+      XCTAssertEqual(report.skipped, 0)
     }
+  }
+  func testUnsafeUpdatePreviewIsRejected() throws {
+    let plan = try mockPlan()
+    for mode in ["foreign", "duplicate"] {
+      try mock(mode) { path in
+        XCTAssertThrowsError(try NiceDBCLI.sync(plan, configuredPath: path))
+      }
+    }
+  }
+  func testChangedEndpointAndEmptyCredentialsAreExplicit() throws {
+    var resource = db()
+    let before = try rows(NiceDBImportPlan.make(projectName: "p", databases: [resource], environment: "TEST"))
+    resource.host = "new.example.com"; resource.port = 3307
+    resource.username = ""; resource.password = ""
+    let after = try rows(NiceDBImportPlan.make(projectName: "p", databases: [resource], environment: "TEST"))
+    XCTAssertEqual(before[0]["name"] as? String, after[0]["name"] as? String)
+    XCTAssertEqual(after[0]["host"] as? String, "new.example.com")
+    XCTAssertEqual(after[0]["port"] as? Int, 3307)
+    XCTAssertEqual(after[0]["user"] as? String, "")
+    XCTAssertEqual(after[0]["password"] as? String, "")
+    XCTAssertEqual(after[0]["tls"] as? String, "disable")
   }
   func testPartialBatchAndRecovery() throws {
     let plan = try mockPlan()

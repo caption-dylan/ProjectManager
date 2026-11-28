@@ -989,7 +989,7 @@
         if !niceDBTestResult.isEmpty {
           Text(niceDBTestResult).font(.callout).textSelection(.enabled)
         }
-        Text("默认查找 ~/.local/bin/nicedb-cli、Homebrew、/usr/local/bin 和应用 PATH。检测只读取协议版本，不打开配置库。同步前请正常退出 NiceDB GUI；完成后重新打开。新连接：测试 → 开发环境，生产 → 生产环境，均不使用 TLS。重复连接默认跳过，不覆盖已有密码、环境、TLS 或分组。")
+        Text("默认查找 ~/.local/bin/nicedb-cli、Homebrew、/usr/local/bin 和应用 PATH。检测只读取协议版本，不打开配置库。同步前请正常退出 NiceDB GUI；完成后重新打开。新连接：测试 → 开发环境，生产 → 生产环境，均不使用 TLS。已有连接更新 IP、端口、账号、密码及 TLS 等同步字段；仅更新同项目同环境匹配项，跨项目或环境冲突将阻止同步。")
           .font(.caption).foregroundStyle(.secondary)
       }
     }
