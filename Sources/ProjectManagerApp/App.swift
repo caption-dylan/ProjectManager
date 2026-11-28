@@ -334,7 +334,7 @@
   @MainActor struct ConfigurationExportMenu: View {
     @EnvironmentObject var m: AppModel
     var project: Project? = nil
-    var iconOnly = false
+    var iconOnly = true
     @State private var busy = false
     @State private var failure: String?
     var body: some View {
@@ -771,22 +771,12 @@
           projectSearchField
           ConfigurationImportButton()
           ConfigurationExportMenu()
-          Button {
+          WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新项目") {
             Task { await m.scan() }
-          } label: {
-            HStack(alignment: .center, spacing: WorkspaceDesign.compact) {
-              Image(systemName: "arrow.clockwise")
-                .font(.system(size: WorkspaceDesign.iconSize, weight: .regular))
-                .accessibilityHidden(true)
-              Text("刷新")
-            }
-            .frame(minHeight: WorkspaceDesign.logControlHeight, alignment: .center)
-          }.workspaceSecondaryAction().disabled(m.scanning || m.root.isEmpty).workspaceTooltip("刷新项目")
-          Button {
+          }.disabled(m.scanning || m.root.isEmpty)
+          WorkspaceIconButton(symbol: "plus", title: "新增项目") {
             m.edit()
-          } label: {
-            Label("新增项目", systemImage: "plus").imageScale(.large)
-          }.workspacePrimaryAction().disabled(m.store == nil).workspaceTooltip("新增项目")
+          }.disabled(m.store == nil)
         }.padding(.horizontal, 24).padding(.vertical, 16)
         Divider()
         projectContent.frame(maxWidth: .infinity, maxHeight: .infinity)

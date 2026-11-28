@@ -478,15 +478,7 @@
     }
     private func logButton(_ t: RepoType, binding: JenkinsBinding?, record: BuildRecord?, pending: Bool, enabled: Bool) -> some View {
       Button { openLog(t, binding: binding, record: record, pending: pending) } label: {
-        HStack(alignment: .center, spacing: WorkspaceDesign.shortcutHitSpacing) {
-          Image(systemName: "doc.text").workspaceIconGlyph().workspaceProjectActionHighlight()
-            .accessibilityHidden(true)
-          if inGrid && visibleTypes.count == 1 {
-            Text("构建详情").font(.caption.weight(.medium))
-              .padding(.trailing, WorkspaceDesign.compact)
-              .fixedSize()
-          }
-        }
+        Image(systemName: "doc.text").workspaceIconGlyph().workspaceProjectActionHighlight()
       }.workspaceIconAction().disabled(!enabled)
         .workspaceTooltip(t.title + " · 构建详情 / 日志").accessibilityLabel(t.title + " 构建详情 / 日志")
     }
@@ -963,14 +955,14 @@
           HStack(spacing: 8) {
             Text("关联已有构建 #").font(.callout)
             TextField("构建编号", text: $manualNumber).workspaceLogField().frame(width: 100)
-            Button("关联并恢复") { attachConfirm = true }.workspaceSecondaryAction()
+            WorkspaceIconButton(symbol: "link", title: "关联并恢复") { attachConfirm = true }
               .disabled(selectedNumber == nil || m.processes[r.id] != nil || m.buildActions.contains(r.id))
-            Button("查看 Jenkins Job") {
+            WorkspaceIconButton(symbol: "arrow.up.right", title: "查看 Jenkins Job") {
               if let base = URL(string: r.serverURL) {
                 let job = r.jobName.components(separatedBy: "/").reduce(base) { $0.appendingPathComponent("job").appendingPathComponent($1) }
                 m.open(job.absoluteString)
               }
-            }.workspaceSecondaryAction()
+            }
             Spacer(minLength: 0)
           }.fixedSize(horizontal: false, vertical: true)
           Text("本次提交：\(r.time)（UTC） · 分支：\(r.branch.isEmpty ? "未指定" : r.branch)。请核实后填写编号，不会重新触发构建。")
@@ -998,14 +990,11 @@
         HStack {
           if let r, r.active {
             let hasRemoteID = r.queueID != nil || r.number != nil
-            Button("停止远程任务", role: .destructive) { m.stopRemote(r) }
-              .workspaceDangerAction()
+            WorkspaceIconButton(symbol: "stop.circle", title: "停止远程任务", role: .destructive) { m.stopRemote(r) }
               .disabled(!hasRemoteID || m.buildActions.contains(r.id))
-            Button("恢复监控") { m.resume(r) }
-              .workspaceSecondaryAction()
+            WorkspaceIconButton(symbol: "arrow.clockwise", title: "恢复监控") { m.resume(r) }
               .disabled(!hasRemoteID || m.processes[r.id] != nil || m.buildActions.contains(r.id))
-            Button("解除本地锁定", role: .destructive) { confirm = true }
-              .workspaceDangerAction()
+            WorkspaceIconButton(symbol: "lock.open", title: "解除本地锁定", role: .destructive) { confirm = true }
               .disabled(m.buildActions.contains(r.id))
             if !hasRemoteID {
               Text("尚无远程标识，请先核实 Jenkins").font(.caption).foregroundStyle(.secondary)
@@ -1039,14 +1028,22 @@
     }
     private var logActions: some View {
       HStack(alignment: .center, spacing: WorkspaceDesign.compact) {
-        Toggle("自动滚动", isOn: $follow).toggleStyle(.checkbox)
-          .workspaceBorderedControl()
+        Button { follow.toggle() } label: {
+          Image(systemName: follow ? "arrow.down.to.line.circle.fill" : "arrow.down.to.line.circle")
+            .foregroundStyle(follow ? Color.accentColor : Color.secondary)
+            .workspaceIconGlyph()
+        }
+        .buttonStyle(.plain)
+        .workspaceBorderedControl(iconOnly: true)
+        .workspaceTooltip(follow ? "关闭自动滚动" : "开启自动滚动")
+        .accessibilityLabel("自动滚动")
+        .accessibilityValue(follow ? "已开启" : "已关闭")
+        .accessibilityAddTraits(follow ? .isSelected : [])
         CopyButton(value: log).disabled(log.isEmpty)
-        Button("导出") { export() }.workspaceSecondaryAction().disabled(log.isEmpty)
+        WorkspaceIconButton(symbol: "square.and.arrow.up", title: "导出日志") { export() }
+          .disabled(log.isEmpty)
         if let r, !r.buildURL.isEmpty {
-          Button { m.open(r.buildURL) } label: {
-            Label("Jenkins", systemImage: "arrow.up.right")
-          }.workspaceSecondaryAction()
+          WorkspaceIconButton(symbol: "arrow.up.right", title: "打开 Jenkins") { m.open(r.buildURL) }
         }
       }.fixedSize(horizontal: true, vertical: false)
     }
