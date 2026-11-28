@@ -33,17 +33,73 @@
     }
   }
 
+  enum RepositoryToolProbe {
+    // Finder-launched apps may not inherit Homebrew's shell PATH. Probe
+    // executable candidates once per activation, not from each card's body.
+    nonisolated static func gitExecutable() -> String? {
+      let paths = (ProcessInfo.processInfo.environment["PATH"] ?? "")
+        .split(separator: ":").map(String.init)
+        + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+      for directory in paths where directory.hasPrefix("/") {
+        let path = URL(fileURLWithPath: directory).appendingPathComponent("git").path
+        guard FileManager.default.isExecutableFile(atPath: path) else { continue }
+        // Apple's /usr/bin/git is a shim and may prompt to install CLT.
+        if path == "/usr/bin/git", ProcessInfo.processInfo.environment["DEVELOPER_DIR"] == nil,
+           !succeeds("/usr/bin/xcode-select", ["-p"]) { continue }
+        if succeeds(path, ["--version"]) { return path }
+      }
+      return nil
+    }
+    nonisolated private static func succeeds(_ path: String, _ args: [String]) -> Bool {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: path)
+      process.arguments = args
+      process.standardInput = FileHandle.nullDevice
+      process.standardOutput = FileHandle.nullDevice
+      process.standardError = FileHandle.nullDevice
+      do { try process.run(); process.waitUntilExit(); return process.terminationStatus == 0 }
+      catch { return false }
+    }
+    @MainActor static func application(_ shortcut: RepositoryShortcut) -> URL? {
+      let ids: [String]
+      switch shortcut {
+      case .sourceTree: ids = ["com.torusknot.SourceTreeNotMAS", "com.torusknot.SourceTree"]
+      case .idea: ids = ["com.jetbrains.intellij", "com.jetbrains.intellij.ce"]
+      default: return nil
+      }
+      return ids.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
+    }
+  }
+
   extension AppModel {
+    func openRepositoryTool(_ shortcut: RepositoryShortcut, project: Project, repository: Repository) {
+      do {
+        let directory = try CLILaunchPlan.directory(project: project, repository: repository)
+        guard let app = RepositoryToolProbe.application(shortcut) else {
+          throw PMError("未安装所选应用，请重新刷新工具状态")
+        }
+        // Equivalent to open -a <application> <directory>; Launch Services
+        // handles custom install paths, Toolbox and spaces without shell quoting.
+        NSWorkspace.shared.open([directory], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { application, failure in
+          if failure != nil || application == nil {
+            Task { @MainActor in self.error = "无法打开所选应用，请检查安装状态及目录权限" }
+          }
+        }
+      } catch { self.error = error.localizedDescription }
+    }
     func openCLI(_ project: Project, repository: Repository? = nil, mode: CLILaunchMode = .current) {
       do {
-        if mode.branch != nil && repository?.status != "SUCCESS" { throw PMError("切换分支需要有效的 Git 仓库") }
+        if mode.branch != nil {
+          guard repository?.status == "SUCCESS" else { throw PMError("切换分支需要有效的 Git 仓库") }
+          guard let git = repositoryTools.gitExecutable, FileManager.default.isExecutableFile(atPath: git) else { throw PMError("未找到可用 Git，请安装后重新激活应用") }
+        }
         let directory = try CLILaunchPlan.directory(project: project, repository: repository)
         let terminal = TerminalClient(rawValue: terminalClient) ?? .terminal
         let client = CLIClient(rawValue: cliClient) ?? .shell
         guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: terminal.bundleID) != nil else {
           throw PMError("未安装 \(terminal.title)，请在系统设置中选择已安装的终端")
         }
-        let command = try CLILaunchPlan.command(directory: directory, client: client, customCommand: customCLICommand, mode: mode)
+        let command = try CLILaunchPlan.command(directory: directory, client: client, customCommand: customCLICommand, mode: mode, gitExecutable: repositoryTools.gitExecutable)
         Task {
           do { try await Task.detached { try TerminalLauncher.open(terminal: terminal, command: command) }.value }
           catch { self.error = error.localizedDescription }
@@ -74,63 +130,101 @@
     var repository: Repository? = nil
     var repositoryOnly = false
 
-    private var showsBranchButtons: Bool {
-      if repositoryOnly { return true }
-      return repository != nil
-    }
-
     private var canOpenDirectory: Bool {
-      // A scan publishes a committed project snapshot on completion. Keep
-      // valid shortcuts usable while refreshing; openCLI revalidates the path.
       if repositoryOnly && repository == nil { return false }
-      do {
-        _ = try CLILaunchPlan.directory(project: project, repository: repository)
-        return true
-      } catch {
-        return false
-      }
-    }
-
-    private var repositoryTitle: String {
-      if let repository { return repository.type.title }
-      return "项目根目录"
+      return (try? CLILaunchPlan.directory(project: project, repository: repository)) != nil
     }
 
     var body: some View {
-      let canOpen = canOpenDirectory
-      let canSwitchBranch: Bool = canOpen && repository?.status == "SUCCESS"
-      return HStack(spacing: 4) {
-        actionButton(mode: .current, enabled: canOpen)
-        if showsBranchButtons {
-          actionButton(mode: .test, enabled: canSwitchBranch)
-          actionButton(mode: .master, enabled: canSwitchBranch)
+      RepositoryShortcutStrip(
+        shortcuts: m.repositoryTools.shortcuts(isRepository: repository != nil),
+        context: repository?.type.title ?? "项目根目录",
+        canOpen: canOpenDirectory,
+        canSwitch: canOpenDirectory && repository?.status == "SUCCESS"
+      ) { shortcut in
+        switch shortcut {
+        case .terminal: m.openCLI(project, repository: repository)
+        case .test: m.openCLI(project, repository: repository, mode: .test)
+        case .master: m.openCLI(project, repository: repository, mode: .master)
+        case .sourceTree, .idea:
+          if let repository { m.openRepositoryTool(shortcut, project: project, repository: repository) }
         }
       }
-      .fixedSize()
     }
+  }
 
-    private func actionButton(mode: CLILaunchMode, enabled: Bool) -> some View {
-      let symbol: String = iconName(for: mode)
-      let title: String = mode.title + " · " + repositoryTitle
-      return Button(action: {
-        m.openCLI(project, repository: repository, mode: mode)
-      }, label: {
-        Image(systemName: symbol)
-          .workspaceIconGlyph()
-          .workspaceProjectActionHighlight()
-      })
-      .workspaceIconAction()
-      .disabled(!enabled)
-      .workspaceTooltip(title)
-      .accessibilityLabel(Text(title))
+  @MainActor struct RepositoryShortcutStrip: View {
+    let shortcuts: [RepositoryShortcut]
+    let context: String
+    var canOpen = true
+    var canSwitch = true
+    var selected: Set<RepositoryShortcut> = []
+    let action: (RepositoryShortcut) -> Void
+    @State private var feedback = 0
+
+    var body: some View {
+      HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
+        ForEach(shortcuts) { shortcut in
+          let title = shortcut.title + " · " + context
+          Button {
+            feedback += 1
+            action(shortcut)
+          } label: {
+            Image(systemName: shortcut.symbol)
+              .font(.system(size: WorkspaceDesign.shortcutIconSize, weight: .regular))
+          }
+          .buttonStyle(RepositoryShortcutStyle(selected: selected.contains(shortcut)))
+          .disabled(!canOpen || ((shortcut == .test || shortcut == .master) && !canSwitch))
+          .workspaceTooltip(title)
+          .accessibilityLabel(Text(title))
+          .accessibilityValue(Text(selected.contains(shortcut) ? "已选中" : "未选中"))
+          .accessibilityAddTraits(selected.contains(shortcut) ? .isSelected : [])
+        }
+      }
+      .fixedSize(horizontal: true, vertical: false)
+      .sensoryFeedback(.selection, trigger: feedback)
     }
+  }
 
-    private func iconName(for mode: CLILaunchMode) -> String {
-      switch mode {
-      case .current: return "terminal"
-      case .test: return "t.square"
-      case .master: return "m.square"
+  @MainActor private struct RepositoryShortcutPreview: View {
+    @State var selected: Set<RepositoryShortcut> = []
+    var multiple = false
+    var body: some View {
+      VStack(alignment: .leading, spacing: WorkspaceDesign.row) {
+        Text("AccGn").font(.caption.weight(.semibold))
+        Divider()
+        ForEach(multiple ? RepoType.allCases : [.api]) { type in
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: WorkspaceDesign.row) {
+              Text(type.title).font(.subheadline).foregroundStyle(.secondary)
+              Spacer(minLength: 0)
+              strip
+            }
+            VStack(alignment: .leading, spacing: WorkspaceDesign.compact) {
+              Text(type.title).font(.subheadline).foregroundStyle(.secondary)
+              ScrollView(.horizontal) { strip }.scrollIndicators(.hidden)
+            }
+          }
+        }
+      }
+      .padding(WorkspaceDesign.group)
+      .frame(width: 360)
+      .workspaceProjectHoverSurface(padding: 0, archived: false)
+      .padding(WorkspaceDesign.group)
+    }
+    private var strip: some View {
+      RepositoryShortcutStrip(shortcuts: RepositoryShortcut.allCases, context: "预览", selected: selected) {
+        if selected.contains($0) { selected.remove($0) } else { selected.insert($0) }
       }
     }
+  }
+
+  #Preview("默认") { RepositoryShortcutPreview() }
+  #Preview("部分选中") { RepositoryShortcutPreview(selected: [.test, .idea]) }
+  #Preview("深色") { RepositoryShortcutPreview().preferredColorScheme(.dark) }
+  #Preview("浅色") { RepositoryShortcutPreview().preferredColorScheme(.light) }
+  #Preview("最大字号") { RepositoryShortcutPreview(multiple: true).environment(\.dynamicTypeSize, .accessibility5) }
+  #Preview("多行多列") {
+    HStack { RepositoryShortcutPreview(multiple: true); RepositoryShortcutPreview(multiple: true) }
   }
 #endif

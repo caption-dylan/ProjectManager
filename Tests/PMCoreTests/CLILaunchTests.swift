@@ -171,4 +171,17 @@ final class CLILaunchTests: XCTestCase {
     let ghostty = try await ghosttyStore.setting("default_terminal")
     XCTAssertEqual(ghostty, "GHOSTTY")
   }
+  func testRepositoryShortcutsHideMissingTools() {
+    XCTAssertEqual(RepositoryToolAvailability().shortcuts(isRepository: true), [.terminal])
+    let all = RepositoryToolAvailability(gitExecutable: "/opt/homebrew/bin/git", sourceTree: true, idea: true)
+    XCTAssertEqual(all.shortcuts(isRepository: true), [.terminal, .test, .master, .sourceTree, .idea])
+    XCTAssertEqual(all.shortcuts(isRepository: false), [.terminal])
+    XCTAssertEqual(RepositoryToolAvailability(idea: true).shortcuts(isRepository: true), [.terminal, .idea])
+  }
+
+  func testExplicitGitPathIsQuoted() throws {
+    let command = try CLILaunchPlan.command(directory: URL(fileURLWithPath: "/tmp/project"), client: .shell, mode: .test, gitExecutable: "/custom path/git")
+    XCTAssertTrue(command.contains("'/custom path/git' checkout 'test' --"))
+    XCTAssertTrue(command.contains("'/custom path/git' pull"))
+  }
 }

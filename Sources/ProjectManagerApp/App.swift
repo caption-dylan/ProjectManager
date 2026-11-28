@@ -9,6 +9,18 @@
 
   @MainActor final class AppModel: ObservableObject {
     @Published var projects: [Project] = []
+    @Published var repositoryTools = RepositoryToolAvailability()
+    private var toolProbeGeneration = 0
+    func refreshRepositoryTools() async {
+      toolProbeGeneration += 1
+      let generation = toolProbeGeneration
+      let git = await Task.detached(priority: .utility) { RepositoryToolProbe.gitExecutable() }.value
+      guard generation == toolProbeGeneration, !Task.isCancelled else { return }
+      let snapshot = RepositoryToolAvailability(gitExecutable: git,
+        sourceTree: RepositoryToolProbe.application(.sourceTree) != nil,
+        idea: RepositoryToolProbe.application(.idea) != nil)
+      if repositoryTools != snapshot { repositoryTools = snapshot }
+    }
     @Published var root = ""
     @Published var appearance = "system"
     @Published var browser = "CHROME"
@@ -47,6 +59,7 @@
       guard !started else { return }
       started = true
       defer { initializing = false }
+      await refreshRepositoryTools()
       do {
         let dir = try FileManager.default.url(
           for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
@@ -641,7 +654,7 @@
           .workspaceIconGlyph()
           .accessibilityLabel(copied ? "已复制" : title)
           .foregroundStyle(copied ? Color.green : Color.primary)
-      }.buttonStyle(.borderless).workspaceTooltip(copied ? "已复制" : title)
+      }.workspaceIconAction().workspaceTooltip(copied ? "已复制" : title)
     }
   }
   func statusName(_ s: String) -> String {
@@ -812,6 +825,8 @@
           Button { settingsPresentation.wrappedValue = true } label: { Image(systemName: "gearshape") }
             .workspaceTooltip("系统设置").accessibilityLabel("系统设置")
         }
+      }.onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        Task { await m.refreshRepositoryTools() }
       }.focusedSceneValue(\.workspaceSettingsPresentation, settingsPresentation)
       .sheet(isPresented: $showSettings) {
         WorkspaceSheet(width: 760, height: 580) { SettingsView().environmentObject(m) }
@@ -871,7 +886,7 @@
         Divider()
         BuildControls(projectID: p.id, inGrid: true) { configuringProject = p }
       }.workspaceProjectHoverSurface(
-        padding: WorkspaceDesign.row,
+        padding: WorkspaceDesign.group,
         archived: p.isArchived
       )
       .accessibilityElement(children: .contain)

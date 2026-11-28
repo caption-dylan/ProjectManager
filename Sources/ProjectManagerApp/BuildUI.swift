@@ -363,18 +363,17 @@
       }
     }
     var body: some View {
-      VStack(alignment: .leading, spacing: CGFloat(ProjectCardLayout.rowSpacing)) {
-        header.frame(height: CGFloat(ProjectCardLayout.headerHeight))
+      VStack(alignment: .leading, spacing: WorkspaceDesign.row) {
+        header
         if visibleTypes.isEmpty {
           WorkspaceEmptySection(title: "尚未配置构建", detail: "添加仓库或绑定 Jenkins Job", symbol: "hammer")
         } else {
           ForEach(visibleTypes) { t in
-            backendRow(t).frame(height: CGFloat(ProjectCardLayout.rowHeight))
+            backendRow(t)
           }
         }
       }
       .frame(maxWidth: .infinity, alignment: .topLeading)
-      .frame(height: inGrid ? CGFloat(ProjectCardLayout.buildHeight) : nil, alignment: .topLeading)
       .sheet(item: $log) { route in
         WorkspaceSheet(width: 920, height: 640) {
           BuildLogRouteView(projectID: projectID, route: route).environmentObject(m)
@@ -383,7 +382,7 @@
     }
     private var header: some View {
       HStack(spacing: 8) {
-        Text("测试构建").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        Text("测试构建").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
         Spacer(minLength: 4)
         if !jobs.isEmpty {
           Button {
@@ -409,10 +408,7 @@
       let busy = binding.map { m.active($0) } ?? false
       let pending = binding.map { m.launching.contains($0.id) && blocking == nil } ?? false
       let launchFailed = binding.map { m.buildLaunchErrors[$0.id] != nil } ?? false
-      HStack(spacing: 6) {
-        Text(t.title).font(.callout.weight(.medium)).lineLimit(1)
-          .frame(width: 76, alignment: .leading)
-        Spacer(minLength: 0)
+      let controls = HStack(spacing: WorkspaceDesign.compact) {
         if let binding {
           branchControl(t, binding: binding)
           buildButton(t, binding: binding, latest: latest, blocking: blocking, busy: busy, pending: pending)
@@ -422,19 +418,38 @@
         }
         logButton(t, binding: binding, record: latest, pending: pending,
           enabled: latest != nil || busy || launchFailed)
+      }.fixedSize(horizontal: true, vertical: false)
+      let shortcuts = Group {
         if let p = project, let repository, (try? CLILaunchPlan.directory(project: p, repository: repository)) != nil {
-          Divider().frame(height: 20)
-          CLIOpenButton(project: p, repository: repository, repositoryOnly: true).font(.callout)
+          CLIOpenButton(project: p, repository: repository, repositoryOnly: true)
         } else {
           Image(systemName: "folder.badge.questionmark").workspaceIconGlyph().foregroundStyle(.secondary)
             .workspaceTooltip("本地仓库不可用").accessibilityLabel("本地仓库不可用")
+        }
+      }
+      ViewThatFits(in: .horizontal) {
+        HStack(alignment: .center, spacing: WorkspaceDesign.row) {
+          Text(t.title).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
+          Spacer(minLength: 0)
+          controls
+          shortcuts
+        }
+        VStack(alignment: .leading, spacing: WorkspaceDesign.compact) {
+          HStack {
+            Text(t.title).font(.subheadline).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            controls
+          }
+          ScrollView(.horizontal) {
+            shortcuts.frame(maxWidth: .infinity, alignment: .trailing)
+          }.scrollIndicators(.hidden)
         }
       }
     }
     @ViewBuilder private func branchControl(_ t: RepoType, binding: JenkinsBinding) -> some View {
       if binding.branchEnabled {
         TextField("test", text: Binding(get: { branches[t] ?? "test" }, set: { branches[t] = $0 }))
-          .textFieldStyle(.roundedBorder).font(.system(.caption, design: .monospaced))
+          .workspaceLogField().font(.system(.caption, design: .monospaced))
           .frame(width: 84).workspaceTooltip("仅本次构建分支；实际传入：" + binding.branchParameter + "=" + binding.wireBranch(branches[t] ?? "test"))
           .accessibilityLabel(t.title + " 本次构建分支")
       } else {
@@ -899,7 +914,7 @@
     }
     var body: some View {
       VStack(alignment: .leading, spacing: 12) {
-        HStack(alignment: .top) {
+        HStack(alignment: .center, spacing: WorkspaceDesign.row) {
           VStack(alignment: .leading) {
             Text("\(r?.projectName ?? "构建") · \(r?.type.title ?? "")").font(.headline)
             Text("\(r?.jobName ?? "") #\(r?.number.map(String.init) ?? "—")").foregroundStyle(
@@ -907,7 +922,9 @@
             ).font(.caption)
           }
           Spacer()
-          Text(r?.status == "UNKNOWN" && r?.active == false ? "已解除本地锁定" : buildStatus(r?.status ?? "")).foregroundStyle(buildColor(r?.status ?? ""))
+          Label(r?.status == "UNKNOWN" && r?.active == false ? "已解除本地锁定" : buildStatus(r?.status ?? ""), systemImage: buildSymbol(r?.status ?? ""))
+            .font(.callout.weight(.medium)).foregroundStyle(buildColor(r?.status ?? ""))
+            .frame(minHeight: WorkspaceDesign.logControlHeight)
           WorkspaceCloseButton { dismiss() }
         }.fixedSize(horizontal: false, vertical: true)
         if let message = m.buildActionErrors[recordID] {
@@ -918,7 +935,7 @@
         if let r, r.active, r.status == "UNKNOWN", r.queueID == nil, r.number == nil {
           HStack(spacing: 8) {
             Text("关联已有构建 #").font(.callout)
-            TextField("构建编号", text: $manualNumber).textFieldStyle(.roundedBorder).frame(width: 100)
+            TextField("构建编号", text: $manualNumber).workspaceLogField().frame(width: 100)
             Button("关联并恢复") { attachConfirm = true }.workspaceSecondaryAction()
               .disabled(selectedNumber == nil || m.processes[r.id] != nil || m.buildActions.contains(r.id))
             Button("查看 Jenkins Job") {
@@ -932,12 +949,15 @@
           Text("本次提交：\(r.time)（UTC） · 分支：\(r.branch.isEmpty ? "未指定" : r.branch)。请核实后填写编号，不会重新触发构建。")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        HStack {
-          TextField("搜索日志", text: $search).textFieldStyle(.roundedBorder)
-          Toggle("自动滚动（纵向）", isOn: $follow).toggleStyle(.checkbox)
-          CopyButton(value: log).disabled(log.isEmpty)
-          Button("导出") { export() }.workspaceSecondaryAction().disabled(log.isEmpty)
-          if let r, !r.buildURL.isEmpty { Button("Jenkins ↗") { m.open(r.buildURL) } }
+        ViewThatFits(in: .horizontal) {
+          HStack(alignment: .center, spacing: WorkspaceDesign.compact) {
+            TextField("搜索日志", text: $search).workspaceLogField().frame(minWidth: 120)
+            logActions
+          }
+          VStack(alignment: .leading, spacing: WorkspaceDesign.compact) {
+            TextField("搜索日志", text: $search).workspaceLogField()
+            ScrollView(.horizontal) { logActions }.scrollIndicators(.hidden)
+          }
         }.fixedSize(horizontal: false, vertical: true)
         Group {
           if filtered.isEmpty {
@@ -989,6 +1009,19 @@
           if let r { m.releaseLocalBuild(r) }
         }
       }
+    }
+    private var logActions: some View {
+      HStack(alignment: .center, spacing: WorkspaceDesign.compact) {
+        Toggle("自动滚动（纵向）", isOn: $follow).toggleStyle(.checkbox)
+          .frame(minHeight: WorkspaceDesign.logControlHeight)
+        CopyButton(value: log).disabled(log.isEmpty)
+        Button("导出") { export() }.workspaceSecondaryAction().disabled(log.isEmpty)
+        if let r, !r.buildURL.isEmpty {
+          Button { m.open(r.buildURL) } label: {
+            Label("Jenkins", systemImage: "arrow.up.right")
+          }.workspaceSecondaryAction()
+        }
+      }.fixedSize(horizontal: true, vertical: false)
     }
     private func compactMessage(_ message: String) -> some View {
       Text(message).font(.callout).foregroundStyle(.orange).textSelection(.enabled)

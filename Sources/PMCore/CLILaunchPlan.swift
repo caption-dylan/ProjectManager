@@ -43,6 +43,50 @@ public enum CLILaunchMode: String, CaseIterable, Sendable {
   }
 }
 
+public enum RepositoryShortcut: String, CaseIterable, Identifiable, Sendable {
+  case terminal, test, master, sourceTree, idea
+  public var id: String { rawValue }
+  public var title: String {
+    switch self {
+    case .terminal: return "进入当前位置"
+    case .test: return "切换 test 并拉取后进入 CLI"
+    case .master: return "切换 master 并拉取后进入 CLI"
+    case .sourceTree: return "打开 Sourcetree"
+    case .idea: return "打开 IntelliJ IDEA"
+    }
+  }
+  public var symbol: String {
+    switch self {
+    case .terminal: return "terminal"
+    case .test: return "t.square"
+    case .master: return "m.square"
+    case .sourceTree: return "point.topleft.down.to.point.bottomright.curvepath"
+    case .idea: return "chevron.left.forwardslash.chevron.right"
+    }
+  }
+}
+
+public struct RepositoryToolAvailability: Equatable, Sendable {
+  public var gitExecutable: String?
+  public var sourceTree: Bool
+  public var idea: Bool
+  public init(gitExecutable: String? = nil, sourceTree: Bool = false, idea: Bool = false) {
+    self.gitExecutable = gitExecutable
+    self.sourceTree = sourceTree
+    self.idea = idea
+  }
+  public func shortcuts(isRepository: Bool) -> [RepositoryShortcut] {
+    RepositoryShortcut.allCases.filter {
+      switch $0 {
+      case .terminal: return true
+      case .test, .master: return isRepository && gitExecutable != nil
+      case .sourceTree: return isRepository && sourceTree
+      case .idea: return isRepository && idea
+      }
+    }
+  }
+}
+
 public enum CLILaunchPlan {
   // All terminal clients reuse the front window and create a new tab when one exists.
   // If the terminal has no windows, the AppleScript creates the first window.
@@ -139,7 +183,7 @@ public enum CLILaunchPlan {
   public static func shellQuote(_ value: String) -> String {
     "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
   }
-  public static func command(directory: URL, client: CLIClient, customCommand: String = "", mode: CLILaunchMode = .current) throws -> String {
+  public static func command(directory: URL, client: CLIClient, customCommand: String = "", mode: CLILaunchMode = .current, gitExecutable: String? = nil) throws -> String {
     let path = directory.path
     guard directory.isFileURL, path.hasPrefix("/"), !path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
     else { throw PMError("CLI 工作目录无效") }
@@ -148,10 +192,11 @@ public enum CLILaunchPlan {
     if let branch = mode.branch {
       // Verify the exact working tree root; never switch an ancestor repository by accident.
       // && is intentional: do not pull or launch the CLI when checkout fails.
-      cd += " && test \"$(git rev-parse --is-inside-work-tree)\" = true"
-      cd += " && test -z \"$(git rev-parse --show-prefix)\""
-      cd += " && git checkout " + shellQuote(branch) + " --"
-      cd += " && test \"$(git branch --show-current)\" = " + shellQuote(branch) + " && git pull"
+      let git = gitExecutable.map(shellQuote) ?? "git"
+      cd += " && test \"$(" + git + " rev-parse --is-inside-work-tree)\" = true"
+      cd += " && test -z \"$(" + git + " rev-parse --show-prefix)\""
+      cd += " && " + git + " checkout " + shellQuote(branch) + " --"
+      cd += " && test \"$(" + git + " branch --show-current)\" = " + shellQuote(branch) + " && " + git + " pull"
     }
     let command: String
     switch client {
