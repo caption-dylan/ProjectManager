@@ -6,10 +6,23 @@
   import PMCore
 
   extension AppModel {
-    func refreshBuilds() async throws {
+    func refreshBuilds(includeBindings: Bool = true) async throws {
       guard let store else { return }
-      bindings = try await store.bindings()
-      builds = try await store.builds()
+      if includeBindings { bindings = try await store.bindings() }
+      let snapshot = try await store.builds()
+      if builds != snapshot { builds = snapshot }
+    }
+    // Log bytes are persisted immediately. Coalesce only the UI snapshot refresh,
+    // including a trailing refresh when the remote output goes quiet.
+    func scheduleBuildLogRefresh() {
+      guard buildLogRefreshTask == nil else { return }
+      buildLogRefreshTask = Task { [weak self] in
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        guard let self else { return }
+        self.buildLogRefreshTask = nil
+        do { try await self.refreshBuilds(includeBindings: false) }
+        catch { self.error = error.localizedDescription }
+      }
     }
     func recoverBuilds() async {
       do {
@@ -30,7 +43,7 @@
       } catch { self.error = error.localizedDescription }
     }
     func active(_ b: JenkinsBinding) -> Bool {
-      BuildRecordSelection.blockingRecord(for: b, in: builds) != nil || launching.contains(b.id)
+      buildIndex.blockingRecord(for: b) != nil || launching.contains(b.id)
     }
     func startBuild(_ b: JenkinsBinding, branch: String) {
       guard !active(b), let store, let dataDirectory else { return }
@@ -181,7 +194,11 @@
             }
             try await store.event(id, e)
             guard processes[id] === p else { return }
-            try await refreshBuilds()
+            if e.event == "log" {
+              scheduleBuildLogRefresh()
+            } else {
+              try await refreshBuilds(includeBindings: false)
+            }
             if e.event == "finished" || e.event == "error" { ended = true }
           }
           guard processes[id] === p else { return }
@@ -354,12 +371,21 @@
       self.onConfigure = onConfigure
     }
 
-    var jobs: [JenkinsBinding] { m.bindings.filter { $0.projectID == projectID } }
-    var project: Project? { m.projects.first { $0.id == projectID } }
+    var jobs: [JenkinsBinding] { m.bindingsByProject[projectID] ?? [] }
+    var project: Project? { m.projectsByID[projectID] }
+    private var records: [BuildRecord] { m.buildIndex.records(projectID: projectID) }
+    private func canOpen(_ project: Project, repository: Repository? = nil) -> Bool {
+      if inGrid {
+        guard let availability = m.directoryAvailability[project.id] else { return false }
+        if let repository { return availability.repositoryIDs.contains(repository.id) }
+        return availability.root
+      }
+      return (try? CLILaunchPlan.directory(project: project, repository: repository)) != nil
+    }
     private var visibleTypes: [RepoType] {
       RepoType.allCases.filter { t in
         jobs.contains { $0.type == t } || project?.repositories.contains { $0.type == t } == true
-          || m.builds.contains { $0.projectID == projectID && $0.type == t && $0.active }
+          || records.contains { $0.type == t && $0.active }
       }
     }
     var body: some View {
@@ -398,8 +424,8 @@
             .workspaceTooltip("全部构建（并行）").accessibilityLabel("全部构建（并行）")
         }
         if inGrid, let p = project, p.repositories.isEmpty,
-           (try? CLILaunchPlan.directory(project: p)) != nil {
-          CLIOpenButton(project: p).font(.callout)
+           canOpen(p) {
+          CLIOpenButton(project: p, directoryAvailable: true).font(.callout)
         }
         WorkspaceIconButton(symbol: "gearshape", title: "配置 Jenkins Job", action: onConfigure)
       }
@@ -407,9 +433,9 @@
     @ViewBuilder private func backendRow(_ t: RepoType) -> some View {
       let repository = project?.repositories.first { $0.type == t }
       let binding = jobs.first { $0.type == t }
-      let latest = BuildRecordSelection.record(projectID: projectID, type: t, binding: binding, in: m.builds)
-      let blocking = binding.flatMap { BuildRecordSelection.blockingRecord(for: $0, in: m.builds) }
-      let busy = binding.map { m.active($0) } ?? false
+      let latest = m.buildIndex.record(projectID: projectID, type: t, binding: binding)
+      let blocking = binding.flatMap { m.buildIndex.blockingRecord(for: $0) }
+      let busy = blocking != nil || (binding.map { m.launching.contains($0.id) } ?? false)
       let pending = binding.map { m.launching.contains($0.id) && blocking == nil } ?? false
       let launchFailed = binding.map { m.buildLaunchErrors[$0.id] != nil } ?? false
       let controls = HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
@@ -424,8 +450,8 @@
           enabled: latest != nil || busy || launchFailed)
       }.fixedSize(horizontal: true, vertical: false)
       let shortcuts = Group {
-        if let p = project, let repository, (try? CLILaunchPlan.directory(project: p, repository: repository)) != nil {
-          CLIOpenButton(project: p, repository: repository, repositoryOnly: true)
+        if let p = project, let repository, canOpen(p, repository: repository) {
+          CLIOpenButton(project: p, repository: repository, repositoryOnly: true, directoryAvailable: true)
         } else {
           Image(systemName: "folder.badge.questionmark").workspaceIconGlyph().foregroundStyle(.secondary)
             .workspaceTooltip("本地仓库不可用").accessibilityLabel("本地仓库不可用")
@@ -487,7 +513,7 @@
         bindingID: binding?.id, afterID: m.builds.map(\.id).max() ?? 0)
     }
     private func buildButton(_ t: RepoType, binding: JenkinsBinding, latest: BuildRecord?, blocking: BuildRecord?, busy: Bool, pending: Bool) -> some View {
-      let currentHistory = m.builds.first { $0.jobID == binding.id && $0.serverURL == binding.server.baseURL && $0.jobName == binding.name }
+      let currentHistory = records.first { $0.jobID == binding.id && $0.serverURL == binding.server.baseURL && $0.jobName == binding.name }
       let status = busy ? (blocking?.status ?? "SUBMITTING") : (currentHistory?.status ?? "")
       let statusText = buildStatus(status)
       return Button {

@@ -87,6 +87,19 @@ public struct RepositoryToolAvailability: Equatable, Sendable {
   }
 }
 
+/// Filesystem checks are performed once per dashboard refresh, never during card layout.
+public struct ProjectDirectoryAvailability: Equatable, Sendable {
+  public let root: Bool
+  public let repositoryIDs: Set<Int64>
+
+  public static func inspect(_ project: Project) -> Self {
+    Self(root: (try? CLILaunchPlan.directory(project: project)) != nil,
+         repositoryIDs: Set(project.repositories.filter {
+           (try? CLILaunchPlan.directory(project: project, repository: $0)) != nil
+         }.map(\.id)))
+  }
+}
+
 public enum CLILaunchPlan {
   // All terminal clients reuse the front window and create a new tab when one exists.
   // If the terminal has no windows, the AppleScript creates the first window.

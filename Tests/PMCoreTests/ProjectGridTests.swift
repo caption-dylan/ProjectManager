@@ -30,6 +30,30 @@ final class ProjectGridTests: XCTestCase {
     XCTAssertEqual(ProjectDashboardState.resolve(loading: true, ready: true, root: "/projects", total: 10, matches: 3, searching: true), .projects)
     XCTAssertEqual(ProjectDashboardState.resolve(loading: false, ready: true, root: "", total: 1, matches: 1, searching: false), .projects)
   }
+  func testBuildIndexKeepsCrossProjectRemoteLockAndHistoryOrder() {
+    var server = Server()
+    server.baseURL = "https://jenkins.example"
+    let binding = JenkinsBinding(id: 10, projectID: 1, serverID: 1, type: .api,
+      name: "api", server: server, branchEnabled: false, branchParameter: "", parameters: [], timeouts: [:])
+    func record(_ id: Int64, projectID: Int64, jobID: Int64, active: Bool, name: String = "api") -> BuildRecord {
+      BuildRecord(id: id, jobID: jobID, projectID: projectID, queueID: nil, number: nil, offset: 0,
+        projectName: "project", type: .api, serverURL: server.baseURL, jobName: name,
+        queueURL: "", buildURL: "", branch: "", status: active ? "RUNNING" : "SUCCESS",
+        logPath: "", error: "", time: "", active: active)
+    }
+    let records = [record(4, projectID: 2, jobID: 20, active: true),
+                   record(3, projectID: 1, jobID: 10, active: false),
+                   record(2, projectID: 1, jobID: 10, active: false),
+                   record(1, projectID: 3, jobID: 30, active: true, name: "other")]
+    let index = BuildRecordIndex(records)
+    XCTAssertEqual(index.records(projectID: 1).map(\.id), [3, 2])
+    XCTAssertEqual(index.blockingRecord(for: binding)?.id, 4)
+    XCTAssertEqual(index.record(projectID: 1, type: .api, binding: binding),
+                   BuildRecordSelection.record(projectID: 1, type: .api, binding: binding, in: records))
+    XCTAssertEqual(index.record(projectID: 1, type: .api, binding: nil)?.id, 3)
+    XCTAssertTrue(index.records(projectID: 99).isEmpty)
+  }
+
   func testGridPreferencePersists() async throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: dir) }

@@ -194,14 +194,13 @@ private extension EnvironmentValues {
 }
 
 /// The card itself never moves, scales, or changes its padding or stroke width.
-/// Pointer coordinates are local visual state, not part of AppModel or project data.
+/// Only entry/exit changes visual state; scrolling and mouse movement never track coordinates.
 @MainActor private struct WorkspaceProjectHoverSurface: ViewModifier {
   let padding: CGFloat
   let archived: Bool
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-  @State private var pointer = CGPoint.zero
   @State private var hovering = false
 
   private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: WorkspaceDesign.radius) }
@@ -216,18 +215,8 @@ private extension EnvironmentValues {
       .background { surface }
       .overlay { outline }
       .contentShape(shape)
-      .onContinuousHover(coordinateSpace: .local) { phase in
-        switch phase {
-        case .active(let location):
-          // A static highlight suffices when motion is reduced; avoid per-event updates.
-          if !reduceMotion && !reduceTransparency && pointer != location {
-            pointer = location
-          }
-          if !hovering { hovering = true }
-        case .ended:
-          // Keep the last light position while its opacity fades out.
-          hovering = false
-        }
+      .onHover { inside in
+        if hovering != inside { hovering = inside }
       }
       .onDisappear { hovering = false }
       .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
@@ -246,22 +235,14 @@ private extension EnvironmentValues {
           .animation(transition, value: hovering)
       }
       .overlay {
-        if !reduceTransparency {
-          GeometryReader { geometry in
-            let center = lightCenter(in: geometry.size)
-            let radius = max(geometry.size.width, geometry.size.height) * 0.72
-            shape.fill(RadialGradient(
-              colors: [tint.opacity(colorScheme == .dark ? 0.08 : 0.05), .clear],
-              center: center, startRadius: 0, endRadius: max(1, radius)
-            ))
-            // Cursor movement is immediate; only entering/leaving fades.
-            .transaction { $0.animation = nil }
-            .opacity(hovering ? 1 : 0)
-            .animation(transition, value: hovering)
-          }
+        if !reduceTransparency && hovering {
+          shape.fill(LinearGradient(
+            colors: [tint.opacity(colorScheme == .dark ? 0.08 : 0.05), .clear],
+            startPoint: .topLeading, endPoint: .bottomTrailing
+          ))
+          .transition(.opacity)
         }
       }
-      .shadow(color: .black.opacity(hovering ? (colorScheme == .dark ? 0.20 : 0.10) : 0), radius: 8, x: 0, y: 3)
       .animation(transition, value: hovering)
       .allowsHitTesting(false)
       .accessibilityHidden(true)
@@ -285,11 +266,6 @@ private extension EnvironmentValues {
     .accessibilityHidden(true)
   }
 
-  private func lightCenter(in size: CGSize) -> UnitPoint {
-    guard !reduceMotion, size.width > 0, size.height > 0 else { return .top }
-    return UnitPoint(x: min(1, max(0, pointer.x / size.width)),
-                     y: min(1, max(0, pointer.y / size.height)))
-  }
 }
 
 /// Subtle emphasis for enabled action glyphs; semantic build colors and destructive roles
