@@ -351,17 +351,30 @@ public final class JenkinsClient {
       let raw = executable["url"] as? String, let advertised = URL(string: raw)
     else { throw PMError("远程构建标识无效") }
     let expected = try trusted(jobURL.appendingPathComponent(String(n)).absoluteString)
-    let trim = CharacterSet(charactersIn: "/")
-    guard advertised.path.trimmingCharacters(in: trim) == expected.path.trimmingCharacters(in: trim),
-      ["http", "https"].contains(advertised.scheme?.lowercased() ?? ""), advertised.host != nil,
+    guard ["http", "https"].contains(advertised.scheme?.lowercased() ?? ""), advertised.host != nil,
       advertised.user == nil, advertised.password == nil, advertised.fragment == nil, advertised.query == nil
-    else { throw PMError("远程构建路径与任务不符") }
-    if (try? trusted(raw)) != nil { return (n, expected) }
-    // The alternate origin is not trusted. Use only the locally constructed URL,
-    // and require the exact queue ID before monitoring or sending a stop request.
-    let detail = try get(api(expected, "queueId"))
-    guard (detail["queueId"] as? NSNumber)?.int64Value == queue else {
-      throw PMError("拒绝不可信 Jenkins 地址：无法核实构建与原队列的关联")
+    else { throw PMError("远程构建地址格式无效") }
+
+    // Never follow an advertised URL. Reverse proxies can rewrite both origin
+    // and context path (also in build history after a fast failure).
+    // Compare encoded paths for the fast path: decoding %2F can obscure segment boundaries.
+    let trim = CharacterSet(charactersIn: "/")
+    let advertisedPath = URLComponents(url: advertised, resolvingAgainstBaseURL: false)?.percentEncodedPath
+    let expectedPath = URLComponents(url: expected, resolvingAgainstBaseURL: false)?.percentEncodedPath
+    if let advertisedPath, let expectedPath,
+      advertisedPath.trimmingCharacters(in: trim) == expectedPath.trimmingCharacters(in: trim),
+      (try? trusted(raw)) != nil {
+      return (n, expected)
+    }
+
+    // A path/origin mismatch is not by itself a build failure. Query only the
+    // configured Job's canonical build URL and require BOTH identifiers.
+    // This proves ownership even if the advertised path has been rewritten;
+    // an unrelated Job/queue cannot be monitored or stopped on this evidence.
+    let detail = try get(api(expected, "number,queueId"))
+    guard (detail["number"] as? NSNumber)?.int64Value == n,
+      (detail["queueId"] as? NSNumber)?.int64Value == queue else {
+      throw PMError("拒绝不可信 Jenkins 地址：无法核实构建编号与原队列的关联")
     }
     return (n, expected)
   }
