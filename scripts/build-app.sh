@@ -28,8 +28,8 @@ done
 mkdir -p "$STAGED_ASSETS/AppIcon.appiconset"
 # Keep other asset sets, if added in future, but never use the old AppIcon.
 # Copy bytes verbatim, including alpha, without padding, rescaling or masking.
-/usr/bin/rsync -a --delete --exclude='/AppIcon.appiconset/' "$SOURCE_ASSETS/" "$STAGED_ASSETS/"
-/usr/bin/rsync -a --delete "$ICON_SOURCE/" "$STAGED_ASSETS/AppIcon.appiconset/"
+/usr/bin/rsync -a --checksum --delete --exclude='/AppIcon.appiconset/' "$SOURCE_ASSETS/" "$STAGED_ASSETS/"
+/usr/bin/rsync -a --checksum --delete "$ICON_SOURCE/" "$STAGED_ASSETS/AppIcon.appiconset/"
 printf 'App icon: %s\n' "$ICON_SOURCE"
 LOG="$PWD/build-release.log"
 if ! xcodebuild -project ProjectManager.xcodeproj -scheme ProjectManager -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$PWD/DerivedData" PM_APPICON_ASSETS_DIR="$STAGED_PARENT" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$LOG"; then
