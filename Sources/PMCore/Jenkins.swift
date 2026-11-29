@@ -69,7 +69,7 @@ public struct JenkinsBinding: Identifiable, Sendable {
     branchEnabled ? JenkinsBranchDetection.wireValue(branch, prefix: branchPrefix) : ""
   }
 }
-public struct BuildRecord: Identifiable, Sendable {
+public struct BuildRecord: Identifiable, Sendable, Equatable {
   public let id: Int64, jobID: Int64, projectID: Int64, queueID: Int64?, number: Int64?,
     offset: Int64
   public let projectName: String, type: RepoType, serverURL: String, jobName: String,
@@ -98,6 +98,40 @@ public enum BuildRecordSelection {
     return max(120, 4 * request + 2 * connect + 30)
   }
 }
+/// Preserves the database's newest-first order and the cross-project remote lock.
+public struct BuildRecordIndex: Sendable {
+  private struct RemoteJobKey: Hashable, Sendable {
+    let serverURL: String
+    let jobName: String
+  }
+  private let byProject: [Int64: [BuildRecord]]
+  private let activeByRemoteJob: [RemoteJobKey: BuildRecord]
+
+  public init(_ records: [BuildRecord] = []) {
+    byProject = Dictionary(grouping: records, by: \.projectID)
+    var active: [RemoteJobKey: BuildRecord] = [:]
+    for record in records where record.active {
+      let key = RemoteJobKey(serverURL: record.serverURL, jobName: record.jobName)
+      if active[key] == nil { active[key] = record }
+    }
+    activeByRemoteJob = active
+  }
+
+  public func records(projectID: Int64) -> [BuildRecord] {
+    byProject[projectID] ?? []
+  }
+
+  public func blockingRecord(for binding: JenkinsBinding) -> BuildRecord? {
+    activeByRemoteJob[RemoteJobKey(serverURL: binding.server.baseURL, jobName: binding.name)]
+  }
+
+  public func record(projectID: Int64, type: RepoType, binding: JenkinsBinding?) -> BuildRecord? {
+    if let binding, let blocking = blockingRecord(for: binding) { return blocking }
+    return BuildRecordSelection.record(projectID: projectID, type: type, binding: binding,
+                                       in: records(projectID: projectID))
+  }
+}
+
 public struct JenkinsResponse {
   public let status: Int, headers: [String: String], data: Data
   public var json: [String: Any] {

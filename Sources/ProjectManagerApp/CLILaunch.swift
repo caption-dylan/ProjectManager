@@ -129,18 +129,23 @@
     let project: Project
     var repository: Repository? = nil
     var repositoryOnly = false
+    // Dashboard supplies a background-validated snapshot; action handlers still
+    // validate the real filesystem immediately before opening anything.
+    var directoryAvailable: Bool? = nil
 
     private var canOpenDirectory: Bool {
       if repositoryOnly && repository == nil { return false }
+      if let directoryAvailable { return directoryAvailable }
       return (try? CLILaunchPlan.directory(project: project, repository: repository)) != nil
     }
 
     var body: some View {
+      let available = canOpenDirectory
       RepositoryShortcutStrip(
         shortcuts: m.repositoryTools.shortcuts(isRepository: repository != nil),
         context: repository?.type.title ?? "项目根目录",
-        canOpen: canOpenDirectory,
-        canSwitch: canOpenDirectory && repository?.status == "SUCCESS"
+        canOpen: available,
+        canSwitch: available && repository?.status == "SUCCESS"
       ) { shortcut in
         switch shortcut {
         case .terminal: m.openCLI(project, repository: repository)

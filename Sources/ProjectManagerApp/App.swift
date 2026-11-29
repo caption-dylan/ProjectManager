@@ -8,7 +8,23 @@
   import UniformTypeIdentifiers
 
   @MainActor final class AppModel: ObservableObject {
-    @Published var projects: [Project] = []
+    @Published var projects: [Project] = [] {
+      didSet { projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) }) }
+    }
+    private(set) var projectsByID: [Int64: Project] = [:]
+    @Published private(set) var directoryAvailability: [Int64: ProjectDirectoryAvailability] = [:]
+    private var directoryGeneration = 0
+
+    func refreshDirectoryAvailability() async {
+      directoryGeneration += 1
+      let generation = directoryGeneration
+      let snapshot = projects
+      let availability = await Task.detached(priority: .utility) {
+        Dictionary(uniqueKeysWithValues: snapshot.map { ($0.id, ProjectDirectoryAvailability.inspect($0)) })
+      }.value
+      guard generation == directoryGeneration, projects == snapshot, !Task.isCancelled else { return }
+      if directoryAvailability != availability { directoryAvailability = availability }
+    }
     @Published var repositoryTools = RepositoryToolAvailability()
     private var toolProbeGeneration = 0
     func refreshRepositoryTools() async {
@@ -43,8 +59,15 @@
     @Published private(set) var detailRevision = UUID()
     var store: ProjectStore?
     var dataDirectory: URL?
-    @Published var bindings: [JenkinsBinding] = []
-    @Published var builds: [BuildRecord] = []
+    @Published var bindings: [JenkinsBinding] = [] {
+      didSet { bindingsByProject = Dictionary(grouping: bindings, by: \.projectID) }
+    }
+    private(set) var bindingsByProject: [Int64: [JenkinsBinding]] = [:]
+    @Published var builds: [BuildRecord] = [] {
+      didSet { buildIndex = BuildRecordIndex(builds) }
+    }
+    private(set) var buildIndex = BuildRecordIndex()
+    var buildLogRefreshTask: Task<Void, Never>?
     @Published var launching = Set<Int64>()
     @Published var buildLaunchErrors: [Int64: String] = [:]
     @Published var buildActions = Set<Int64>()
@@ -91,6 +114,7 @@
       guard let store else { return }
       let snapshot = try await store.projects()
       if projects != snapshot { projects = snapshot }
+      await refreshDirectoryAvailability()
       if let session = detail, !snapshot.contains(where: { $0.id == session.projectID }) {
         detail = nil
       }
@@ -265,6 +289,7 @@
           try await store.setArchived(projectID: p.id, archived: archived)
           // Status does not affect active tasks; refresh only local project metadata.
           projects = try await store.projects()
+          await refreshDirectoryAvailability()
         } catch { self.error = error.localizedDescription }
       }
     }
@@ -685,6 +710,7 @@
   @MainActor struct Dashboard: View {
     @EnvironmentObject var m: AppModel
     @State private var search = ""
+    @State private var appliedQuery = ""
     @State private var remove: Project?
     @State private var configuringProject: Project?
     @State private var showSettings = false
@@ -695,17 +721,13 @@
         }
       })
     }
-    var filtered: [Project] {
-      m.projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+    private func clearSearch() {
+      search = ""
+      appliedQuery = ""
     }
-    private var archivedCount: Int { m.projects.filter { $0.isArchived }.count }
-    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var dashboardState: ProjectDashboardState {
-      ProjectDashboardState.resolve(loading: m.initializing || m.scanning, ready: m.store != nil,
-        root: m.root, total: m.projects.count, matches: filtered.count, searching: !query.isEmpty)
-    }
-    @ViewBuilder private var projectContent: some View {
-      switch dashboardState {
+    @ViewBuilder private func projectContent(_ filtered: [Project]) -> some View {
+      switch ProjectDashboardState.resolve(loading: m.initializing || m.scanning, ready: m.store != nil,
+        root: m.root, total: m.projects.count, matches: filtered.count, searching: !appliedQuery.isEmpty) {
       case .loading:
         VStack(spacing: 12) {
           ProgressView().controlSize(.large)
@@ -725,17 +747,17 @@
         }
       case .noMatches:
         WorkspaceEmptyPage(title: "没有匹配的项目", detail: "请尝试其他项目名称，或清除当前搜索条件。", symbol: "magnifyingglass") {
-          Button("清除搜索") { search = "" }.workspacePrimaryAction()
+          Button("清除搜索") { clearSearch() }.workspacePrimaryAction()
         }
       case .unavailable:
         WorkspaceEmptyPage(title: "无法加载项目", detail: "项目配置尚未初始化。请查看错误信息，关闭并重新启动应用。", symbol: "exclamationmark.triangle") {
           Button("关闭应用") { NSApp.terminate(nil) }.workspaceSecondaryAction()
         }
       case .projects:
-        projectGrid
+        projectGrid(filtered)
       }
     }
-    private var projectGrid: some View {
+    private func projectGrid(_ filtered: [Project]) -> some View {
       GeometryReader { geometry in
         let spacing = CGFloat(ProjectGridMode.spacing)
         let count = m.gridMode.columnCount(contentWidth: Double(geometry.size.width - 48))
@@ -760,7 +782,7 @@
         ZStack {
           Color.clear.allowsHitTesting(false).accessibilityHidden(true)
           if !search.isEmpty {
-            WorkspaceIconButton(symbol: "xmark.circle.fill", title: "清空搜索") { search = "" }
+            WorkspaceIconButton(symbol: "xmark.circle.fill", title: "清空搜索") { clearSearch() }
           }
         }
         .frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.logControlHeight, alignment: .trailing)
@@ -771,6 +793,10 @@
       .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary).allowsHitTesting(false) }
     }
     var body: some View {
+      let filtered = appliedQuery.isEmpty ? m.projects : m.projects.filter {
+        $0.name.localizedCaseInsensitiveContains(appliedQuery)
+      }
+      let archivedCount = m.projects.filter(\.isArchived).count
       VStack(spacing: 0) {
         HStack {
           VStack(alignment: .leading, spacing: 4) {
@@ -790,7 +816,7 @@
           }.disabled(m.store == nil)
         }.padding(.horizontal, 24).padding(.vertical, 16)
         Divider()
-        projectContent.frame(maxWidth: .infinity, maxHeight: .infinity)
+        projectContent(filtered).frame(maxWidth: .infinity, maxHeight: .infinity)
           .background(Color(nsColor: .windowBackgroundColor))
         Divider()
         HStack {
@@ -833,8 +859,18 @@
           Button { settingsPresentation.wrappedValue = true } label: { Image(systemName: "gearshape") }
             .workspaceTooltip("系统设置").accessibilityLabel("系统设置")
         }
+      }.task(id: search) {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty {
+          do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+        }
+        guard !Task.isCancelled else { return }
+        appliedQuery = query
       }.onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-        Task { await m.refreshRepositoryTools() }
+        Task {
+          await m.refreshRepositoryTools()
+          await m.refreshDirectoryAvailability()
+        }
       }.focusedSceneValue(\.workspaceSettingsPresentation, settingsPresentation)
       .sheet(isPresented: $showSettings) {
         WorkspaceSheet(width: 760, height: 580) { SettingsView().environmentObject(m) }
