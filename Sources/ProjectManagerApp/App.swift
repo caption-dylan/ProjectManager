@@ -38,7 +38,9 @@
     @Published var candidates: [ScanCandidate] = []
     @Published var cloneLogs: [Int64: String] = [:]
     @Published var editing: EditorSession?
-    @Published var detail: Project?
+    @Published var detail: ProjectDetailSession?
+    // Resource-only saves do not change Project equality.
+    @Published private(set) var detailRevision = UUID()
     var store: ProjectStore?
     var dataDirectory: URL?
     @Published var bindings: [JenkinsBinding] = []
@@ -89,11 +91,11 @@
       guard let store else { return }
       let snapshot = try await store.projects()
       if projects != snapshot { projects = snapshot }
-      try await refreshBuilds()
-      if let d = detail {
-        let updated = projects.first(where: { $0.id == d.id })
-        if detail != updated { detail = updated }
+      if let session = detail, !snapshot.contains(where: { $0.id == session.projectID }) {
+        detail = nil
       }
+      detailRevision = UUID()
+      try await refreshBuilds()
     }
     func scan(_ newRoot: String? = nil) async {
       guard !scanning, let store else { return }
@@ -179,6 +181,7 @@
       guard let store else { throw PMError("数据库未初始化") }
       let pid = try await store.save(d, projectID: id)
       editorNeedsRefresh = true
+      if detail != nil { detailRevision = UUID() }
       do {
         if !root.isEmpty {
           let found = try await store.scan(root: URL(fileURLWithPath: root))
@@ -208,6 +211,7 @@
       guard let store else { throw PMError("数据库未初始化") }
       let pid = try await store.save(d, projectID: id, section: section)
       editorNeedsRefresh = true
+      if detail != nil { detailRevision = UUID() }
       do {
         if (section == .git || id == nil), !root.isEmpty {
           let found = try await store.scan(root: URL(fileURLWithPath: root))
@@ -234,6 +238,7 @@
     func editorDidDismiss() {
       guard editing == nil, editorNeedsRefresh else { return }
       editorNeedsRefresh = false
+      detailRevision = UUID()
       let scanSnapshot = editorScanSnapshot
       editorScanSnapshot = nil
       Task {
@@ -550,6 +555,12 @@
     }
   }
 
+  // A fresh presentation identity, even when reopening the same project.
+  struct ProjectDetailSession: Identifiable {
+    let id = UUID()
+    let projectID: Int64
+  }
+
   struct EditorSession: Identifiable {
     let id = UUID()
     let projectID: Int64?
@@ -829,8 +840,10 @@
         WorkspaceSheet(width: 760, height: 580) { SettingsView().environmentObject(m) }
       }.sheet(item: $m.editing, onDismiss: { m.editorDidDismiss() }) { s in
         WorkspaceSheet(width: 960, height: 680) { ProjectEditor(session: s, m: m) }
-      }.sheet(item: $m.detail) { p in
-        WorkspaceSheet(width: 880, height: 680) { ProjectDetail(projectID: p.id).environmentObject(m) }
+      }.sheet(item: $m.detail) { session in
+        WorkspaceSheet(width: 880, height: 680) {
+          ProjectDetail(projectID: session.projectID).environmentObject(m).id(session.id)
+        }
       }.sheet(item: $configuringProject) { p in
         JobConfigurationSheet(projectID: p.id).environmentObject(m)
       }.alert(
@@ -854,7 +867,7 @@
     }
     private func projectActions(_ p: Project) -> some View {
       HStack(spacing: 4) {
-        WorkspaceIconButton(symbol: "sidebar.right", title: "项目详情") { m.detail = p }
+        WorkspaceIconButton(symbol: "sidebar.right", title: "项目详情") { m.detail = ProjectDetailSession(projectID: p.id) }
         WorkspaceIconButton(symbol: "pencil", title: "编辑项目") { m.edit(p) }
         ConfigurationExportMenu(project: p, iconOnly: true)
         WorkspaceIconButton(symbol: p.isArchived ? "arrow.uturn.up" : "archivebox",
