@@ -707,10 +707,55 @@
     default: return "未拉取"
     }
   }
+  // Keystrokes update only the small search field. The dashboard receives a
+  // trimmed, debounced query, and clearing applies immediately.
+  @MainActor private struct DashboardSearchField: View {
+    @Binding var appliedQuery: String
+    @State private var search = ""
+
+    private func clearSearch() {
+      search = ""
+      appliedQuery = ""
+    }
+    // Reserve the clear-button slot even when the search is empty. Its 28 pt
+    // hit target must not increase the header height when typing starts.
+    var body: some View {
+      HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
+        Image(systemName: "magnifyingglass")
+          .font(.system(size: WorkspaceDesign.iconSize))
+          .foregroundStyle(.secondary)
+          .workspaceTooltip("搜索项目")
+        TextField("搜索项目", text: $search)
+          .textFieldStyle(.plain)
+          .frame(maxWidth: .infinity)
+        ZStack {
+          Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+          if !search.isEmpty {
+            WorkspaceIconButton(symbol: "xmark.circle.fill", title: "清空搜索") { clearSearch() }
+          }
+        }
+        .frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.logControlHeight, alignment: .trailing)
+      }
+      .padding(.leading, WorkspaceDesign.compact)
+      .frame(width: 200, height: 32)
+      .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+      .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary).allowsHitTesting(false) }
+      .task(id: search) {
+        let raw = search
+        let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty {
+          do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+        }
+        guard !Task.isCancelled, raw == search else { return }
+        if appliedQuery != query { appliedQuery = query }
+      }
+    }
+  }
+
   @MainActor struct Dashboard: View {
     @EnvironmentObject var m: AppModel
-    @State private var search = ""
     @State private var appliedQuery = ""
+    @State private var searchReset = 0
     @State private var remove: Project?
     @State private var configuringProject: Project?
     @State private var showSettings = false
@@ -722,8 +767,8 @@
       })
     }
     private func clearSearch() {
-      search = ""
       appliedQuery = ""
+      searchReset += 1
     }
     @ViewBuilder private func projectContent(_ filtered: [Project]) -> some View {
       switch ProjectDashboardState.resolve(loading: m.initializing || m.scanning, ready: m.store != nil,
@@ -768,30 +813,6 @@
         }
       }
     }
-    // Reserve the clear-button slot even when the search is empty. Its 28 pt
-    // hit target must not increase the header height when typing starts.
-    private var projectSearchField: some View {
-      HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
-        Image(systemName: "magnifyingglass")
-          .font(.system(size: WorkspaceDesign.iconSize))
-          .foregroundStyle(.secondary)
-          .workspaceTooltip("搜索项目")
-        TextField("搜索项目", text: $search)
-          .textFieldStyle(.plain)
-          .frame(maxWidth: .infinity)
-        ZStack {
-          Color.clear.allowsHitTesting(false).accessibilityHidden(true)
-          if !search.isEmpty {
-            WorkspaceIconButton(symbol: "xmark.circle.fill", title: "清空搜索") { clearSearch() }
-          }
-        }
-        .frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.logControlHeight, alignment: .trailing)
-      }
-      .padding(.leading, WorkspaceDesign.compact)
-      .frame(width: 200, height: 32)
-      .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-      .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary).allowsHitTesting(false) }
-    }
     var body: some View {
       let filtered = appliedQuery.isEmpty ? m.projects : m.projects.filter {
         $0.name.localizedCaseInsensitiveContains(appliedQuery)
@@ -805,7 +826,7 @@
               .foregroundStyle(.secondary).font(.subheadline)
           }
           Spacer()
-          projectSearchField
+          DashboardSearchField(appliedQuery: $appliedQuery).id(searchReset)
           ConfigurationImportButton()
           ConfigurationExportMenu()
           WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新项目") {
@@ -859,13 +880,6 @@
           Button { settingsPresentation.wrappedValue = true } label: { Image(systemName: "gearshape") }
             .workspaceTooltip("系统设置").accessibilityLabel("系统设置")
         }
-      }.task(id: search) {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !query.isEmpty {
-          do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-        }
-        guard !Task.isCancelled else { return }
-        appliedQuery = query
       }.onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
         Task {
           await m.refreshRepositoryTools()
