@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 PASSWORD="Fake$'\"+%@#\\"
 AUTH="Basic "+base64.b64encode(("admin:"+PASSWORD).encode()).decode()
-state={"posts":0,"queue_cancel":0,"stop":0,"form":0,"missing":False,"bad_location":False,"bad_path":False,"bad_executable":False,"wrong_queue":False,"location_mode":"normal"}
+state={"posts":0,"queue_cancel":0,"stop":0,"form":0,"missing":False,"bad_location":False,"bad_path":False,"bad_executable":False,"wrong_queue":False,"wrong_number":False,"build_result":"SUCCESS","rewrite_build_path":False,"location_mode":"normal"}
 class H(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
     def output(self,code=200,body=None,headers=None):
@@ -22,14 +22,15 @@ class H(BaseHTTPRequestHandler):
         if path=="/jenkins/crumbIssuer/api/json":return self.output(body={"crumbRequestField":"Jenkins-Crumb","crumb":"test-crumb"},headers={"Set-Cookie":"SID=auth; Path=/jenkins"})
         if path=="/jenkins/view/demo/api/json":return self.output(body={"jobs":[{"name":"folder","url":base+"/job/folder/"}]})
         if path=="/jenkins/job/folder/api/json":return self.output(body={"jobs":[{"name":"demo-api","fullName":"folder/demo-api","buildable":True,"url":base+"/job/folder/job/demo-api/"}]})
-        if path=="/jenkins/job/folder/job/demo-api/api/json":return self.output(body={"buildable":True,"property":[{"parameterDefinitions":[{"name":"BRANCH","type":"GitParameterDefinition","choices":["test","prod"]},{"name":"ENV","type":"ChoiceParameterDefinition","choices":["test","dev"],"defaultParameterValue":{"value":"test"}}]}],"builds":[{"number":128,"url":base+"/job/folder/job/demo-api/128/","queueId":123}]})
+        advertised=("https://proxy.invalid/internal" if state["rewrite_build_path"] else ("https://untrusted.invalid/jenkins" if state["bad_executable"] else base))+"/job/folder/job/demo-api/128/"
+        if path=="/jenkins/job/folder/job/demo-api/api/json":return self.output(body={"buildable":True,"property":[{"parameterDefinitions":[{"name":"BRANCH","type":"GitParameterDefinition","choices":["test","prod"]},{"name":"ENV","type":"ChoiceParameterDefinition","choices":["test","dev"],"defaultParameterValue":{"value":"test"}}]}],"builds":[{"number":128,"url":advertised,"queueId":123}]})
         if path=="/jenkins/job/origin-branch/api/json":return self.output(body={"buildable":True,"property":[{"parameterDefinitions":[{"name":"git_branch","type":"GitParameterDefinition","defaultParameterValue":{"value":"origin/test"}}]}]})
         if path=="/jenkins/job/no-branch/api/json":return self.output(body={"buildable":True,"property":[]})
         if path=="/jenkins/job/env-only/api/json":return self.output(body={"buildable":True,"property":[{"parameterDefinitions":[{"name":"ENV","type":"StringParameterDefinition"}]}]})
         if path=="/jenkins/queue/item/123/api/json":
             if state['missing']:return self.output(404)
-            return self.output(body={"id":123,"executable":{"number":128,"url":("https://untrusted.invalid/jenkins" if state["bad_executable"] else base)+"/job/folder/job/demo-api/128/"}})
-        if path=="/jenkins/job/folder/job/demo-api/128/api/json":return self.output(body={"number":128,"building":False,"result":"SUCCESS","queueId":999 if state["wrong_queue"] else 123})
+            return self.output(body={"id":123,"executable":{"number":128,"url":advertised}})
+        if path=="/jenkins/job/folder/job/demo-api/128/api/json":return self.output(body={"number":129 if state["wrong_number"] else 128,"building":False,"result":state["build_result"],"queueId":999 if state["wrong_queue"] else 123})
         if path=="/jenkins/job/folder/job/demo-api/128/logText/progressiveText":
             start=int(urllib.parse.parse_qs(p.query)["start"][0]);data="开始\n完成\n".encode();return self.output(body=data[start:],headers={"X-Text-Size":str(len(data))})
         return self.output(404)
@@ -89,5 +90,25 @@ try:
     state["bad_path"]=False;state["missing"]=False;state["bad_executable"]=True
     n=state["posts"];a=call("--job","folder/demo-api","--resume-queue","123","--no-logs");assert a[-1]["result"]=="SUCCESS" and state["posts"]==n and next(e for e in a if e["event"]=="started")["buildUrl"].startswith(base);print("PASS alternate advertised origin verified via configured server queueId",flush=True)
     state["wrong_queue"]=True;a=call("--job","folder/demo-api","--resume-queue","123",expected=1);assert "拒绝不可信" in a[-1]["message"] and state["posts"]==n;print("PASS mismatched queueId rejected",flush=True)
-    state["wrong_queue"]=False;subprocess.run(["swift","test"],cwd=ROOT,env=env,check=True);assert state["queue_cancel"]==1 and state["stop"]==2;print("PASS discovery + parameters + cancel + stop",flush=True)
+    state["wrong_queue"]=False;state["bad_executable"]=False
+    state["build_result"]="FAILURE";state["rewrite_build_path"]=True
+    for missing in (False,True):
+        state["missing"]=missing;n=state["posts"]
+        a=call("--job","folder/demo-api","--resume-queue","123",expected=1)
+        assert a[-1]["event"]=="finished" and a[-1]["result"]=="FAILURE" and not any(e["event"]=="error" for e in a)
+        assert next(e for e in a if e["event"]=="started")["buildUrl"]==base+"/job/folder/job/demo-api/128"
+        assert any(e["event"]=="log" for e in a) and state["posts"]==n
+        print("PASS real FAILURE with rewritten build path, queue missing="+str(missing),flush=True)
+    for mismatch in ("wrong_queue","wrong_number"):
+        state[mismatch]=True
+        a=call("--job","folder/demo-api","--resume-queue","123",expected=1)
+        assert a[-1]["event"]=="error" and not any(e["event"]=="started" for e in a) and state["posts"]==n
+        state[mismatch]=False
+        print("PASS rewritten path requires both identifiers: "+mismatch,flush=True)
+    state["missing"]=False
+    a=call("--job","folder/demo-api",expected=1)
+    assert a[-1]["event"]=="finished" and a[-1]["result"]=="FAILURE" and state["posts"]==n+1
+    print("PASS new build returns actual FAILURE without resubmission",flush=True)
+    state["build_result"]="SUCCESS";state["rewrite_build_path"]=False
+    subprocess.run(["swift","test"],cwd=ROOT,env=env,check=True);assert state["queue_cancel"]==1 and state["stop"]==2;print("PASS discovery + parameters + cancel + stop",flush=True)
 finally:server.shutdown();server.server_close()
