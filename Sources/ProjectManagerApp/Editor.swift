@@ -1013,7 +1013,10 @@
     let projectID: Int64
     @EnvironmentObject var m: AppModel
     @Environment(\.dismiss) var dismiss
-    @State private var d: ProjectDraft?
+    @State private var snapshot: ProjectDetailSnapshot?
+    @State private var loadedRevision: UUID?
+    @State private var loadError: String?
+    @State private var retryID = UUID()
     @Environment(\.workspaceSize) private var workspaceSize
     @State private var section = "TEST"
     @State private var showJobConfiguration = false
@@ -1026,7 +1029,18 @@
       .init(id: "REPO", title: "代码仓库", symbol: "chevron.left.forwardslash.chevron.right"),
       .init(id: "HISTORY", title: "构建历史", symbol: "clock.arrow.circlepath")
     ]
-    var p: Project? { m.projects.first { $0.id == projectID } }
+    private var currentSnapshot: ProjectDetailSnapshot? {
+      loadedRevision == m.detailRevision ? snapshot : nil
+    }
+    var p: Project? { currentSnapshot?.project }
+    private struct LoadKey: Equatable {
+      let projectID: Int64
+      let revision: UUID
+      let retry: UUID
+    }
+    private var loadKey: LoadKey {
+      .init(projectID: projectID, revision: m.detailRevision, retry: retryID)
+    }
     var body: some View {
       VStack(spacing: 0) {
         HStack {
@@ -1041,7 +1055,7 @@
           WorkspaceSidebar(title: "项目详情", items: menuItems, selection: $section,
                            width: workspaceSize.width < 800 ? 152 : 184)
           Divider()
-        if let d {
+        if let d = currentSnapshot?.draft {
           ScrollView {
             VStack(alignment: .leading, spacing: 20) {
               if section == "REPO" {
@@ -1090,6 +1104,12 @@
               }
             }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
           }.id(section).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if loadedRevision == m.detailRevision, let loadError {
+          VStack(spacing: 12) {
+            Text("无法加载最新项目详情").font(.headline)
+            Text(loadError).font(.callout).foregroundStyle(.secondary)
+            Button("重新加载") { retryID = UUID() }.workspaceSecondaryAction()
+          }.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
           ProgressView("正在加载项目详情").frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -1111,14 +1131,25 @@
       .sheet(isPresented: $showJobConfiguration) {
         JobConfigurationSheet(projectID: projectID).environmentObject(m)
       }
-      .alert("操作失败", isPresented: Binding(get: { m.error != nil && m.detail?.id == projectID }, set: { if !$0 && m.detail?.id == projectID { m.error = nil } })) {
+      .alert("操作失败", isPresented: Binding(get: { m.error != nil && m.detail?.projectID == projectID }, set: { if !$0 && m.detail?.projectID == projectID { m.error = nil } })) {
         Button("确定") { m.error = nil }
       } message: {
         Text(m.error ?? "")
       }
-      .task {
-        do { d = try await m.store?.draft(projectID: projectID) } catch {
-          m.error = error.localizedDescription
+      .task(id: loadKey) {
+        let key = loadKey
+        snapshot = nil
+        loadError = nil
+        do {
+          guard let store = m.store else { throw PMError("数据库未初始化") }
+          let fresh = try await store.detailSnapshot(projectID: projectID)
+          guard !Task.isCancelled, key == loadKey else { return }
+          snapshot = fresh
+          loadedRevision = key.revision
+        } catch {
+          guard !Task.isCancelled, key == loadKey else { return }
+          loadError = (error as? PMError)?.message ?? "读取项目配置失败，请重新加载。"
+          loadedRevision = key.revision
         }
       }
     }

@@ -52,6 +52,44 @@ final class ProjectSectionSaveTests: XCTestCase {
     XCTAssertEqual(saved.servers.first?.password, d.servers[0].password)
     XCTAssertEqual(saved.resources.first?.content, d.resources[0].content)
   }
+  func testDetailSnapshotReadsLatestResourceOnlyAndFullSaves() async throws {
+    let (dir, store, initial) = try fixture()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let id = try await store.save(initial)
+    let original = try await store.detailSnapshot(projectID: id)
+    var edited = original.draft
+    edited.databases[0].host = "new-db.example.com"
+    edited.databases[0].port = 53306
+    edited.databases[0].username = "new-user"
+    edited.databases[0].password = "new-password"
+    edited.databases[0].schemas = [Schema(name: "new-schema")]
+    edited.resources[0].content = "unsaved content"
+    _ = try await store.save(edited, projectID: id, section: .databases)
+    let refreshed = try await store.detailSnapshot(projectID: id)
+    XCTAssertEqual(original.project, refreshed.project)
+    XCTAssertEqual(refreshed.draft.databases[0].host, "new-db.example.com")
+    XCTAssertEqual(refreshed.draft.databases[0].port, 53306)
+    XCTAssertEqual(refreshed.draft.databases[0].username, "new-user")
+    XCTAssertEqual(refreshed.draft.databases[0].password, "new-password")
+    XCTAssertEqual(refreshed.draft.databases[0].schemas.map(\.name), ["new-schema"])
+    XCTAssertEqual(refreshed.draft.resources[0].content, "original")
+    let plan = try NiceDBImportPlan.make(projectName: refreshed.draft.name,
+      databases: refreshed.draft.databases, environment: "TEST")
+    let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: plan.payload) as? [[String: Any]])
+    XCTAssertEqual(rows[0]["host"] as? String, "new-db.example.com")
+    XCTAssertEqual(rows[0]["password"] as? String, "new-password")
+    edited.name = "Renamed"
+    edited.endpoints[0].url = "https://new-api.example.com"
+    edited.servers[0].password = "new-jenkins-password"
+    _ = try await store.save(edited, projectID: id)
+    let full = try await store.detailSnapshot(projectID: id)
+    XCTAssertEqual(full.project.name, "Renamed")
+    XCTAssertEqual(full.draft.name, "Renamed")
+    XCTAssertEqual(full.draft.endpoints[0].url, "https://new-api.example.com")
+    XCTAssertEqual(full.draft.servers[0].password, "new-jenkins-password")
+    XCTAssertEqual(full.draft.resources[0].content, "unsaved content")
+  }
+
   func testEndpointDeletionAndUnrelatedInvalidDrafts() async throws {
     let (dir, store, initial) = try fixture()
     defer { try? FileManager.default.removeItem(at: dir) }

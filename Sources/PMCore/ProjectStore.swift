@@ -1,5 +1,10 @@
 import Foundation
 
+public struct ProjectDetailSnapshot: Sendable {
+  public let project: Project
+  public let draft: ProjectDraft
+}
+
 public actor ProjectStore {
   private let db: SQLiteConnection
   private let logDirectory: URL
@@ -158,6 +163,14 @@ public actor ProjectStore {
       try fillMissingGitURL(projectID: projectID, type: type, directory: u)
     }
   }
+  /// Read both metadata and resources on the same store actor without suspension.
+  public func detailSnapshot(projectID: Int64) throws -> ProjectDetailSnapshot {
+    guard let project = try projects().first(where: { $0.id == projectID }) else {
+      throw PMError("项目不存在")
+    }
+    return ProjectDetailSnapshot(project: project, draft: try draft(projectID: projectID))
+  }
+
   public func draft(projectID: Int64) throws -> ProjectDraft {
     guard let p = try projects().first(where: { $0.id == projectID }) else {
       throw PMError("项目不存在")
