@@ -57,7 +57,7 @@ public struct JenkinsBinding: Identifiable, Sendable {
     branchParameter: String
   public let parameters: [JenkinsParameter], timeouts: [String: Int]
   public var branchPrefix: String = ""
-  func matchesExecutionConfiguration(_ other: Self) -> Bool {
+  public func matchesExecutionConfiguration(_ other: Self) -> Bool {
     id == other.id && projectID == other.projectID && serverID == other.serverID && type == other.type
       && name == other.name && server.baseURL == other.server.baseURL
       && server.username == other.server.username && server.password == other.server.password
@@ -98,37 +98,137 @@ public enum BuildRecordSelection {
     return max(120, 4 * request + 2 * connect + 30)
   }
 }
-/// Preserves the database's newest-first order and the cross-project remote lock.
+/// The dashboard only needs these fields; log offsets, error text and URLs do
+/// not change its layout or action state. Full records remain available to logs.
+public struct DashboardBuildRecord: Equatable, Sendable {
+  public let id: Int64, jobID: Int64, projectID: Int64
+  public let type: RepoType, serverURL: String, jobName: String, status: String
+  public let active: Bool
+  public init(_ record: BuildRecord) {
+    id = record.id; jobID = record.jobID; projectID = record.projectID
+    type = record.type; serverURL = record.serverURL; jobName = record.jobName
+    status = record.status; active = record.active
+  }
+}
+
+/// Preserves newest-first order and the cross-project remote lock. Build the
+/// indexes once per state change, then perform constant-time card lookups.
 public struct BuildRecordIndex: Sendable {
   private struct RemoteJobKey: Hashable, Sendable {
     let serverURL: String
     let jobName: String
   }
+  private struct Slot: Hashable, Sendable {
+    let projectID: Int64
+    let type: RepoType
+  }
+  private struct SlotJob: Hashable, Sendable {
+    let slot: Slot
+    let jobID: Int64
+  }
+  private struct Execution: Hashable, Sendable {
+    let projectID: Int64
+    let jobID: Int64
+    let remote: RemoteJobKey
+  }
   private let byProject: [Int64: [BuildRecord]]
   private let activeByRemoteJob: [RemoteJobKey: BuildRecord]
+  private let activeBySlot: [Slot: BuildRecord]
+  private let latestBySlot: [Slot: BuildRecord]
+  private let latestBySlotJob: [SlotJob: BuildRecord]
+  private let latestByExecution: [Execution: BuildRecord]
+  private let activeTypesByProject: [Int64: Set<RepoType>]
 
   public init(_ records: [BuildRecord] = []) {
     byProject = Dictionary(grouping: records, by: \.projectID)
     var active: [RemoteJobKey: BuildRecord] = [:]
-    for record in records where record.active {
-      let key = RemoteJobKey(serverURL: record.serverURL, jobName: record.jobName)
-      if active[key] == nil { active[key] = record }
+    var activeSlots: [Slot: BuildRecord] = [:]
+    var slots: [Slot: BuildRecord] = [:]
+    var jobs: [SlotJob: BuildRecord] = [:]
+    var executions: [Execution: BuildRecord] = [:]
+    var types: [Int64: Set<RepoType>] = [:]
+    for record in records {
+      let remote = RemoteJobKey(serverURL: record.serverURL, jobName: record.jobName)
+      let slot = Slot(projectID: record.projectID, type: record.type)
+      let job = SlotJob(slot: slot, jobID: record.jobID)
+      let execution = Execution(projectID: record.projectID, jobID: record.jobID, remote: remote)
+      if slots[slot] == nil { slots[slot] = record }
+      if jobs[job] == nil { jobs[job] = record }
+      if executions[execution] == nil { executions[execution] = record }
+      if record.active {
+        if active[remote] == nil { active[remote] = record }
+        if activeSlots[slot] == nil { activeSlots[slot] = record }
+        types[record.projectID, default: []].insert(record.type)
+      }
     }
-    activeByRemoteJob = active
+    activeByRemoteJob = active; activeBySlot = activeSlots; latestBySlot = slots
+    latestBySlotJob = jobs; latestByExecution = executions; activeTypesByProject = types
   }
 
-  public func records(projectID: Int64) -> [BuildRecord] {
-    byProject[projectID] ?? []
-  }
+  public func records(projectID: Int64) -> [BuildRecord] { byProject[projectID] ?? [] }
+
+  public func activeTypes(projectID: Int64) -> Set<RepoType> { activeTypesByProject[projectID] ?? [] }
 
   public func blockingRecord(for binding: JenkinsBinding) -> BuildRecord? {
     activeByRemoteJob[RemoteJobKey(serverURL: binding.server.baseURL, jobName: binding.name)]
   }
 
+  public func currentStatus(for binding: JenkinsBinding) -> String {
+    latestByExecution[Execution(projectID: binding.projectID, jobID: binding.id,
+      remote: RemoteJobKey(serverURL: binding.server.baseURL, jobName: binding.name))]?.status ?? ""
+  }
+
   public func record(projectID: Int64, type: RepoType, binding: JenkinsBinding?) -> BuildRecord? {
     if let binding, let blocking = blockingRecord(for: binding) { return blocking }
-    return BuildRecordSelection.record(projectID: projectID, type: type, binding: binding,
-                                       in: records(projectID: projectID))
+    let slot = Slot(projectID: projectID, type: type)
+    if let active = activeBySlot[slot] { return active }
+    if let binding, let latest = latestBySlotJob[SlotJob(slot: slot, jobID: binding.id)] { return latest }
+    return latestBySlot[slot]
+  }
+}
+
+/// Equatable input for a single card row. The full binding is retained for
+/// actions, but never use random Server UUIDs or log progress in equality.
+public struct DashboardBuildRow: Identifiable, Equatable, Sendable {
+  public let type: RepoType
+  public let repository: Repository?
+  public let binding: JenkinsBinding?
+  public let latest: DashboardBuildRecord?
+  public let blocking: DashboardBuildRecord?
+  public let currentStatus: String
+  public let launching: Bool
+  public let launchFailed: Bool
+  public var id: RepoType { type }
+  public var busy: Bool { blocking != nil || launching }
+  public var pending: Bool { launching && blocking == nil }
+
+  public static func == (lhs: Self, rhs: Self) -> Bool {
+    let sameBinding: Bool
+    switch (lhs.binding, rhs.binding) {
+    case (nil, nil): sameBinding = true
+    case let (a?, b?): sameBinding = a.matchesExecutionConfiguration(b)
+    default: sameBinding = false
+    }
+    return lhs.type == rhs.type && lhs.repository == rhs.repository && sameBinding
+      && lhs.latest == rhs.latest && lhs.blocking == rhs.blocking
+      && lhs.currentStatus == rhs.currentStatus && lhs.launching == rhs.launching
+      && lhs.launchFailed == rhs.launchFailed
+  }
+
+  public static func make(projectID: Int64, repositories: [Repository], bindings: [JenkinsBinding],
+                          index: BuildRecordIndex, launching: Set<Int64>, failed: Set<Int64>) -> [Self] {
+    let repoByType = Dictionary(repositories.map { ($0.type, $0) }, uniquingKeysWith: { first, _ in first })
+    let bindingByType = Dictionary(bindings.map { ($0.type, $0) }, uniquingKeysWith: { first, _ in first })
+    let slots = RepoType.ordered(Array(repoByType.keys) + Array(bindingByType.keys) + Array(index.activeTypes(projectID: projectID)))
+    return slots.map { type in
+      let binding = bindingByType[type]
+      return Self(type: type, repository: repoByType[type], binding: binding,
+        latest: index.record(projectID: projectID, type: type, binding: binding).map(DashboardBuildRecord.init),
+        blocking: binding.flatMap { index.blockingRecord(for: $0) }.map(DashboardBuildRecord.init),
+        currentStatus: binding.map { index.currentStatus(for: $0) } ?? "",
+        launching: binding.map { launching.contains($0.id) } ?? false,
+        launchFailed: binding.map { failed.contains($0.id) } ?? false)
+    }
   }
 }
 
