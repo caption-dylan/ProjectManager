@@ -1033,6 +1033,7 @@
   @MainActor struct ProjectDetail: View {
     let projectID: Int64
     @EnvironmentObject var m: AppModel
+    @EnvironmentObject var cloneHistory: CloneLogState
     @Environment(\.dismiss) var dismiss
     @State private var snapshot: ProjectDetailSnapshot?
     @State private var loadedRevision: UUID?
@@ -1114,7 +1115,7 @@
                     }.workspaceContentSurface()
                   }
                 }
-                if let l = m.cloneLogs[projectID], !l.isEmpty {
+                if let l = cloneHistory.logs[projectID], !l.isEmpty {
                   Text("Clone 输出").font(.headline)
                   Text(l).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                 }

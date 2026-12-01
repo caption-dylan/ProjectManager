@@ -140,9 +140,20 @@
     }
 
     var body: some View {
-      let available = canOpenDirectory
+      RepositoryShortcutControl(m: m, project: project, repository: repository,
+        tools: m.repositoryTools, available: canOpenDirectory)
+    }
+  }
+
+  @MainActor struct RepositoryShortcutControl: View {
+    let m: AppModel
+    let project: Project
+    var repository: Repository? = nil
+    let tools: RepositoryToolAvailability
+    let available: Bool
+    var body: some View {
       RepositoryShortcutStrip(
-        shortcuts: m.repositoryTools.shortcuts(isRepository: repository != nil),
+        shortcuts: tools.shortcuts(isRepository: repository != nil),
         context: repository?.displayName ?? "项目根目录",
         canOpen: available,
         canSwitch: available && repository?.status == "SUCCESS"
