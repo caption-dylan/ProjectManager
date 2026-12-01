@@ -247,17 +247,27 @@ public struct ProjectDraft: Sendable {
   public var git: [RepoType: String] = [:]
   /// Explicitly selected absolute working-tree roots, independent of the scan root.
   public var manualGitPaths: [RepoType: String] = [:]
-  public var repositoryTypes: [RepoType] { RepoType.ordered(RepoType.allCases + Array(git.keys) + Array(manualGitPaths.keys)) }
-  public func repositoryTitle(_ slot: RepoType) -> String { RepoType.name(from: git[slot] ?? "") ?? RepoType.name(from: manualGitPaths[slot] ?? "") ?? slot.title }
+  /// Names of scanned repositories with or without a configured remote.
+  /// This is local editor context, not part of portable configuration.
+  public var repositoryNames: [RepoType: String] = [:]
+  public var repositoryIdentity: [RepoType: String] {
+    repositoryNames.merging(git.filter { !$0.value.isEmpty }) { _, remote in remote }
+  }
+  public var repositoryTypes: [RepoType] { RepoType.ordered(RepoType.allCases + Array(git.keys) + Array(manualGitPaths.keys) + Array(repositoryNames.keys)) }
+  public func repositoryTitle(_ slot: RepoType) -> String {
+    RepoType.name(from: git[slot] ?? "") ?? RepoType.name(from: manualGitPaths[slot] ?? "") ?? repositoryNames[slot] ?? slot.title
+  }
   /// A single URL identifies one configured repository. Same-name different
   /// remotes require manual resolution rather than silently overwriting a slot.
   @discardableResult public mutating func addGitURL(_ address: String, preserving previous: [RepoType: String] = [:]) -> Bool {
-    guard let name = RepoType.name(from: address), let category = RepoType.match(name), let named = RepoType.named(name),
-      !git.values.contains(address), RepoType.matching(name: name, in: git) == nil else { return false }
+    let value = address.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard ConfigurationExport.remoteGitURL(value), let name = RepoType.name(from: value),
+      let category = RepoType.match(name), let named = RepoType.named(name),
+      !git.values.contains(value), RepoType.matching(name: name, in: git.filter { !$0.value.isEmpty }) == nil else { return false }
     let saved = RepoType.matching(name: name, in: previous)
-    let slot = saved ?? ((git[category] == nil && previous[category] == nil && manualGitPaths[category] == nil) ? category : named)
-    guard git[slot] == nil else { return false }
-    git[slot] = address
+    let slot = saved ?? ((git[category]?.isEmpty != false && previous[category] == nil && manualGitPaths[category] == nil) ? category : named)
+    guard git[slot]?.isEmpty != false else { return false }
+    git[slot] = value
     return true
   }
   public var endpoints: [Endpoint] = []

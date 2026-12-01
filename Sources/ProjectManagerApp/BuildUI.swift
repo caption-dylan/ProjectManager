@@ -78,7 +78,8 @@
     func startAll(projectID: Int64, branches: [RepoType: String]) {
       let jobs = bindings.filter { $0.projectID == projectID }
       let eligible = jobs.filter { !active($0) }
-      let skipped = RepoType.allCases.filter { t in !eligible.contains { $0.type == t } }
+      let slots = RepoType.ordered((projectsByID[projectID]?.repositories.map(\.type) ?? []) + jobs.map(\.type))
+      let skipped = slots.filter { t in !eligible.contains { $0.type == t } }
       buildNotice =
         skipped.isEmpty
         ? "" : "已跳过：" + skipped.map(\.title).joined(separator: "、") + "（未配置或本软件正在构建）"
@@ -383,10 +384,7 @@
       return (try? CLILaunchPlan.directory(project: project, repository: repository)) != nil
     }
     private var visibleTypes: [RepoType] {
-      RepoType.allCases.filter { t in
-        jobs.contains { $0.type == t } || project?.repositories.contains { $0.type == t } == true
-          || records.contains { $0.type == t && $0.active }
-      }
+      RepoType.ordered(jobs.map(\.type) + (project?.repositories.map(\.type) ?? []) + records.filter(\.active).map(\.type))
     }
     var body: some View {
       VStack(alignment: .leading, spacing: inGrid ? CGFloat(ProjectCardLayout.rowSpacing) : WorkspaceDesign.row) {
@@ -401,9 +399,8 @@
         }
       }
       .frame(maxWidth: .infinity, alignment: .topLeading)
-      // Reserve two backend rows in every dashboard card, without creating a
-      // fake repository or an interactive placeholder for the missing backend.
-      .frame(height: inGrid ? CGFloat(ProjectCardLayout.buildHeight) : nil, alignment: .topLeading)
+      // Keep the legacy two-row minimum; expand for any additional repositories.
+      .frame(height: inGrid ? CGFloat(ProjectCardLayout.buildHeight(rows: visibleTypes.count)) : nil, alignment: .topLeading)
       .sheet(item: $log) { route in
         WorkspaceSheet(width: 920, height: 640) {
           BuildLogRouteView(projectID: projectID, route: route).environmentObject(m)
@@ -466,7 +463,7 @@
         // A narrow card must not grow taller simply because one backend has
         // additional tools. Keep its label visible and its actions on one row.
         HStack(alignment: .center, spacing: WorkspaceDesign.shortcutHitSpacing) {
-          Text(t.title).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
+          Text(repository?.displayName ?? t.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
           ViewThatFits(in: .horizontal) {
             actions.frame(maxWidth: .infinity, alignment: .trailing)
             ScrollView(.horizontal) {
@@ -477,12 +474,12 @@
       } else {
         ViewThatFits(in: .horizontal) {
           HStack(alignment: .center, spacing: WorkspaceDesign.shortcutHitSpacing) {
-            Text(t.title).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
+            Text(repository?.displayName ?? t.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: WorkspaceDesign.shortcutHitSpacing)
             actions
           }
           VStack(alignment: .leading, spacing: WorkspaceDesign.shortcutHitSpacing) {
-            Text(t.title).font(.subheadline).foregroundStyle(.secondary)
+            Text(repository?.displayName ?? t.title).font(.subheadline).foregroundStyle(.secondary)
             ScrollView(.horizontal) {
               actions
             }.scrollIndicators(.automatic)
@@ -610,6 +607,12 @@
     @State private var requestTimeout = 60
     init(projectID: Int64) { self.projectID = projectID }
     var server: Server? { servers.first { $0.0 == serverID }?.1 }
+    private var repositoryIdentity: [RepoType: String] {
+      Dictionary(uniqueKeysWithValues: (m.projectsByID[projectID]?.repositories ?? []).map { ($0.type, $0.displayName) })
+    }
+    private var availableSlots: [RepoType] {
+      RepoType.ordered(RepoType.allCases + Array(repositoryIdentity.keys) + (m.bindingsByProject[projectID] ?? []).map(\.type))
+    }
     var body: some View {
       VStack(spacing: 0) {
         configurationHeader
@@ -670,7 +673,7 @@
     private var jobSection: some View {
       Section("构建任务") {
         Picker("仓库类型", selection: $type) {
-          ForEach(RepoType.allCases) { Text($0.title).tag($0) }
+          ForEach(availableSlots) { Text(repositoryIdentity[$0] ?? $0.title).tag($0) }
         }
         Picker("Jenkins 服务", selection: $serverID) {
           ForEach(servers, id: \.0) { s in Text(s.1.baseURL).tag(s.0) }
@@ -835,7 +838,7 @@
             return try c.jobs()
           }.value
           let candidates = remote.filter {
-            RepoType.match($0.name.components(separatedBy: "/").last ?? "") == type
+            RepoType.jobSlot(name: $0.name, git: repositoryIdentity) == type
           }
           if job.isEmpty && candidates.count == 1 { job = candidates[0].name }
           message = "获取 \(remote.count) 个可构建任务；\(candidates.count==1 ? "可核对自动匹配":"请手动选择正确任务")"

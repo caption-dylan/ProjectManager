@@ -416,8 +416,8 @@ public enum ImportParser {
       else { warnings.append("同根地址 Jenkins 服务已存在：保留原服务配置，仅合并本次 Job") }
       for original in incoming.importedJobs {
         var job = original
-        if !draft.git.isEmpty {
-          job.type = RepoType.jobSlot(name: job.name, git: draft.git)
+        if !draft.repositoryIdentity.isEmpty {
+          job.type = RepoType.jobSlot(name: job.name, git: draft.repositoryIdentity)
           if job.type == nil { warnings.append("Jenkins Job 无法唯一匹配仓库，请手动选择") }
         }
         // An identical staged Job may be refreshed; a different staged Job for the same slot is not silently replaced.
@@ -449,6 +449,7 @@ public enum ImportParser {
     d.remark = old.remark
     d.resources = old.resources
     d.manualGitPaths = old.manualGitPaths
+    d.repositoryNames = old.repositoryNames
     var warnings: [String] = []
     var gitCandidates: [(Int, String)] = []
     var globalEnv = defaultEnvironment
@@ -1010,14 +1011,14 @@ public enum ImportParser {
     flush()
     // Resolve repository identities after reading all blocks; existing names keep their slots.
     let orderedGit = gitCandidates.sorted { lhs, rhs in
-      let a = RepoType.name(from: lhs.1).flatMap { RepoType.matching(name: $0, in: old.git) } != nil
-      let b = RepoType.name(from: rhs.1).flatMap { RepoType.matching(name: $0, in: old.git) } != nil
+      let a = RepoType.name(from: lhs.1).flatMap { RepoType.matching(name: $0, in: old.repositoryIdentity) } != nil
+      let b = RepoType.name(from: rhs.1).flatMap { RepoType.matching(name: $0, in: old.repositoryIdentity) } != nil
       return a == b ? lhs.0 < rhs.0 : a
     }
     for (line, url) in orderedGit {
-      if !d.addGitURL(url, preserving: old.git) { warn(line, "Git 地址存在重复仓库或同名冲突，请核对") }
+      if !d.addGitURL(url, preserving: old.repositoryIdentity) { warn(line, "Git 地址存在重复仓库或同名冲突，请核对") }
     }
-    let jobGit = d.git.isEmpty ? old.git : d.git
+    let jobGit = d.git.isEmpty ? old.repositoryIdentity : d.repositoryIdentity
     for i in d.servers.indices {
       for j in d.servers[i].importedJobs.indices {
         let name = d.servers[i].importedJobs[j].name
