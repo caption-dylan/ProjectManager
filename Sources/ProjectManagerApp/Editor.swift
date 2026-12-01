@@ -678,7 +678,7 @@
           .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary) }
           .accessibilityLabel(webImportTitle(scope) + "原文")
         Button("识别并预览") {
-          webPreview = ImportParser.parseWebResources(webRaw, projectName: draft.name, scope: scope, environment: webEnvironment)
+          webPreview = ImportParser.parseWebResources(webRaw, projectName: draft.name, scope: scope, environment: webEnvironment, repositoryIdentity: draft.repositoryIdentity)
         }.workspacePrimaryAction().disabled(webRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         if let result = webPreview { webImportPreview(result, scope: scope) }
       }.workspaceContentSurface()
@@ -1087,7 +1087,7 @@
                   ForEach(p.repositories) { r in
                     VStack(alignment: .leading, spacing: 8) {
                       HStack {
-                        Text(r.type.title).font(.headline)
+                        Text(r.displayName).font(.headline)
                         CLIOpenButton(project: p, repository: r)
                         Spacer()
                         Text(statusName(r.status)).foregroundStyle(.secondary)

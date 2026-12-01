@@ -25,7 +25,7 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(count, 13)
     XCTAssertTrue(try c.rows("PRAGMA foreign_key_check").isEmpty)
   }
-  func testScanConflictExcludeAndPreserve() async throws {
+  func testScanMultipleRepositoriesExcludeAndPreserve() async throws {
     let root = try temp()
     let data = try temp()
     let store = try ProjectStore(directory: data)
@@ -38,12 +38,11 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(found.count, 1)
     var projects = try await store.projects()
     let p = try XCTUnwrap(projects.first)
-    XCTAssertEqual(p.state, "CONFLICT")
-    XCTAssertEqual(p.repositories.first { $0.type == .api }?.status, "CONFLICT")
+    XCTAssertEqual(p.state, "PRESENT")
+    XCTAssertEqual(p.repositories.count, 3)
+    XCTAssertEqual(p.repositories.first { $0.type == .api }?.status, "SUCCESS")
     XCTAssertEqual(p.repositories.first { $0.type == .admin }?.status, "NOT_GIT")
-    try await store.chooseRepository(projectID: p.id, type: .api, relative: "Agent/Agent-api")
-    projects = try await store.projects()
-    XCTAssertEqual(projects[0].state, "PRESENT")
+    XCTAssertEqual(p.repositories.first { $0.type == RepoType.named("Other-api") }?.status, "NOT_GIT")
     var d = try await store.draft(projectID: p.id)
     d.name = "Renamed"
     d.git[.api] = "https://git.example.com/new-api.git"

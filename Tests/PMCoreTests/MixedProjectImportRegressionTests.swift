@@ -67,10 +67,10 @@ final class MixedProjectImportRegressionTests: XCTestCase {
       fake-clickhouse
       """, preserving: seed)
     let d = result.draft
-    // Legacy storage still allows exactly one API and one Admin API.
-    XCTAssertEqual(d.git.count, 2)
+    XCTAssertEqual(d.git.count, 3)
     XCTAssertEqual(d.git[.admin], "http://git.example.com:8093/demo/demo-super-admin-api.git")
-    XCTAssertTrue(result.warnings.contains { $0.contains("重复仓库") && $0.contains("未导入") })
+    let agent = try XCTUnwrap(RepoType.named("demo-agent-admin-api"))
+    XCTAssertEqual(d.git[agent], "http://git.example.com:8093/demo/demo-agent-admin-api.git")
     XCTAssertEqual(d.endpoints.map(\.type), ["ADMIN_API", "RUOYI_ADMIN", "ADMIN_API", "RUOYI_ADMIN", "H5", "API", "API", "RUOYI_ADMIN", "XXL_JOB"])
     XCTAssertTrue(d.endpoints.allSatisfy { $0.environment == "TEST" })
     XCTAssertEqual(Set(d.endpoints.filter { !$0.isXXLJob }.map(\.name)).count, 8)
@@ -98,7 +98,7 @@ final class MixedProjectImportRegressionTests: XCTestCase {
     XCTAssertEqual(d.databases[2].schemas.map(\.name), ["demo_default"])
     XCTAssertEqual(d.databases[2].username, "default")
     XCTAssertEqual(d.databases[2].password, "fake-clickhouse")
-    XCTAssertEqual(result.warnings.count, 1, result.warnings.joined(separator: "\n"))
+    XCTAssertTrue(result.warnings.isEmpty, result.warnings.joined(separator: "\n"))
   }
 
   func testXXLJobExecutorsWithLabeledCredentialsAndExistingRemark() throws {

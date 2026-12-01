@@ -360,6 +360,11 @@ public actor ProjectStore {
           // Retire obsolete jobs without deleting their historical/active records.
           try db.run("UPDATE jenkins_job SET retired=1 WHERE server_id IN (SELECT id FROM jenkins_server WHERE project_id=?)", [.integer(id)])
           let servers = try self.servers(projectID: id)
+          let importedSlots = project.jenkins.flatMap(\.jobs).compactMap { job -> RepoType? in
+            guard let type = RepoType(rawValue: job.type) else { return nil }
+            return slotMap[type] ?? type
+          }
+          guard Set(importedSlots).count == importedSlots.count else { throw PMError("导入 Jenkins Job 仓库标识冲突，请核对配置") }
           for service in project.jenkins {
             let root = try ImportParser.canonicalRoot(service.baseURL)
             guard let sid = servers.first(where: { $0.1.baseURL == root })?.0 else { throw PMError("导入 Jenkins 服务失败") }

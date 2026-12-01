@@ -381,9 +381,11 @@ public enum ImportParser {
 
   /// Scoped imports never replace unrelated project resources.
   public static func parseWebResources(_ text: String, projectName: String,
-                                       scope: ScopedWebImport, environment: String = "TEST") -> ImportResult {
+                                       scope: ScopedWebImport, environment: String = "TEST",
+                                       repositoryIdentity: [RepoType: String] = [:]) -> ImportResult {
     var seed = ProjectDraft()
     seed.name = projectName
+    if scope == .jenkins { seed.repositoryNames = repositoryIdentity }
     let fallback = scope == .jenkins ? "JENKINS" : scope == .xxlJob ? "XXL_JOB" : nil
     let result = parse(text, preserving: seed, defaultDatabaseType: nil,
                        defaultEnvironment: environment == "PROD" ? "PROD" : "TEST", defaultWebKind: fallback)

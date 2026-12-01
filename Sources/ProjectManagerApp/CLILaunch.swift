@@ -143,7 +143,7 @@
       let available = canOpenDirectory
       RepositoryShortcutStrip(
         shortcuts: m.repositoryTools.shortcuts(isRepository: repository != nil),
-        context: repository?.type.title ?? "项目根目录",
+        context: repository?.displayName ?? "项目根目录",
         canOpen: available,
         canSwitch: available && repository?.status == "SUCCESS"
       ) { shortcut in
