@@ -202,7 +202,7 @@ extension View {
           .allowsHitTesting(false).accessibilityHidden(true)
       }
       .overlay {
-        shape.strokeBorder(archived ? Color(nsColor: .systemRed) : tint.opacity(hovering ? 0.48 : 0.15),
+        shape.strokeBorder(archived ? Color(nsColor: .systemRed) : (hovering ? tint.opacity(0.48) : Color.primary.opacity(0.12)),
                            lineWidth: archived ? 1.5 : 1)
           .allowsHitTesting(false).accessibilityHidden(true)
       }
@@ -302,6 +302,11 @@ extension View {
     window.orderFrontRegardless()
   }
 
+  func update(_ title: String, owner: UUID) {
+    guard self.owner == owner else { return }
+    request(title, owner: owner)
+  }
+
   func hide(owner: UUID) {
     guard self.owner == owner else { return }
     cancelAll()
@@ -328,7 +333,7 @@ extension View {
         if inside { WorkspaceTooltipPresenter.shared.request(title, owner: owner) }
         else { WorkspaceTooltipPresenter.shared.hide(owner: owner) }
       }
-      .onChange(of: title) { _, _ in WorkspaceTooltipPresenter.shared.hide(owner: owner) }
+      .onChange(of: title) { _, value in WorkspaceTooltipPresenter.shared.update(value, owner: owner) }
       .onDisappear { WorkspaceTooltipPresenter.shared.hide(owner: owner) }
   }
 }

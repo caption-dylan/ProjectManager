@@ -24,7 +24,7 @@
       for update in updates {
         guard let i = indices[update.id], next[i].offset < update.offset,
           DashboardBuildRecord(next[i]) == DashboardBuildRecord(update) else { continue }
-        next[i] = update
+        next[i] = next[i].withLogOffset(update.offset)
         changed = true
       }
       if changed { records = next }

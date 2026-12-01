@@ -54,6 +54,72 @@ final class ProjectGridTests: XCTestCase {
     XCTAssertTrue(index.records(projectID: 99).isEmpty)
   }
 
+  func testSearchIndexPreservesOrderingAndCounts() {
+    func project(_ id: Int64, _ name: String, archived: Bool = false) -> Project {
+      Project(id: id, name: name, folder: name, root: "", relativePath: "",
+        state: "UNLINKED", source: "CONFIG_ONLY", remark: "", repositories: [], isArchived: archived)
+    }
+    let projects = [project(1, "Demo Alpha"), project(2, "Beta"), project(3, "DEMO Archive", archived: true)]
+    let index = DashboardSearchIndex(projects)
+    XCTAssertEqual(index.matching("  demo ").map(\.id), [1, 3])
+    XCTAssertEqual(index.matching("  ").map(\.id), [1, 2, 3])
+    XCTAssertTrue(index.matching("unknown").isEmpty)
+    XCTAssertEqual(index.archivedCount, 1)
+    XCTAssertEqual(index.repositoryCount, 0)
+  }
+
+  func testCardRowEqualityIgnoresLogProgressButNotStatusOrRemoteLock() {
+    var server = Server()
+    server.baseURL = "https://jenkins.example"
+    let binding = JenkinsBinding(id: 10, projectID: 1, serverID: 1, type: .api,
+      name: "demo-api", server: server, branchEnabled: false, branchParameter: "", parameters: [], timeouts: [:])
+    func record(_ status: String, active: Bool, offset: Int64 = 0) -> BuildRecord {
+      BuildRecord(id: 1, jobID: 10, projectID: 1, queueID: nil, number: nil, offset: offset,
+        projectName: "Demo", type: .api, serverURL: server.baseURL, jobName: binding.name,
+        queueURL: "", buildURL: "", branch: "", status: status, logPath: "", error: "", time: "", active: active)
+    }
+    func rows(_ record: BuildRecord, launching: Set<Int64> = [], failed: Set<Int64> = []) -> [DashboardBuildRow] {
+      DashboardBuildRow.make(projectID: 1, repositories: [], bindings: [binding],
+        index: BuildRecordIndex([record]), launching: launching, failed: failed)
+    }
+    let first = record("RUNNING", active: true)
+    let progress = first.withLogOffset(4096)
+    XCTAssertEqual(progress.offset, 4096)
+    XCTAssertEqual(DashboardBuildRecord(first), DashboardBuildRecord(progress))
+    XCTAssertEqual(rows(first), rows(progress))
+    XCTAssertNotEqual(rows(first), rows(record("SUCCESS", active: false)))
+    XCTAssertNotEqual(rows(first), rows(first, launching: [10]))
+    XCTAssertNotEqual(rows(first), rows(first, failed: [10]))
+    XCTAssertTrue(rows(first).first?.busy == true)
+    XCTAssertFalse(rows(record("SUCCESS", active: false)).first?.busy == true)
+    let other = DashboardBuildRow.make(projectID: 1, repositories: [], bindings: [],
+      index: BuildRecordIndex([first]), launching: [], failed: [])
+    XCTAssertEqual(other.first?.latest?.id, first.id)
+  }
+
+  func testTargetedBuildQuery() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = try ProjectStore(directory: dir)
+    var draft = ProjectDraft(); draft.name = "Demo"; draft.folder = "Demo"
+    var server = Server(); server.baseURL = "https://jenkins.example.com"; server.username = "demo"; server.password = "fake"
+    draft.servers = [server]
+    let pid = try await store.save(draft)
+    let servers = try await store.servers(projectID: pid)
+    let sid = try XCTUnwrap(servers.first?.0)
+    _ = try await store.saveBinding(projectID: pid, serverID: sid, type: .api, name: "demo-api",
+      branchEnabled: false, branchParameter: "", parameters: [])
+    let bindings = try await store.bindings(projectID: pid)
+    let binding = try XCTUnwrap(bindings.first)
+    let id = try await store.reserveBuild(binding, branch: "test", directory: dir)
+    let targeted = try await store.builds(recordIDs: [id, id + 999])
+    let all = try await store.builds()
+    XCTAssertEqual(targeted, all)
+    XCTAssertEqual(targeted.map(\.id), [id])
+    let empty = try await store.builds(recordIDs: [])
+    XCTAssertTrue(empty.isEmpty)
+  }
+
   func testGridPreferencePersists() async throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: dir) }

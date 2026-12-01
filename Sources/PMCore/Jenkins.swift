@@ -76,6 +76,12 @@ public struct BuildRecord: Identifiable, Sendable, Equatable {
     queueURL: String, buildURL: String, branch: String, status: String, logPath: String,
     error: String, time: String
   public let active: Bool
+  public func withLogOffset(_ offset: Int64) -> Self {
+    Self(id: id, jobID: jobID, projectID: projectID, queueID: queueID, number: number,
+      offset: offset, projectName: projectName, type: type, serverURL: serverURL,
+      jobName: jobName, queueURL: queueURL, buildURL: buildURL, branch: branch,
+      status: status, logPath: logPath, error: error, time: time, active: active)
+  }
 }
 /// The same remote identity is used by the database's active-build constraint
 /// and the dashboard's busy state. A retired binding must not hide its record.
