@@ -40,7 +40,7 @@ final class SQLiteConnection {
           throw PMError("初始化 SQL 不存在")
         }
         try executeScript(String(contentsOf: url, encoding: .utf8))
-      } else if !(1...4).contains(version) {
+      } else if !(1...5).contains(version) {
         throw PMError("不支持的数据库版本 \(version)")
       }
       if version < 2 {
@@ -59,10 +59,44 @@ final class SQLiteConnection {
           try run("PRAGMA user_version=4")
         }
       }
+      if version < 5 { try migrateRepositorySlots() }
     } catch {
       sqlite3_close(db)
       db = nil
       throw error
+    }
+  }
+  /// Rebuild only the three constrained tables. Preserve IDs, foreign keys,
+  /// AUTOINCREMENT high-water marks, indexes, Job parameters and build records.
+  private func migrateRepositorySlots() throws {
+    try executeScript("PRAGMA foreign_keys=OFF")
+    defer { try? executeScript("PRAGMA foreign_keys=ON") }
+    try transaction {
+      for (table, column) in [("project_repository", "type"), ("jenkins_job", "repository_type"), ("jenkins_build_record", "repository_type_snapshot")] {
+        guard let original = try rows("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", [.text(table)]).first?.s("sql") else {
+          throw PMError("仓库数据迁移缺少表")
+        }
+        let previous = "\(column) IN ('API','ADMIN_API')"
+        guard original.contains(previous) else { throw PMError("仓库数据迁移约束不匹配") }
+        let next = previous + " OR (substr(\(column),1,4)='API:' AND length(\(column))>4) OR (substr(\(column),1,10)='ADMIN_API:' AND length(\(column))>10)"
+        let temp = table + "_v5"
+        let indexes = try rows("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL", [.text(table)]).map { $0.s("sql") }
+        let sequence = try rows("SELECT seq FROM sqlite_sequence WHERE name=?", [.text(table)]).first?.n("seq") ?? 0
+        let create = original.replacingOccurrences(of: "CREATE TABLE " + table, with: "CREATE TABLE " + temp)
+          .replacingOccurrences(of: previous, with: next)
+        guard create != original, create.contains("CREATE TABLE " + temp) else { throw PMError("仓库数据迁移建表失败") }
+        try executeScript(create)
+        try run("INSERT INTO \(temp) SELECT * FROM \(table)")
+        try run("DROP TABLE \(table)")
+        try run("ALTER TABLE \(temp) RENAME TO \(table)")
+        for index in indexes { try executeScript(index) }
+        if sequence > 0 {
+          try run("INSERT INTO sqlite_sequence(name,seq) SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name=?)", [.text(table), .integer(sequence), .text(table)])
+          try run("UPDATE sqlite_sequence SET seq=MAX(seq,?) WHERE name=?", [.integer(sequence), .text(table)])
+        }
+      }
+      guard try rows("PRAGMA foreign_key_check").isEmpty else { throw PMError("仓库数据迁移外键检查失败") }
+      try run("PRAGMA user_version=5")
     }
   }
   deinit { sqlite3_close(db) }

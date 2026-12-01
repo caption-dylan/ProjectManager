@@ -25,7 +25,7 @@ public enum QuickImportExample: String, CaseIterable, Identifiable, Sendable {
   public var guidance: String {
     switch self {
     case .all: return "可混合粘贴 Git、数据库、Jenkins、XXL-Job 和访问地址。全量识别须预览并确认覆盖保存。"
-    case .git: return "仅识别 -api.git 和 -admin-api.git 后缀；每类最多一个仓库。"
+    case .git: return "识别所有以 -api.git 结尾的仓库；支持多个 API 和 Admin API，按实际名称动态识别。"
     case .databases: return "支持地址、账号、密码、业务库/调度库标签及 URI/JDBC。显式类型和环境优先于默认选择。Redis 可用 DB Index 指定库。"
     case .jenkins: return "仅测试环境。Job 同行可写 origin/test；多 Job 中未写分支的任务不启用分支参数。分类识别时相同根地址复用已有服务，导入的 Job 可能更新构建绑定。"
     case .xxlJob: return "填写调度中心地址及登录凭据；地址后可列出以 -api 或 -admin-api 结尾的执行器名称，保存到备注。支持测试和生产环境标题；未注明环境时使用所选默认环境。"
@@ -105,7 +105,7 @@ public enum QuickImportExample: String, CaseIterable, Identifiable, Sendable {
       .init(id: "mixed", title: "无标题混合识别", text: "git@git.example.com:team/demo-api.git\nhttps://demo-api.example.com\nhttps://jobs.example.com/xxl-job-admin/\nusername: admin\npassword: demo-job-password\nmysql://reader:demo-password@db.example.com:3306/demo", note: "依据 Git 后缀、URL 路径、域名和数据库协议识别。"),
       .init(id: "env", title: "环境标题及覆盖", text: "项目名称: Demo\n#生产环境\n#MySQL\n192.0.2.10:53306/demo\nusername: reader\npassword: demo-password\n#测试 API\nhttps://demo-test-api.example.com\n#H5\nhttps://demo-h5.example.com\n环境: test", note: "独立环境标题影响后续资源；类型标题指定当前块，环境字段优先。")]
     case .git: return [standard,
-      .init(id: "ssh", title: "SSH / SCP 地址", text: "#Git 仓库\nssh://git@git.example.com/team/demo-api.git\ngit@git.example.com:team/demo-admin-api.git", note: "只允许指定 Git 后缀，同类型重复保留首个。")]
+      .init(id: "ssh", title: "SSH / SCP 地址", text: "#Git 仓库\nssh://git@git.example.com/team/demo-api.git\ngit@git.example.com:team/demo-admin-api.git", note: "支持同类型的不同名称仓库；重复地址或同名冲突提示核对。")]
     case .databases: return [standard,
       .init(id: "mysql", title: "MySQL · 多库标签", text: "#mysql\n192.0.2.10:53306\nreader\ndemo@Password#3\n业务库 demo\n调度库 demo_xxl_job", note: "显式标题指定非标准端口类型，完整保留 IPv4 与中文库名标签。"),
       .init(id: "bare", title: "裸 IP / 默认端口", text: "#MySQL\n192.0.2.10\nreader\ndemo-password", note: "使用 MySQL 默认 3306 并提示核对。"),
@@ -133,7 +133,7 @@ public enum QuickImportExample: String, CaseIterable, Identifiable, Sendable {
     let detail: String
     switch self {
     case .all: detail = "全量默认 TEST。项目名称/项目名/project name 仅在当前名称为空时采用；自定义资源保留，不自动生成。混合识别须预览并确认覆盖。"
-    case .git: detail = "标题：Git、Git 地址/Git 仓库/Git URL/Git repo、代码仓库、仓库地址。仅 -api.git、-admin-api.git；Admin API 优先，同类只取首个。Git 凭据不导入。"
+    case .git: detail = "标题：Git、Git 地址/Git 仓库/Git URL/Git repo、代码仓库、仓库地址。仅 -api.git 后缀；-admin-api.git 分类为 Admin API，其他为 API；同类支持多个不同名称。Git 凭据不导入。"
     case .databases: detail = "标题：MySQL/MySQL 数据库/MySQL 连接、Redis/Redis 数据库/Redis 连接、MongoDB/Mongo、ClickHouse/CH。URI 协议优先于冲突标题。未标类型按主机名或端口推断：3306、6379、27017、8123/9000；分类才使用默认类型兜底。默认端口依次 3306、6379、27017、8123。地址：地址/访问地址/连接地址/url/uri；主机：host/hostname/主机/ip/服务器；端口：port/端口；库名：database/dbname/db/数据库/库名、业务库/调度库/业务数据库/调度数据库；Index：DB Index/index/库索引；authSource、protocol/协议。ClickHouse JDBC 原文保留；其他 URI 扩展参数不保证导入。MongoDB SRV 不支持完整导入，Redis TLS 未纳入资源字段。"
     case .jenkins: detail = "标题：Jenkins/Jenkins 地址/Jenkins 服务。路径 /view/、/jenkins 或主机含 jenkins 可推断；/view/ 前为根地址。Job：Job Name/job/任务名称/构建任务/构建项目；分支：git_branch/branch/分支/构建分支；参数名：branch_parameter/分支参数名。无标签 Job 必须匹配 -api 或 -admin-api；分支词 origin/…、test、master、main、develop、dev、none、无、无分支。默认构建仍为 test，仅测试环境。"
     case .xxlJob: detail = "标题：XXL-Job/XXL-Job-admin、任务管理器、任务调度、调度中心。路径 /xxl-job-admin 优先推断。支持 HTTP(S) 及账号密码，分类可选默认环境。"
@@ -414,7 +414,12 @@ public enum ImportParser {
       var server = existing.map { draft.servers[$0] } ?? incoming
       if existing == nil { server.importedJobs = [] }
       else { warnings.append("同根地址 Jenkins 服务已存在：保留原服务配置，仅合并本次 Job") }
-      for job in incoming.importedJobs {
+      for original in incoming.importedJobs {
+        var job = original
+        if !draft.git.isEmpty {
+          job.type = RepoType.jobSlot(name: job.name, git: draft.git)
+          if job.type == nil { warnings.append("Jenkins Job 无法唯一匹配仓库，请手动选择") }
+        }
         // An identical staged Job may be refreshed; a different staged Job for the same slot is not silently replaced.
         if let index = server.importedJobs.firstIndex(where: { $0.name == job.name && $0.type == job.type }) {
           var updated = job
@@ -445,6 +450,7 @@ public enum ImportParser {
     d.resources = old.resources
     d.manualGitPaths = old.manualGitPaths
     var warnings: [String] = []
+    var gitCandidates: [(Int, String)] = []
     var globalEnv = defaultEnvironment
     var context = Context(environment: defaultEnvironment)
     var block = Block(context: context, line: 1)
@@ -497,12 +503,8 @@ public enum ImportParser {
         // Only repository URLs ending in -api.git or -admin-api.git are imported.
         // A heading never overrides this suffix rule; ignore other repositories entirely.
         guard isGit(addr), addr.lowercased().hasSuffix(".git"),
-          let t = RepoType.match(String(addr.dropLast(4))) else { return }
-        if d.git[t] == nil {
-          d.git[t] = addr
-        } else {
-          warn(b.line, "Git 地址存在重复仓库类型（\(t.title)）；当前每类仅支持一个，保留首个，后续仓库未导入，请核对")
-        }
+          RepoType.name(from: addr) != nil else { return }
+        gitCandidates.append((b.line, addr))
         if !b.loose.isEmpty || f["user"] != nil || f["pass"] != nil {
           warn(b.line, "Git 额外凭据未导入，使用系统 Git 凭据")
         }
@@ -1006,6 +1008,23 @@ public enum ImportParser {
       }
     }
     flush()
+    // Resolve repository identities after reading all blocks; existing names keep their slots.
+    let orderedGit = gitCandidates.sorted { lhs, rhs in
+      let a = RepoType.name(from: lhs.1).flatMap { RepoType.matching(name: $0, in: old.git) } != nil
+      let b = RepoType.name(from: rhs.1).flatMap { RepoType.matching(name: $0, in: old.git) } != nil
+      return a == b ? lhs.0 < rhs.0 : a
+    }
+    for (line, url) in orderedGit {
+      if !d.addGitURL(url, preserving: old.git) { warn(line, "Git 地址存在重复仓库或同名冲突，请核对") }
+    }
+    let jobGit = d.git.isEmpty ? old.git : d.git
+    for i in d.servers.indices {
+      for j in d.servers[i].importedJobs.indices {
+        let name = d.servers[i].importedJobs[j].name
+        d.servers[i].importedJobs[j].type = RepoType.jobSlot(name: name, git: jobGit)
+        if d.servers[i].importedJobs[j].type == nil { warnings.append("Jenkins Job 无法唯一匹配仓库，请在预览中选择") }
+      }
+    }
     // Repeated endpoint types are separate services. Give them distinct, readable
     // labels without changing their explicit type or URL.
     let groups = Dictionary(grouping: d.endpoints.indices) { i in

@@ -29,7 +29,7 @@ public enum ConfigurationExport {
     ["enabled": l.enabled, "path": l.path, "username": l.username, "password": l.password, "submit": l.submit]
   }
   static func project(_ d: ProjectDraft, bindings: [JenkinsBinding], scope: ConfigurationExportScope) -> [String: Any] {
-    let git: [[String: Any]] = RepoType.allCases.compactMap { type in
+    let git: [[String: Any]] = RepoType.ordered(d.git.keys).compactMap { type in
       guard let url = d.git[type], remoteGitURL(url) else { return nil }
       return ["type": type.rawValue, "gitURL": url]
     }
