@@ -181,113 +181,36 @@ extension View {
       }
   }
 }
-/// Dashboard-only hover context. Other resource cards and controls keep their normal styles.
-private struct WorkspaceProjectHoveredKey: EnvironmentKey {
-  static let defaultValue = false
-}
-
-private extension EnvironmentValues {
-  var workspaceProjectHovered: Bool {
-    get { self[WorkspaceProjectHoveredKey.self] }
-    set { self[WorkspaceProjectHoveredKey.self] = newValue }
-  }
-}
-
-/// The card itself never moves, scales, or changes its padding or stroke width.
-/// Only entry/exit changes visual state; scrolling and mouse movement never track coordinates.
+/// Keep hover feedback local to the card's paint. Do not broadcast a changing
+/// environment value to every button, or animate gradients and nested layers
+/// while a scroll is moving multiple cards beneath a stationary pointer.
 @MainActor private struct WorkspaceProjectHoverSurface: ViewModifier {
   let padding: CGFloat
   let archived: Bool
   @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @State private var hovering = false
-
   private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: WorkspaceDesign.radius) }
   private var tint: Color { Color(nsColor: archived ? .systemRed : .systemBlue) }
-  private var transition: Animation? { reduceMotion ? nil : .easeInOut(duration: hovering ? 0.18 : 0.20) }
 
   func body(content: Content) -> some View {
     content
-      .environment(\.workspaceProjectHovered, hovering)
       .padding(padding)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background { surface }
-      .overlay { outline }
-      .contentShape(shape)
-      .onHover { inside in
-        if hovering != inside { hovering = inside }
-      }
-      .onDisappear { hovering = false }
-      .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-        hovering = false
-      }
-      .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-        hovering = false
-      }
-  }
-
-  private var surface: some View {
-    shape.fill(Color(nsColor: .controlBackgroundColor))
-      .overlay {
-        shape.fill(tint.opacity(colorScheme == .dark ? 0.045 : 0.035))
-          .opacity(hovering ? 1 : 0)
-          .animation(transition, value: hovering)
-      }
-      .overlay {
-        if !reduceTransparency && hovering {
-          shape.fill(LinearGradient(
-            colors: [tint.opacity(colorScheme == .dark ? 0.08 : 0.05), .clear],
-            startPoint: .topLeading, endPoint: .bottomTrailing
-          ))
-          .transition(.opacity)
-        }
-      }
-      .animation(transition, value: hovering)
-      .allowsHitTesting(false)
-      .accessibilityHidden(true)
-  }
-
-  private var outline: some View {
-    ZStack {
-      if archived {
-        // A red status border is always visible, including while hovering.
-        shape.strokeBorder(Color(nsColor: .systemRed), lineWidth: 1.5)
-        shape.strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.18 : 0.10), lineWidth: 1.5)
-          .opacity(hovering ? 1 : 0)
-      } else {
-        shape.strokeBorder(.quaternary, lineWidth: 1)
-        shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.55 : 0.42), lineWidth: 1)
-          .opacity(hovering ? 1 : 0)
-      }
-    }
-    .animation(transition, value: hovering)
-    .allowsHitTesting(false)
-    .accessibilityHidden(true)
-  }
-
-}
-
-/// Subtle emphasis for enabled action glyphs; semantic build colors and destructive roles
-/// are retained. No additional click targets or padding are introduced.
-@MainActor private struct WorkspaceProjectGlyphHighlight: ViewModifier {
-  @Environment(\.workspaceProjectHovered) private var hovering
-  @Environment(\.isEnabled) private var enabled
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  let preserveForeground: Bool
-
-  func body(content: Content) -> some View {
-    let emphasized = hovering && enabled
-    return content
-      .brightness(emphasized && !preserveForeground ? (colorScheme == .dark ? 0.07 : -0.035) : 0)
       .background {
-        RoundedRectangle(cornerRadius: 5)
-          .fill(Color.accentColor.opacity(emphasized ? 0.07 : 0))
-          .allowsHitTesting(false)
-          .accessibilityHidden(true)
+        shape.fill(Color(nsColor: .controlBackgroundColor))
+          .overlay { shape.fill(tint.opacity(hovering ? (colorScheme == .dark ? 0.055 : 0.035) : 0)) }
+          .allowsHitTesting(false).accessibilityHidden(true)
       }
-      .animation(reduceMotion ? nil : .easeInOut(duration: emphasized ? 0.18 : 0.20), value: emphasized)
+      .overlay {
+        shape.strokeBorder(archived ? Color(nsColor: .systemRed) : tint.opacity(hovering ? 0.48 : 0.15),
+                           lineWidth: archived ? 1.5 : 1)
+          .allowsHitTesting(false).accessibilityHidden(true)
+      }
+      .contentShape(shape)
+      .onHover { inside in if hovering != inside { hovering = inside } }
+      .onDisappear { hovering = false }
+      .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in hovering = false }
+      .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in hovering = false }
   }
 }
 
@@ -296,8 +219,10 @@ extension View {
     modifier(WorkspaceProjectHoverSurface(padding: padding, archived: archived))
   }
 
+  // Individual controls already provide native/local hover feedback. A card
+  // hover no longer changes the environment or color of every action glyph.
   @MainActor func workspaceProjectActionHighlight(preserveForeground: Bool = false) -> some View {
-    modifier(WorkspaceProjectGlyphHighlight(preserveForeground: preserveForeground))
+    self
   }
 }
 
@@ -306,11 +231,38 @@ extension View {
   static let shared = WorkspaceTooltipPresenter()
   private var panel: NSPanel?
   private var owner: UUID?
+  private var pending: Task<Void, Never>?
   private var eventMonitor: Any?
+  private var resignObservers: [NSObjectProtocol] = []
 
-  func show(_ title: String, owner: UUID) {
+  private init() {
+    for name in [NSApplication.didResignActiveNotification, NSWindow.didResignKeyNotification] {
+      resignObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.cancelAll() }
+      })
+    }
+  }
+
+  func request(_ title: String, owner: UUID) {
+    cancelAll()
     guard NSApp.isActive, !title.isEmpty else { return }
-    if let previous = self.owner { hide(owner: previous) }
+    self.owner = owner
+    // One shared event monitor cancels both pending and visible tooltips on
+    // scrolling or clicking. No per-icon timers or notification subscriptions.
+    eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
+      MainActor.assumeIsolated { self?.cancelAll() }
+      return event
+    }
+    pending = Task { [weak self] in
+      do { try await Task.sleep(for: WorkspaceDesign.tooltipDelay) } catch { return }
+      guard !Task.isCancelled, let self, self.owner == owner else { return }
+      self.pending = nil
+      self.show(title, owner: owner)
+    }
+  }
+
+  private func show(_ title: String, owner: UUID) {
+    guard NSApp.isActive, self.owner == owner, !title.isEmpty else { return }
     let point = NSEvent.mouseLocation
     guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else { return }
     let font = NSFont.systemFont(ofSize: 12)
@@ -346,55 +298,38 @@ extension View {
     label.frame = NSRect(x: 10, y: 7, width: textWidth, height: size.height - 14)
     surface.addSubview(label)
     window.contentView = surface
-    self.owner = owner
     panel = window
     window.orderFrontRegardless()
-    eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
-      MainActor.assumeIsolated { self?.hide(owner: owner) }
-      return event
-    }
   }
 
   func hide(owner: UUID) {
     guard self.owner == owner else { return }
+    cancelAll()
+  }
+
+  private func cancelAll() {
+    pending?.cancel()
+    pending = nil
     if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
     eventMonitor = nil
     panel?.orderOut(nil)
     panel = nil
-    self.owner = nil
+    owner = nil
   }
 }
 
 @MainActor private struct WorkspaceTooltipModifier: ViewModifier {
   let title: String
   @State private var owner = UUID()
-  @State private var hovering = false
 
   func body(content: Content) -> some View {
     content
       .onHover { inside in
-        hovering = inside
-        if !inside { WorkspaceTooltipPresenter.shared.hide(owner: owner) }
+        if inside { WorkspaceTooltipPresenter.shared.request(title, owner: owner) }
+        else { WorkspaceTooltipPresenter.shared.hide(owner: owner) }
       }
-      .task(id: hovering ? title : nil) {
-        guard hovering, !title.isEmpty else { return }
-        WorkspaceTooltipPresenter.shared.hide(owner: owner)
-        do { try await Task.sleep(for: WorkspaceDesign.tooltipDelay) } catch { return }
-        guard !Task.isCancelled, hovering else { return }
-        WorkspaceTooltipPresenter.shared.show(title, owner: owner)
-      }
-      .onDisappear {
-        hovering = false
-        WorkspaceTooltipPresenter.shared.hide(owner: owner)
-      }
-      .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-        hovering = false
-        WorkspaceTooltipPresenter.shared.hide(owner: owner)
-      }
-      .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-        hovering = false
-        WorkspaceTooltipPresenter.shared.hide(owner: owner)
-      }
+      .onChange(of: title) { _, _ in WorkspaceTooltipPresenter.shared.hide(owner: owner) }
+      .onDisappear { WorkspaceTooltipPresenter.shared.hide(owner: owner) }
   }
 }
 
