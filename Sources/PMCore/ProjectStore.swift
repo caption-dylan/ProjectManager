@@ -125,7 +125,9 @@ public actor ProjectStore {
             if let old, let saved = RepoType(rawValue: old.s("type")) {
               type = saved
             } else if !assigned.contains(category),
-              primary == nil || (primary?.s("relative_path").isEmpty == true && primary?.s("git_url").isEmpty == true && primary?.s("manual_path").isEmpty == true && primary?.s("clone_status") != "CLONING") {
+              primary == nil || (primary?.s("relative_path").isEmpty == true
+                && primary?.s("manual_path").isEmpty == true && primary?.s("clone_status") != "CLONING"
+                && (primary?.s("git_url").isEmpty == true || (previous.count == 1 && paths.count == 1))) {
               type = category
               old = primary
             } else {

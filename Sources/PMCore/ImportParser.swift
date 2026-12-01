@@ -1018,7 +1018,18 @@ public enum ImportParser {
       return a == b ? lhs.0 < rhs.0 : a
     }
     for (line, url) in orderedGit {
-      if !d.addGitURL(url, preserving: old.repositoryIdentity) { warn(line, "Git 地址存在重复仓库或同名冲突，请核对") }
+      // A legacy one-to-one replacement retains its existing local binding.
+      // With multiple names in the category, only exact matches reuse old slots.
+      if let name = RepoType.name(from: url), let category = RepoType.match(name),
+        ConfigurationExport.remoteGitURL(url),
+        old.repositoryIdentity[category] != nil,
+        old.repositoryIdentity.keys.filter({ $0.category == category }).count == 1,
+        Set(gitCandidates.compactMap { RepoType.name(from: $0.1) }.filter { RepoType.match($0) == category }).count == 1,
+        d.git[category] == nil {
+        d.git[category] = url
+      } else if !d.addGitURL(url, preserving: old.repositoryIdentity) {
+        warn(line, "Git 地址存在重复仓库或同名冲突，请核对")
+      }
     }
     let jobGit = d.git.isEmpty ? old.repositoryIdentity : d.repositoryIdentity
     for i in d.servers.indices {
