@@ -27,23 +27,34 @@ public actor ProjectStore {
       [.text(key), .text(value)])
   }
   public func projects() throws -> [Project] {
-    try db.rows("SELECT * FROM project ORDER BY is_archived ASC,name COLLATE NOCASE,id").map { p in
-      let repos = try db.rows(
-        "SELECT * FROM project_repository WHERE project_id=? ORDER BY type", [.integer(p.n("id"))]
-      ).compactMap { r -> Repository? in
-        guard let t = RepoType(rawValue: r.s("type")) else { return nil }
-        return Repository(
-          id: r.n("id"), type: t, gitURL: r.s("git_url"), path: r.s("relative_path"),
-          manualPath: r.s("manual_path"),
-          status: r.s("manual_path").isEmpty ? r.s("clone_status") : ProjectPaths.manualRepositoryStatus(r.s("manual_path")),
-          error: r.s("clone_error"))
-      }
-      return Project(
-        id: p.n("id"), name: p.s("name"), folder: p.s("folder_name"),
-        root: p.s("root_path_snapshot"), relativePath: p.s("relative_path"),
-        state: p.s("directory_state"), source: p.s("source_type"), remark: p.s("remark"),
-        repositories: repos, isArchived: p.n("is_archived") == 1)
+    let rows = try db.rows("SELECT * FROM project ORDER BY is_archived ASC,name COLLATE NOCASE,id")
+    guard !rows.isEmpty else { return [] }
+    let repositories = try db.rows("SELECT * FROM project_repository ORDER BY project_id,type,id")
+    let grouped = Dictionary(grouping: repositories) { $0.n("project_id") }
+    return rows.map { makeProject($0, repositories: grouped[$0.n("id")] ?? []) }
+  }
+  /// Modal opens and single-project actions must not read or inspect every
+  /// other working tree. The actor still owns the complete consistent read.
+  public func project(projectID: Int64) throws -> Project? {
+    let arguments: [SQLValue] = [.integer(projectID)]
+    guard let row = try db.rows("SELECT * FROM project WHERE id=?", arguments).first else { return nil }
+    let repositories = try db.rows("SELECT * FROM project_repository WHERE project_id=? ORDER BY type,id", arguments)
+    return makeProject(row, repositories: repositories)
+  }
+  private func makeProject(_ p: [String: SQLValue], repositories: [[String: SQLValue]]) -> Project {
+    let repos = repositories.compactMap { r -> Repository? in
+      guard let t = RepoType(rawValue: r.s("type")) else { return nil }
+      return Repository(
+        id: r.n("id"), type: t, gitURL: r.s("git_url"), path: r.s("relative_path"),
+        manualPath: r.s("manual_path"),
+        status: r.s("manual_path").isEmpty ? r.s("clone_status") : ProjectPaths.manualRepositoryStatus(r.s("manual_path")),
+        error: r.s("clone_error"))
     }
+    return Project(
+      id: p.n("id"), name: p.s("name"), folder: p.s("folder_name"),
+      root: p.s("root_path_snapshot"), relativePath: p.s("relative_path"),
+      state: p.s("directory_state"), source: p.s("source_type"), remark: p.s("remark"),
+      repositories: repos, isArchived: p.n("is_archived") == 1)
   }
   /// Reversible local status change; no deletion or remote action.
   public func setArchived(projectID: Int64, archived: Bool) throws {
@@ -162,7 +173,7 @@ public actor ProjectStore {
     try db.run("UPDATE project_repository SET git_url=?,update_time=CURRENT_TIMESTAMP WHERE project_id=? AND type=?", [.text(origin)] + args)
   }
   public func chooseRepository(projectID: Int64, type: RepoType, relative: String) throws {
-    guard let p = try projects().first(where: { $0.id == projectID }),
+    guard let p = try project(projectID: projectID),
       relative.hasPrefix(p.folder + "/"), relative.split(separator: "/").count == 2,
       RepoType.match(URL(fileURLWithPath: relative).lastPathComponent) == type.category,
       !p.repositories.contains(where: { $0.type != type && $0.path == relative }),
@@ -190,16 +201,21 @@ public actor ProjectStore {
   }
   /// Read both metadata and resources on the same store actor without suspension.
   public func detailSnapshot(projectID: Int64) throws -> ProjectDetailSnapshot {
-    guard let project = try projects().first(where: { $0.id == projectID }) else {
+    guard let project = try self.project(projectID: projectID) else {
       throw PMError("项目不存在")
     }
-    return ProjectDetailSnapshot(project: project, draft: try draft(projectID: projectID))
+    return ProjectDetailSnapshot(project: project, draft: try makeDraft(for: project))
   }
 
   public func draft(projectID: Int64) throws -> ProjectDraft {
-    guard let p = try projects().first(where: { $0.id == projectID }) else {
+    guard let p = try project(projectID: projectID) else {
       throw PMError("项目不存在")
     }
+    return try makeDraft(for: p)
+  }
+
+  private func makeDraft(for p: Project) throws -> ProjectDraft {
+    let projectID = p.id
     var d = ProjectDraft()
     d.name = p.name
     d.folder = p.folder
@@ -278,7 +294,7 @@ public actor ProjectStore {
     let selected = try projects().filter { projectID == nil || $0.id == projectID }
     guard !selected.isEmpty else { throw PMError("没有可导出的项目") }
     let result = try selected.map { p in
-      let d = try draft(projectID: p.id)
+      let d = try makeDraft(for: p)
       let jobs = scope.includes("TEST") ? try bindings(projectID: p.id) : []
       return ConfigurationExport.project(d, bindings: jobs, scope: scope)
     }
@@ -599,7 +615,7 @@ public actor ProjectStore {
     let paths = try builds(projectID: projectID).map(\.logPath)
     try db.transaction {
       guard try !active(projectID) else { throw PMError("存在活动构建，禁止删除") }
-      guard let p = try projects().first(where: { $0.id == projectID }) else { return }
+      guard let p = try project(projectID: projectID) else { return }
       guard !p.repositories.contains(where: { $0.status == "CLONING" }) else {
         throw PMError("正在拉取代码，暂不能删除")
       }
@@ -613,7 +629,7 @@ public actor ProjectStore {
     for path in paths { removeManagedLog(path) }
   }
   public func prepareClone(projectID: Int64, type: RepoType) throws -> (URL, String) {
-    guard let p = try projects().first(where: { $0.id == projectID }),
+    guard let p = try project(projectID: projectID),
       let r = p.repositories.first(where: { $0.type == type }), !r.gitURL.isEmpty
     else { throw PMError("请配置 Git 地址") }
     guard r.manualPath.isEmpty else { throw PMError("已手动绑定本地目录，请先解除绑定再拉取代码") }
@@ -809,7 +825,25 @@ extension ProjectStore {
       "SELECT b.*,s.project_id FROM jenkins_build_record b JOIN jenkins_job j ON b.job_id=j.id JOIN jenkins_server s ON j.server_id=s.id WHERE 1=1"
       + (projectID == nil ? "" : " AND s.project_id=?") + (activeOnly ? " AND b.is_active=1" : "")
       + " ORDER BY b.id DESC"
-    return try db.rows(q, projectID.map { [.integer($0)] } ?? []).compactMap { r in
+    return try buildRecords(q, projectID.map { [.integer($0)] } ?? [])
+  }
+  /// Fetch only the log records that changed. Avoid scanning the entire build
+  /// history every 250 ms during parallel builds.
+  public func builds(recordIDs: Set<Int64>) throws -> [BuildRecord] {
+    guard !recordIDs.isEmpty else { return [] }
+    let ids = recordIDs.sorted()
+    var result: [BuildRecord] = []
+    for start in stride(from: 0, to: ids.count, by: 500) {
+      let batch = Array(ids[start..<min(start + 500, ids.count)])
+      let placeholders = Array(repeating: "?", count: batch.count).joined(separator: ",")
+      result += try buildRecords(
+        "SELECT b.*,s.project_id FROM jenkins_build_record b JOIN jenkins_job j ON b.job_id=j.id JOIN jenkins_server s ON j.server_id=s.id WHERE b.id IN (\(placeholders)) ORDER BY b.id DESC",
+        batch.map(SQLValue.integer))
+    }
+    return result.sorted { $0.id > $1.id }
+  }
+  private func buildRecords(_ q: String, _ arguments: [SQLValue]) throws -> [BuildRecord] {
+    try db.rows(q, arguments).compactMap { r in
       guard let t = RepoType(rawValue: r.s("repository_type_snapshot")) else { return nil }
       return BuildRecord(
         id: r.n("id"), jobID: r.n("job_id"), projectID: r.n("project_id"),
@@ -825,7 +859,7 @@ extension ProjectStore {
       guard let current = try bindings(projectID: b.projectID).first(where: { $0.id == b.id }),
         current.matchesExecutionConfiguration(b)
       else { throw PMError("构建配置已变更") }
-      guard let p = try projects().first(where: { $0.id == b.projectID }) else {
+      guard let p = try project(projectID: b.projectID) else {
         throw PMError("项目不存在")
       }
       let logs = logDirectory
