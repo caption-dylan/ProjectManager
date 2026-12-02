@@ -881,7 +881,7 @@
                       }
                       Picker("仓库类型", selection: $j.type) {
                         Text("请选择").tag(nil as RepoType?)
-                        ForEach(draft.repositoryTypes) { Text(draft.repositoryTitle($0)).tag(Optional($0)) }
+                        ForEach(RepoType.ordered(draft.repositoryTypes + draft.servers.flatMap(\.importedJobs).compactMap(\.type))) { Text(draft.repositoryTitle($0)).tag(Optional($0)) }
                       }
                       Toggle("未提供分支时保留已有设置", isOn: $j.preserveBranchWhenMissing)
                       if !j.preserveBranchWhenMissing {
