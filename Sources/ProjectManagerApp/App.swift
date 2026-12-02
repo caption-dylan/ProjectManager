@@ -1037,6 +1037,7 @@
             }
           }.padding(24)
         }
+        .workspaceFastControls()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       }
     }

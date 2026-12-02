@@ -120,6 +120,37 @@ final class ProjectGridTests: XCTestCase {
     XCTAssertTrue(empty.isEmpty)
   }
 
+  func testTargetedProjectSnapshotMatchesBulkReadAndDoesNotMixResources() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = try ProjectStore(directory: dir)
+    var alpha = ProjectDraft()
+    alpha.name = "Alpha"; alpha.folder = "alpha"
+    alpha.git[.api] = "https://git.example.com/alpha-api.git"
+    let extra = try XCTUnwrap(RepoType.named("alpha-agent-api"))
+    alpha.git[extra] = "https://git.example.com/alpha-agent-api.git"
+    var endpoint = Endpoint(type: "API"); endpoint.name = "Alpha API"; endpoint.url = "https://alpha.example.com"
+    alpha.endpoints = [endpoint]
+    let alphaID = try await store.save(alpha)
+    var beta = ProjectDraft()
+    beta.name = "Beta"; beta.folder = "beta"; beta.git[.api] = "https://git.example.com/beta-api.git"
+    let betaID = try await store.save(beta)
+    try await store.setArchived(projectID: alphaID, archived: true)
+    let all = try await store.projects()
+    XCTAssertEqual(all.map(\.id), [betaID, alphaID])
+    let targeted = try await store.project(projectID: alphaID)
+    XCTAssertEqual(targeted, all.last)
+    let detail = try await store.detailSnapshot(projectID: alphaID)
+    XCTAssertEqual(detail.project, targeted)
+    XCTAssertEqual(detail.draft.git, alpha.git)
+    XCTAssertEqual(detail.draft.endpoints.map(\.url), [endpoint.url])
+    let other = try await store.draft(projectID: betaID)
+    XCTAssertEqual(other.git, beta.git)
+    XCTAssertTrue(other.endpoints.isEmpty)
+    let missing = try await store.project(projectID: -1)
+    XCTAssertNil(missing)
+  }
+
   func testGridPreferencePersists() async throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: dir) }

@@ -67,15 +67,59 @@ struct WorkspaceToastMessage: Identifiable {
   }
 }
 
+/// Static dashboard context: it never changes on hover or during scrolling.
+private struct WorkspaceFastControlsKey: EnvironmentKey {
+  static let defaultValue = false
+}
+private extension EnvironmentValues {
+  var workspaceFastControls: Bool {
+    get { self[WorkspaceFastControlsKey.self] }
+    set { self[WorkspaceFastControlsKey.self] = newValue }
+  }
+}
+extension View {
+  @MainActor func workspaceFastControls() -> some View {
+    environment(\.workspaceFastControls, true)
+  }
+}
+
 /// Neutral desktop controls. Keep the action hierarchy without using the system
 /// accent as a full background. Hover and press only change paint, never geometry.
 @MainActor struct WorkspaceActionStyle: ButtonStyle {
   enum Kind { case primary, secondary, danger, icon }
   var kind: Kind
   var selected = false
-  func makeBody(configuration: Configuration) -> some View {
-    Surface(configuration: configuration, kind: kind, selected: selected)
+  @Environment(\.workspaceFastControls) private var fastControls
+  @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+    if fastControls && kind == .icon {
+      FastIconSurface(configuration: configuration, selected: selected)
+    } else {
+      Surface(configuration: configuration, kind: kind, selected: selected)
+    }
   }
+
+  /// The dense dashboard has dozens of controls on screen at once. Keep a
+  /// single paint layer, same hit target and local hover, without animated
+  /// scaling or an invisible outline for every button.
+  @MainActor private struct FastIconSurface: View {
+    let configuration: ButtonStyle.Configuration
+    let selected: Bool
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+    var body: some View {
+      let ink: Color = configuration.role == .destructive ? Color(nsColor: .systemRed) : .primary
+      let fill: Double = !enabled ? 0.035 : configuration.isPressed || selected ? 0.16 : hovered ? 0.12 : 0.06
+      let shape = RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius)
+      configuration.label
+        .foregroundStyle(ink)
+        .frame(minHeight: WorkspaceDesign.logControlHeight)
+        .background(ink.opacity(fill), in: shape)
+        .contentShape(shape)
+        .opacity(enabled ? 1 : 0.45)
+        .onHover { inside in if hovered != inside { hovered = inside } }
+    }
+  }
+
   @MainActor private struct Surface: View {
     let configuration: ButtonStyle.Configuration
     let kind: Kind

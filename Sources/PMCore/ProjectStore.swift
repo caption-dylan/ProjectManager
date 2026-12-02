@@ -201,7 +201,7 @@ public actor ProjectStore {
   }
   /// Read both metadata and resources on the same store actor without suspension.
   public func detailSnapshot(projectID: Int64) throws -> ProjectDetailSnapshot {
-    guard let project = try project(projectID: projectID) else {
+    guard let project = try self.project(projectID: projectID) else {
       throw PMError("项目不存在")
     }
     return ProjectDetailSnapshot(project: project, draft: try makeDraft(for: project))
