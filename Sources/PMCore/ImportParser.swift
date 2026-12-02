@@ -421,12 +421,11 @@ public enum ImportParser {
         var job = original
         if let category = RepoType.match(job.name), draft.repositoryIdentity.keys.contains(where: { $0.category == category }) {
           let exact = RepoType.matching(name: job.name, in: draft.repositoryIdentity)
-          let candidates = draft.repositoryIdentity.keys.filter { $0.category == category }
-          // Keep a named extra slot already resolved by the batch parser when
-          // the sole existing repository was claimed by another exact Job.
+          // Preserve independent named Jobs unless an exact Git identity exists.
           if let exact { job.type = exact }
-          else if candidates.count != 1 || job.type?.repositoryName == nil {
+          else if job.type?.repositoryName == nil {
             job.type = RepoType.jobSlot(name: job.name, git: draft.repositoryIdentity)
+              ?? job.name.split(separator: "/").last.flatMap { RepoType.named(String($0)) }
           }
           if job.type == nil { warnings.append("Jenkins Job 无法唯一匹配仓库，请手动选择") }
         }
@@ -1073,7 +1072,10 @@ public enum ImportParser {
     for i in d.servers.indices {
       for j in d.servers[i].importedJobs.indices {
         let name = d.servers[i].importedJobs[j].name
-        d.servers[i].importedJobs[j].type = standaloneSlots[name] ?? RepoType.jobSlot(name: name, git: jobGit)
+        // A Job can exist without a matching Git repository. Give it its own
+        // named slot rather than guessing among several configured repositories.
+        let independent = name.split(separator: "/").last.flatMap { RepoType.named(String($0)) }
+        d.servers[i].importedJobs[j].type = standaloneSlots[name] ?? RepoType.jobSlot(name: name, git: jobGit) ?? independent
         if d.servers[i].importedJobs[j].type == nil { warnings.append("Jenkins Job 无法唯一匹配仓库，请在预览中选择") }
       }
     }
