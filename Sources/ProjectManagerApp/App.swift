@@ -42,6 +42,7 @@
         projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
         searchIndex = DashboardSearchIndex(projects)
         cachedQuery = nil
+        dashboardRowsCache.removeAll(keepingCapacity: true)
       }
     }
     private(set) var searchIndex = DashboardSearchIndex()
@@ -105,6 +106,7 @@
       didSet {
         bindingsByProject = Dictionary(grouping: bindings, by: \.projectID)
         bindingsRevision &+= 1
+        dashboardRowsCache.removeAll(keepingCapacity: true)
       }
     }
     private(set) var bindingsRevision = 0
@@ -119,6 +121,7 @@
         if dashboardBuildRecords != projection {
           dashboardBuildRecords = projection
           buildIndex = BuildRecordIndex(newValue)
+          dashboardRowsCache.removeAll(keepingCapacity: true)
           buildRevision &+= 1
         }
         buildHistory.replace(newValue)
@@ -127,11 +130,24 @@
     private(set) var buildIndex = BuildRecordIndex()
     var buildLogRefreshTask: Task<Void, Never>?
     var pendingLogRecordIDs: Set<Int64> = []
+    private var dashboardRowsCache: [Int64: [DashboardBuildRow]] = [:]
+    private var dashboardRowsCacheLaunching = Set<Int64>()
+    private var dashboardRowsCacheFailed = Set<Int64>()
+
     func dashboardRows(projectID: Int64) -> [DashboardBuildRow] {
-      DashboardBuildRow.make(projectID: projectID,
+      let failed = Set(buildLaunchErrors.keys)
+      if dashboardRowsCacheLaunching != launching || dashboardRowsCacheFailed != failed {
+        dashboardRowsCache.removeAll(keepingCapacity: true)
+        dashboardRowsCacheLaunching = launching
+        dashboardRowsCacheFailed = failed
+      }
+      if let cached = dashboardRowsCache[projectID] { return cached }
+      let rows = DashboardBuildRow.make(projectID: projectID,
         repositories: projectsByID[projectID]?.repositories ?? [],
         bindings: bindingsByProject[projectID] ?? [], index: buildIndex,
-        launching: launching, failed: Set(buildLaunchErrors.keys))
+        launching: launching, failed: failed)
+      dashboardRowsCache[projectID] = rows
+      return rows
     }
     @Published var launching = Set<Int64>()
     @Published var buildLaunchErrors: [Int64: String] = [:]
