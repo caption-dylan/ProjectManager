@@ -31,6 +31,44 @@ final class JenkinsImportTests: XCTestCase {
     }
   }
 
+  func testUnmatchedAdminJobCanSaveWithMultipleAdminRepositories() async throws {
+    let raw = """
+    #Git
+    https://git.example.com/team/pcuu-api.git
+    https://git.example.com/team/pcuu-super-admin-api.git
+    https://git.example.com/team/pcuu-agent-admin-api.git
+    #测试 Jenkins
+    http://ci.example.com:8082/view/pcuu/
+    pcuu-api
+    pcuu-admin-api
+    pcuu-agent-api
+    admin
+    fake#password=1&
+    """
+    let result = ImportParser.parse(raw)
+    let admin = try XCTUnwrap(RepoType.named("pcuu-admin-api"))
+    let agent = try XCTUnwrap(RepoType.named("pcuu-agent-api"))
+    let server = try XCTUnwrap(result.draft.servers.first)
+    XCTAssertEqual(server.importedJobs.map(\.type), [.api, admin, agent])
+    XCTAssertFalse(result.warnings.contains { $0.contains("无法唯一匹配") })
+    var draft = result.draft
+    draft.name = "pcuu"; draft.folder = "pcuu"
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = try ProjectStore(directory: dir)
+    let id = try await store.save(draft)
+    let bindings = try await store.bindings(projectID: id)
+    XCTAssertEqual(Set(bindings.map(\.type)), Set([.api, admin, agent]))
+    let scoped = ImportParser.parseWebResources(String(raw[raw.range(of: "#测试 Jenkins")!.lowerBound...]), projectName: "pcuu", scope: .jenkins, repositoryIdentity: draft.repositoryIdentity)
+    var existing = draft
+    existing.servers = []
+    _ = ImportParser.appendWebResources(scoped, to: &existing, scope: .jenkins)
+    XCTAssertEqual(existing.servers.first?.importedJobs.map(\.type), [.api, admin, agent])
+    _ = try await store.save(existing, projectID: id)
+    let after = try await store.bindings(projectID: id)
+    XCTAssertEqual(Set(after.map(\.id)), Set(bindings.map(\.id)))
+  }
+
   func testPositionalJobAndOriginBranch() throws {
     let r = ImportParser.parse("""
     #Jenkins
