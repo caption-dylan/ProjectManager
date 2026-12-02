@@ -116,7 +116,10 @@ extension View {
         .background(ink.opacity(fill), in: shape)
         .contentShape(shape)
         .opacity(enabled ? 1 : 0.45)
-        .onHover { inside in if hovered != inside { hovered = inside } }
+        .onHover { inside in
+          let next = inside && !WorkspaceTooltipPresenter.shared.isScrolling
+          if hovered != next { hovered = next }
+        }
     }
   }
 
@@ -242,7 +245,9 @@ extension View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .background {
         shape.fill(Color(nsColor: .controlBackgroundColor))
-          .overlay { shape.fill(tint.opacity(hovering ? (colorScheme == .dark ? 0.055 : 0.035) : 0)) }
+          .overlay {
+            if hovering { shape.fill(tint.opacity(colorScheme == .dark ? 0.055 : 0.035)) }
+          }
           .allowsHitTesting(false).accessibilityHidden(true)
       }
       .overlay {
@@ -251,7 +256,10 @@ extension View {
           .allowsHitTesting(false).accessibilityHidden(true)
       }
       .contentShape(shape)
-      .onHover { inside in if hovering != inside { hovering = inside } }
+      .onHover { inside in
+        let next = inside && !WorkspaceTooltipPresenter.shared.isScrolling
+        if hovering != next { hovering = next }
+      }
       .onDisappear { hovering = false }
       .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in hovering = false }
       .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in hovering = false }
@@ -277,9 +285,25 @@ extension View {
   private var owner: UUID?
   private var pending: Task<Void, Never>?
   private var eventMonitor: Any?
+  private var lastScrollTime: TimeInterval = -.infinity
+
+  var isScrolling: Bool { ProcessInfo.processInfo.systemUptime - lastScrollTime < 0.18 }
   private var resignObservers: [NSObjectProtocol] = []
 
   private init() {
+    // Install once; track wheel events even when no tooltip is pending.
+    eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        if event.type == .scrollWheel {
+          self.lastScrollTime = ProcessInfo.processInfo.systemUptime
+          if self.owner != nil { self.cancelAll() }
+        } else {
+          if self.owner != nil { self.cancelAll() }
+        }
+      }
+      return event
+    }
     for name in [NSApplication.didResignActiveNotification, NSWindow.didResignKeyNotification] {
       resignObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.cancelAll() }
@@ -288,15 +312,9 @@ extension View {
   }
 
   func request(_ title: String, owner: UUID) {
+    guard !isScrolling, NSApp.isActive, !title.isEmpty else { return }
     cancelAll()
-    guard NSApp.isActive, !title.isEmpty else { return }
     self.owner = owner
-    // One shared event monitor cancels both pending and visible tooltips on
-    // scrolling or clicking. No per-icon timers or notification subscriptions.
-    eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
-      MainActor.assumeIsolated { self?.cancelAll() }
-      return event
-    }
     pending = Task { [weak self] in
       do { try await Task.sleep(for: WorkspaceDesign.tooltipDelay) } catch { return }
       guard !Task.isCancelled, let self, self.owner == owner else { return }
@@ -306,7 +324,7 @@ extension View {
   }
 
   private func show(_ title: String, owner: UUID) {
-    guard NSApp.isActive, self.owner == owner, !title.isEmpty else { return }
+    guard !isScrolling, NSApp.isActive, self.owner == owner, !title.isEmpty else { return }
     let point = NSEvent.mouseLocation
     guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else { return }
     let font = NSFont.systemFont(ofSize: 12)
@@ -359,8 +377,6 @@ extension View {
   private func cancelAll() {
     pending?.cancel()
     pending = nil
-    if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
-    eventMonitor = nil
     panel?.orderOut(nil)
     panel = nil
     owner = nil
