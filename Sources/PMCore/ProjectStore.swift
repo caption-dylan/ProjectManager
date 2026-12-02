@@ -809,7 +809,25 @@ extension ProjectStore {
       "SELECT b.*,s.project_id FROM jenkins_build_record b JOIN jenkins_job j ON b.job_id=j.id JOIN jenkins_server s ON j.server_id=s.id WHERE 1=1"
       + (projectID == nil ? "" : " AND s.project_id=?") + (activeOnly ? " AND b.is_active=1" : "")
       + " ORDER BY b.id DESC"
-    return try db.rows(q, projectID.map { [.integer($0)] } ?? []).compactMap { r in
+    return try buildRecords(q, projectID.map { [.integer($0)] } ?? [])
+  }
+  /// Fetch only the log records that changed. Avoid scanning the entire build
+  /// history every 250 ms during parallel builds.
+  public func builds(recordIDs: Set<Int64>) throws -> [BuildRecord] {
+    guard !recordIDs.isEmpty else { return [] }
+    let ids = recordIDs.sorted()
+    var result: [BuildRecord] = []
+    for start in stride(from: 0, to: ids.count, by: 500) {
+      let batch = Array(ids[start..<min(start + 500, ids.count)])
+      let placeholders = Array(repeating: "?", count: batch.count).joined(separator: ",")
+      result += try buildRecords(
+        "SELECT b.*,s.project_id FROM jenkins_build_record b JOIN jenkins_job j ON b.job_id=j.id JOIN jenkins_server s ON j.server_id=s.id WHERE b.id IN (\(placeholders)) ORDER BY b.id DESC",
+        batch.map(SQLValue.integer))
+    }
+    return result.sorted { $0.id > $1.id }
+  }
+  private func buildRecords(_ q: String, _ arguments: [SQLValue]) throws -> [BuildRecord] {
+    try db.rows(q, arguments).compactMap { r in
       guard let t = RepoType(rawValue: r.s("repository_type_snapshot")) else { return nil }
       return BuildRecord(
         id: r.n("id"), jobID: r.n("job_id"), projectID: r.n("project_id"),

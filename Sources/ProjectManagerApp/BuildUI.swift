@@ -8,20 +8,36 @@
   extension AppModel {
     func refreshBuilds(includeBindings: Bool = true) async throws {
       guard let store else { return }
-      if includeBindings { bindings = try await store.bindings() }
+      if includeBindings {
+        let next = try await store.bindings()
+        if bindings.count != next.count || !zip(bindings, next).allSatisfy({ pair in
+          pair.0.matchesExecutionConfiguration(pair.1)
+            && pair.0.server.viewURL == pair.1.server.viewURL
+            && pair.0.server.browser == pair.1.server.browser
+            && pair.0.server.login == pair.1.server.login
+        }) { bindings = next }
+      }
       let snapshot = try await store.builds()
       if builds != snapshot { builds = snapshot }
     }
     // Log bytes are persisted immediately. Coalesce only the UI snapshot refresh,
     // including a trailing refresh when the remote output goes quiet.
-    func scheduleBuildLogRefresh() {
+    func scheduleBuildLogRefresh(_ recordID: Int64) {
+      pendingLogRecordIDs.insert(recordID)
       guard buildLogRefreshTask == nil else { return }
       buildLogRefreshTask = Task { [weak self] in
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
         guard let self else { return }
+        let ids = self.pendingLogRecordIDs
+        self.pendingLogRecordIDs.removeAll(keepingCapacity: true)
+        // Clear before awaiting, so new events always schedule a trailing refresh.
         self.buildLogRefreshTask = nil
-        do { try await self.refreshBuilds(includeBindings: false) }
-        catch { self.error = error.localizedDescription }
+        do {
+          if let store = self.store {
+            let changed = try await store.builds(recordIDs: ids)
+            self.buildHistory.updateLogOffsets(changed)
+          }
+        } catch { self.error = error.localizedDescription }
       }
     }
     func recoverBuilds() async {
@@ -196,7 +212,7 @@
             try await store.event(id, e)
             guard processes[id] === p else { return }
             if e.event == "log" {
-              scheduleBuildLogRefresh()
+              scheduleBuildLogRefresh(id)
             } else {
               try await refreshBuilds(includeBindings: false)
             }
@@ -361,46 +377,51 @@
   @MainActor struct BuildControls: View {
     @EnvironmentObject var m: AppModel
     let projectID: Int64
-    var inGrid = false
+    let onConfigure: () -> Void
+    var body: some View {
+      BuildControlsContent(m: m, projectID: projectID, project: m.projectsByID[projectID],
+        rows: m.dashboardRows(projectID: projectID), availability: m.directoryAvailability[projectID],
+        tools: m.repositoryTools, inGrid: false, compactActions: false, onConfigure: onConfigure)
+    }
+  }
+
+  // Explicit row snapshots keep the dashboard cards independent from global publications.
+  @MainActor struct BuildControlsContent: View {
+    let m: AppModel
+    let projectID: Int64
+    let project: Project?
+    let rows: [DashboardBuildRow]
+    let availability: ProjectDirectoryAvailability?
+    let tools: RepositoryToolAvailability
+    let inGrid: Bool
+    let compactActions: Bool
     let onConfigure: () -> Void
     @State private var branches: [RepoType: String] = [:]
     @State private var log: BuildLogRoute?
 
-    init(projectID: Int64, inGrid: Bool = false, onConfigure: @escaping () -> Void) {
-      self.projectID = projectID
-      self.inGrid = inGrid
-      self.onConfigure = onConfigure
-    }
-
-    var jobs: [JenkinsBinding] { m.bindingsByProject[projectID] ?? [] }
-    var project: Project? { m.projectsByID[projectID] }
-    private var records: [BuildRecord] { m.buildIndex.records(projectID: projectID) }
     private func canOpen(_ project: Project, repository: Repository? = nil) -> Bool {
       if inGrid {
-        guard let availability = m.directoryAvailability[project.id] else { return false }
+        guard let availability else { return false }
         if let repository { return availability.repositoryIDs.contains(repository.id) }
         return availability.root
       }
       return (try? CLILaunchPlan.directory(project: project, repository: repository)) != nil
     }
-    private var visibleTypes: [RepoType] {
-      RepoType.ordered(jobs.map(\.type) + (project?.repositories.map(\.type) ?? []) + records.filter(\.active).map(\.type))
-    }
     var body: some View {
       VStack(alignment: .leading, spacing: inGrid ? CGFloat(ProjectCardLayout.rowSpacing) : WorkspaceDesign.row) {
         header.frame(height: inGrid ? CGFloat(ProjectCardLayout.headerHeight) : nil)
-        if visibleTypes.isEmpty {
+        if rows.isEmpty {
           WorkspaceEmptySection(title: "尚未配置构建", detail: "添加仓库或绑定 Jenkins Job", symbol: "hammer")
         } else {
-          ForEach(visibleTypes) { t in
-            backendRow(t)
+          ForEach(rows) { row in
+            backendRow(row)
               .frame(height: inGrid ? CGFloat(ProjectCardLayout.rowHeight) : nil)
           }
         }
       }
       .frame(maxWidth: .infinity, alignment: .topLeading)
       // Keep the legacy two-row minimum; expand for any additional repositories.
-      .frame(height: inGrid ? CGFloat(ProjectCardLayout.buildHeight(rows: visibleTypes.count)) : nil, alignment: .topLeading)
+      .frame(height: inGrid ? CGFloat(ProjectCardLayout.buildHeight(rows: rows.count)) : nil, alignment: .topLeading)
       .sheet(item: $log) { route in
         WorkspaceSheet(width: 920, height: 640) {
           BuildLogRouteView(projectID: projectID, route: route).environmentObject(m)
@@ -411,34 +432,35 @@
       HStack(spacing: 8) {
         Text("测试构建").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
         Spacer(minLength: 4)
-        if !jobs.isEmpty {
+        if rows.contains(where: { $0.binding != nil }) {
           Button {
             m.startAll(projectID: projectID, branches: branches.mapValues { $0.isEmpty ? "test" : $0 })
             branches = [:]
           } label: {
             Image(systemName: "play.rectangle.on.rectangle").workspaceIconGlyph().workspaceProjectActionHighlight()
-          }.workspaceIconAction().disabled(!jobs.contains { !m.active($0) })
+          }.workspaceIconAction().disabled(!rows.contains { $0.binding != nil && !$0.busy })
             .workspaceTooltip("全部构建（并行）").accessibilityLabel("全部构建（并行）")
         }
         if inGrid, let p = project, p.repositories.isEmpty,
            canOpen(p) {
-          CLIOpenButton(project: p, directoryAvailable: true).font(.callout)
+          RepositoryShortcutControl(m: m, project: p, tools: tools, available: true).font(.callout)
         }
         WorkspaceIconButton(symbol: "gearshape", title: "配置 Jenkins Job", action: onConfigure)
       }
     }
-    @ViewBuilder private func backendRow(_ t: RepoType) -> some View {
-      let repository = project?.repositories.first { $0.type == t }
-      let binding = jobs.first { $0.type == t }
-      let latest = m.buildIndex.record(projectID: projectID, type: t, binding: binding)
-      let blocking = binding.flatMap { m.buildIndex.blockingRecord(for: $0) }
-      let busy = blocking != nil || (binding.map { m.launching.contains($0.id) } ?? false)
-      let pending = binding.map { m.launching.contains($0.id) && blocking == nil } ?? false
-      let launchFailed = binding.map { m.buildLaunchErrors[$0.id] != nil } ?? false
+    @ViewBuilder private func backendRow(_ row: DashboardBuildRow) -> some View {
+      let t = row.type
+      let repository = row.repository
+      let binding = row.binding
+      let latest = row.latest
+      let blocking = row.blocking
+      let busy = row.busy
+      let pending = row.pending
+      let launchFailed = row.launchFailed
       let controls = HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
         if let binding {
           branchControl(t, binding: binding)
-          buildButton(t, binding: binding, latest: latest, blocking: blocking, busy: busy, pending: pending)
+          buildButton(t, binding: binding, latest: latest, blocking: blocking, busy: busy, pending: pending, currentStatus: row.currentStatus)
         } else {
           Text(latest?.active == true ? buildStatus(latest?.status ?? "") : "未绑定 Job")
             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -448,7 +470,7 @@
       }.fixedSize(horizontal: true, vertical: false)
       let shortcuts = Group {
         if let p = project, let repository, canOpen(p, repository: repository) {
-          CLIOpenButton(project: p, repository: repository, repositoryOnly: true, directoryAvailable: true)
+          RepositoryShortcutControl(m: m, project: p, repository: repository, tools: tools, available: true)
         } else {
           Image(systemName: "folder.badge.questionmark").workspaceIconGlyph().foregroundStyle(.secondary)
             .workspaceTooltip("本地仓库不可用").accessibilityLabel("本地仓库不可用")
@@ -464,11 +486,13 @@
         // additional tools. Keep its label visible and its actions on one row.
         HStack(alignment: .center, spacing: WorkspaceDesign.shortcutHitSpacing) {
           Text(repository?.displayName ?? t.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-          ViewThatFits(in: .horizontal) {
+          // Choose layout once from the grid column width instead of measuring
+          // two full interactive hierarchies for each repository row.
+          if compactActions {
+            ScrollView(.horizontal) { actions }.scrollIndicators(.hidden)
+              .frame(maxWidth: .infinity, alignment: .trailing)
+          } else {
             actions.frame(maxWidth: .infinity, alignment: .trailing)
-            ScrollView(.horizontal) {
-              actions
-            }.scrollIndicators(.hidden)
           }
         }
       } else {
@@ -499,19 +523,18 @@
           .workspaceTooltip("按任务配置构建，不传入专用分支参数")
       }
     }
-    private func logButton(_ t: RepoType, binding: JenkinsBinding?, record: BuildRecord?, pending: Bool, enabled: Bool) -> some View {
+    private func logButton(_ t: RepoType, binding: JenkinsBinding?, record: DashboardBuildRecord?, pending: Bool, enabled: Bool) -> some View {
       Button { openLog(t, binding: binding, record: record, pending: pending) } label: {
         Image(systemName: "doc.text").workspaceIconGlyph().workspaceProjectActionHighlight()
       }.workspaceIconAction().disabled(!enabled)
         .workspaceTooltip(t.title + " · 构建详情 / 日志").accessibilityLabel(t.title + " 构建详情 / 日志")
     }
-    private func openLog(_ t: RepoType, binding: JenkinsBinding?, record: BuildRecord?, pending: Bool) {
+    private func openLog(_ t: RepoType, binding: JenkinsBinding?, record: DashboardBuildRecord?, pending: Bool) {
       log = BuildLogRoute(type: t, recordID: pending ? nil : record?.id,
-        bindingID: binding?.id, afterID: m.builds.map(\.id).max() ?? 0)
+        bindingID: binding?.id, afterID: m.buildHistory.newestID)
     }
-    private func buildButton(_ t: RepoType, binding: JenkinsBinding, latest: BuildRecord?, blocking: BuildRecord?, busy: Bool, pending: Bool) -> some View {
-      let currentHistory = records.first { $0.jobID == binding.id && $0.serverURL == binding.server.baseURL && $0.jobName == binding.name }
-      let status = busy ? (blocking?.status ?? "SUBMITTING") : (currentHistory?.status ?? "")
+    private func buildButton(_ t: RepoType, binding: JenkinsBinding, latest: DashboardBuildRecord?, blocking: DashboardBuildRecord?, busy: Bool, pending: Bool, currentStatus: String) -> some View {
+      let status = busy ? (blocking?.status ?? "SUBMITTING") : currentStatus
       let statusText = buildStatus(status)
       return Button {
         if busy { openLog(t, binding: binding, record: blocking ?? latest, pending: pending) }
@@ -534,11 +557,12 @@
     let projectID: Int64
     let route: BuildLogRoute
     @EnvironmentObject var m: AppModel
+    @EnvironmentObject var history: BuildHistoryState
     @Environment(\.dismiss) var dismiss
     @State private var resolvedID: Int64?
     @State private var refreshError = ""
     private var candidate: BuildRecord? {
-      m.builds.first { $0.id > route.afterID && $0.projectID == projectID && $0.type == route.type && (route.bindingID == nil || $0.jobID == route.bindingID) }
+      history.records.first { $0.id > route.afterID && $0.projectID == projectID && $0.type == route.type && (route.bindingID == nil || $0.jobID == route.bindingID) }
     }
     var body: some View {
       Group {
@@ -920,10 +944,11 @@
   @MainActor struct BuildHistoryView: View {
     let projectID: Int64
     @EnvironmentObject var m: AppModel
+    @EnvironmentObject var history: BuildHistoryState
     @State private var selected: BuildRecord?
     var body: some View {
       VStack(alignment: .leading, spacing: 8) {
-        let records = m.builds.filter { $0.projectID == projectID }
+        let records = history.records.filter { $0.projectID == projectID }
         if records.isEmpty { WorkspaceEmptySection(title: "还没有构建记录", detail: "从项目首页或测试环境发起第一次构建，日志和结果会显示在这里。", symbol: "clock.arrow.circlepath").workspaceContentSurface() }
         ForEach(records) { r in
           HStack {
@@ -944,6 +969,7 @@
   @MainActor struct BuildLogView: View {
     let recordID: Int64
     @EnvironmentObject var m: AppModel
+    @EnvironmentObject var history: BuildHistoryState
     @Environment(\.dismiss) var dismiss
     @State private var log = ""
     @State private var search = ""
@@ -952,7 +978,7 @@
     @State private var attachConfirm = false
     @State private var manualNumber = ""
     private var selectedNumber: Int64? { Int64(manualNumber.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0 > 0 ? $0 : nil } }
-    var r: BuildRecord? { m.builds.first { $0.id == recordID } }
+    var r: BuildRecord? { history.record(id: recordID) }
     var filtered: String {
       search.isEmpty
         ? log

@@ -7,9 +7,51 @@
   import UserNotifications
   import UniformTypeIdentifiers
 
+  // Log progress must not invalidate the dashboard's observable object.
+  @MainActor final class BuildHistoryState: ObservableObject {
+    @Published private(set) var records: [BuildRecord] = []
+    private var indices: [Int64: Int] = [:]
+    var newestID: Int64 { records.first?.id ?? 0 }
+    func record(id: Int64) -> BuildRecord? { indices[id].map { records[$0] } }
+    func replace(_ snapshot: [BuildRecord]) {
+      guard records != snapshot else { return }
+      indices = Dictionary(uniqueKeysWithValues: snapshot.enumerated().map { ($0.element.id, $0.offset) })
+      records = snapshot
+    }
+    func updateLogOffsets(_ updates: [BuildRecord]) {
+      var next = records
+      var changed = false
+      for update in updates {
+        guard let i = indices[update.id], next[i].offset < update.offset,
+          DashboardBuildRecord(next[i]) == DashboardBuildRecord(update) else { continue }
+        next[i] = next[i].withLogOffset(update.offset)
+        changed = true
+      }
+      if changed { records = next }
+    }
+  }
+
+  @MainActor final class CloneLogState: ObservableObject {
+    @Published private(set) var logs: [Int64: String] = [:]
+    func append(_ text: String, projectID: Int64) { logs[projectID, default: ""] += text }
+  }
+
   @MainActor final class AppModel: ObservableObject {
     @Published var projects: [Project] = [] {
-      didSet { projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) }) }
+      didSet {
+        projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
+        searchIndex = DashboardSearchIndex(projects)
+        cachedQuery = nil
+      }
+    }
+    private(set) var searchIndex = DashboardSearchIndex()
+    private var cachedQuery: String?
+    private var cachedMatches: [Project] = []
+    func filteredProjects(_ query: String) -> [Project] {
+      if cachedQuery == query { return cachedMatches }
+      cachedMatches = searchIndex.matching(query)
+      cachedQuery = query
+      return cachedMatches
     }
     private(set) var projectsByID: [Int64: Project] = [:]
     @Published private(set) var directoryAvailability: [Int64: ProjectDirectoryAvailability] = [:]
@@ -52,7 +94,7 @@
     @Published var scanning = false
     @Published var initializing = true
     @Published var candidates: [ScanCandidate] = []
-    @Published var cloneLogs: [Int64: String] = [:]
+    let cloneHistory = CloneLogState()
     @Published var editing: EditorSession?
     @Published var detail: ProjectDetailSession?
     // Resource-only saves do not change Project equality.
@@ -63,11 +105,30 @@
       didSet { bindingsByProject = Dictionary(grouping: bindings, by: \.projectID) }
     }
     private(set) var bindingsByProject: [Int64: [JenkinsBinding]] = [:]
-    @Published var builds: [BuildRecord] = [] {
-      didSet { buildIndex = BuildRecordIndex(builds) }
+    let buildHistory = BuildHistoryState()
+    @Published private(set) var buildRevision = 0
+    private var dashboardBuildRecords: [DashboardBuildRecord] = []
+    var builds: [BuildRecord] {
+      get { buildHistory.records }
+      set {
+        let projection = newValue.map(DashboardBuildRecord.init)
+        if dashboardBuildRecords != projection {
+          dashboardBuildRecords = projection
+          buildIndex = BuildRecordIndex(newValue)
+          buildRevision &+= 1
+        }
+        buildHistory.replace(newValue)
+      }
     }
     private(set) var buildIndex = BuildRecordIndex()
     var buildLogRefreshTask: Task<Void, Never>?
+    var pendingLogRecordIDs: Set<Int64> = []
+    func dashboardRows(projectID: Int64) -> [DashboardBuildRow] {
+      DashboardBuildRow.make(projectID: projectID,
+        repositories: projectsByID[projectID]?.repositories ?? [],
+        bindings: bindingsByProject[projectID] ?? [], index: buildIndex,
+        launching: launching, failed: Set(buildLaunchErrors.keys))
+    }
     @Published var launching = Set<Int64>()
     @Published var buildLaunchErrors: [Int64: String] = [:]
     @Published var buildActions = Set<Int64>()
@@ -314,7 +375,7 @@
       Task {
         do {
           try await GitClone.run(store: store, projectID: id, type: type) { [weak self] line in
-            Task { @MainActor in self?.cloneLogs[id, default: ""] += line }
+            Task { @MainActor in self?.cloneHistory.append(line, projectID: id) }
           }
           try await refreshAfterClone()
         } catch {
@@ -365,6 +426,18 @@
     @EnvironmentObject var m: AppModel
     var project: Project? = nil
     var iconOnly = true
+    var body: some View {
+      ConfigurationExportControl(m: m, project: project, iconOnly: iconOnly,
+        enabled: m.store != nil && (project != nil || !m.projects.isEmpty))
+    }
+  }
+
+  // The card variant receives explicit inputs rather than observing AppModel.
+  @MainActor struct ConfigurationExportControl: View {
+    let m: AppModel
+    var project: Project? = nil
+    var iconOnly = true
+    let enabled: Bool
     @State private var busy = false
     @State private var failure: String?
     var body: some View {
@@ -383,7 +456,7 @@
       .menuIndicator(iconOnly ? .hidden : .visible)
       .fixedSize()
       .workspaceBorderedControl(iconOnly: iconOnly, showsBorder: project == nil)
-      .disabled(busy || m.store == nil || (project == nil && m.projects.isEmpty))
+      .disabled(busy || !enabled)
       .workspaceTooltip(project == nil ? "导出所有项目配置" : "导出当前项目配置")
       .accessibilityLabel(project == nil ? "导出所有项目配置" : "导出当前项目配置")
       .alert("导出失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
@@ -613,7 +686,8 @@
         GeometryReader { geometry in
           Dashboard().environment(\.workspaceSize, geometry.size)
         }.frame(minWidth: 720, minHeight: 520)
-          .environmentObject(model).preferredColorScheme(model.colorScheme).task {
+          .environmentObject(model).environmentObject(model.buildHistory).environmentObject(model.cloneHistory)
+          .preferredColorScheme(model.colorScheme).task {
           delegate.model = model
           await model.start()
           NSApp.appearance =
@@ -805,24 +879,30 @@
     private func projectGrid(_ filtered: [Project]) -> some View {
       GeometryReader { geometry in
         let spacing = CGFloat(ProjectGridMode.spacing)
-        let count = m.gridMode.columnCount(contentWidth: Double(geometry.size.width - 48))
+        let available = max(1, geometry.size.width - 48)
+        let count = m.gridMode.columnCount(contentWidth: Double(available))
+        let cardWidth = (available - CGFloat(count - 1) * spacing) / CGFloat(count)
         ScrollView {
           LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: spacing, alignment: .top), count: count), alignment: .leading, spacing: spacing) {
-            ForEach(filtered) { p in card(p) }
+            ForEach(filtered) { p in
+              DashboardCard(m: m, p: p, rows: m.dashboardRows(projectID: p.id),
+                availability: m.directoryAvailability[p.id], tools: m.repositoryTools,
+                exportEnabled: m.store != nil, compactActions: cardWidth < 580,
+                onConfigure: { configuringProject = p }, onRemove: { remove = p })
+                .equatable()
+            }
           }.padding(24)
         }
       }
     }
     var body: some View {
-      let filtered = appliedQuery.isEmpty ? m.projects : m.projects.filter {
-        $0.name.localizedCaseInsensitiveContains(appliedQuery)
-      }
-      let archivedCount = m.projects.filter(\.isArchived).count
+      let filtered = m.filteredProjects(appliedQuery)
+      let archivedCount = m.searchIndex.archivedCount
       VStack(spacing: 0) {
         HStack {
           VStack(alignment: .leading, spacing: 4) {
             Text("全部项目").font(.title2.weight(.semibold))
-            Text("\(m.projects.count - archivedCount) 个在架 · \(archivedCount) 个已下架 · \(m.projects.reduce(0){$0+$1.repositories.count}) 个仓库")
+            Text("\(m.projects.count - archivedCount) 个在架 · \(archivedCount) 个已下架 · \(m.searchIndex.repositoryCount) 个仓库")
               .foregroundStyle(.secondary).font(.subheadline)
           }
           Spacer()
@@ -915,19 +995,38 @@
         Text("不会删除本地源码。")
       }
     }
+  }
+
+  /// No EnvironmentObject subscription in a lazy card or its action controls.
+  /// Equality ignores unrelated global state and changes to callback instances.
+  @MainActor private struct DashboardCard: View, Equatable {
+    let m: AppModel
+    let p: Project
+    let rows: [DashboardBuildRow]
+    let availability: ProjectDirectoryAvailability?
+    let tools: RepositoryToolAvailability
+    let exportEnabled: Bool
+    let compactActions: Bool
+    let onConfigure: () -> Void
+    let onRemove: () -> Void
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+      lhs.m === rhs.m && lhs.p == rhs.p && lhs.rows == rhs.rows
+        && lhs.availability == rhs.availability && lhs.tools == rhs.tools
+        && lhs.exportEnabled == rhs.exportEnabled && lhs.compactActions == rhs.compactActions
+    }
     private func projectActions(_ p: Project) -> some View {
       HStack(spacing: 4) {
         WorkspaceIconButton(symbol: "sidebar.right", title: "项目详情") { m.detail = ProjectDetailSession(projectID: p.id) }
         WorkspaceIconButton(symbol: "pencil", title: "编辑项目") { m.edit(p) }
-        ConfigurationExportMenu(project: p, iconOnly: true)
+        ConfigurationExportControl(m: m, project: p, iconOnly: true, enabled: exportEnabled)
         WorkspaceIconButton(symbol: p.isArchived ? "arrow.uturn.up" : "archivebox",
                             title: p.isArchived ? "重新上架" : "下架项目") {
           m.setArchived(p, archived: !p.isArchived)
         }
-        WorkspaceIconButton(symbol: "trash", title: "移除项目", role: .destructive) { remove = p }
+        WorkspaceIconButton(symbol: "trash", title: "移除项目", role: .destructive, action: onRemove)
       }.fixedSize()
     }
-    func card(_ p: Project) -> some View {
+    var body: some View {
       VStack(alignment: .leading, spacing: 8) {
         HStack(alignment: .top, spacing: 8) {
           VStack(alignment: .leading, spacing: 4) {
@@ -944,7 +1043,8 @@
           projectActions(p)
         }.frame(height: 40, alignment: .center)
         Divider()
-        BuildControls(projectID: p.id, inGrid: true) { configuringProject = p }
+        BuildControlsContent(m: m, projectID: p.id, project: p, rows: rows,
+          availability: availability, tools: tools, inGrid: true, compactActions: compactActions, onConfigure: onConfigure)
       }.workspaceProjectHoverSurface(
         padding: WorkspaceDesign.group,
         archived: p.isArchived
