@@ -58,7 +58,7 @@ extension QuickImportExampleTests {
       "databases/inline": [0,2,0,0], "databases/uri": [0,4,0,0],
       "databases/redis": [0,2,0,0], "databases/clickhouse": [0,1,0,0],
       "databases/http": [0,1,0,0], "databases/fallback": [0,1,0,0],
-      "jenkins/standard": [0,0,1,0], "jenkins/labeled": [0,0,1,0],
+      "jenkins/multiple-no-branch": [0,0,1,0], "jenkins/standard": [0,0,1,0], "jenkins/labeled": [0,0,1,0],
       "jenkins/separate": [0,0,1,0], "jenkins/no-branch": [0,0,1,0], "jenkins/fallback": [0,0,1,0],
       "xxlJob/standard": [0,0,0,1], "xxlJob/prod": [0,0,0,1], "xxlJob/fallback": [0,0,0,1],
       "endpoints/standard": [0,0,0,3], "endpoints/inferred": [0,0,0,5], "endpoints/explicit": [0,0,0,2]

@@ -117,6 +117,7 @@ public enum QuickImportExample: String, CaseIterable, Identifiable, Sendable {
       .init(id: "http", title: "ClickHouse · HTTP 地址", text: "#生产 ClickHouse\nhttp://ck.example.com:8123/main\nusername: reader\npassword: demo-password", note: "支持 HTTP/HTTPS 地址及协议字段。"),
       .init(id: "fallback", title: "仅数据库分类 · 默认类型", text: "192.0.2.10:53306\nreader\ndemo-password", note: "仅数据库分类使用所选默认类型 MYSQL 兜底；全量请加 #MySQL。")]
     case .jenkins: return [standard,
+      .init(id: "multiple-no-branch", title: "多 Job · 无分支", text: "#测试 Jenkins\nhttp://ci.example.com:8082/view/demo/\ndemo-api\ndemo-admin-api\ndemo-agent-api\nadmin\nexample#P=Q&,R@7#", note: "每行一个 Job，最后两行为账号和密码；全部不传分支参数。"),
       .init(id: "labeled", title: "单 Job · 显式参数名", text: "#Jenkins 服务\nhttps://ci.example.com/view/demo/\nJob Name: folder/demo-api\n分支: origin/test\n分支参数名: git_branch\n账号: admin\n密码: demo-ci-password", note: "显式参数名优先；否则 origin/ 推测 git_branch，普通分支推测 BRANCH。"),
       .init(id: "separate", title: "多 Job · 分支分行", text: "#Jenkins\nhttps://ci.example.com/view/demo/\ndemo-api\norigin/test\ndemo-admin-api\ntest\nadmin\ndemo-ci-password", note: "Job 后可独立一行分支。"),
       .init(id: "no-branch", title: "单 Job · 不传分支", text: "#Jenkins\nhttps://ci.example.com/view/demo/\nJob Name: demo-admin-api\n分支: none\nusername: admin\npassword: demo-ci-password", note: "none 禁用分支；单 Job 省略则保留已有配置，多 Job 省略表示禁用。"),
@@ -418,8 +419,15 @@ public enum ImportParser {
       else { warnings.append("同根地址 Jenkins 服务已存在：保留原服务配置，仅合并本次 Job") }
       for original in incoming.importedJobs {
         var job = original
-        if !draft.repositoryIdentity.isEmpty {
-          job.type = RepoType.jobSlot(name: job.name, git: draft.repositoryIdentity)
+        if let category = RepoType.match(job.name), draft.repositoryIdentity.keys.contains(where: { $0.category == category }) {
+          let exact = RepoType.matching(name: job.name, in: draft.repositoryIdentity)
+          let candidates = draft.repositoryIdentity.keys.filter { $0.category == category }
+          // Keep a named extra slot already resolved by the batch parser when
+          // the sole existing repository was claimed by another exact Job.
+          if let exact { job.type = exact }
+          else if candidates.count != 1 || job.type?.repositoryName == nil {
+            job.type = RepoType.jobSlot(name: job.name, git: draft.repositoryIdentity)
+          }
           if job.type == nil { warnings.append("Jenkins Job 无法唯一匹配仓库，请手动选择") }
         }
         // An identical staged Job may be refreshed; a different staged Job for the same slot is not silently replaced.
@@ -1032,10 +1040,40 @@ public enum ImportParser {
       }
     }
     let jobGit = d.git.isEmpty ? old.repositoryIdentity : d.repositoryIdentity
+    // Exact repository identities always win. For projects without a repository
+    // of a category, allocate independent named slots for additional Jobs.
+    // Prefer the conventional project-api / project-admin-api Job for the legacy slot,
+    // rather than depending on paste order when an agent or other extra Job comes first.
+    let jobNames = d.servers.flatMap(\.importedJobs).map(\.name)
+    var standaloneSlots: [String: RepoType] = [:]
+    for category in RepoType.allCases where !jobGit.keys.contains(where: { $0.category == category }) {
+      let names = Array(Set(jobNames.filter { RepoType.match($0) == category })).sorted {
+        let lhs = $0.split(separator: "/").last.map(String.init) ?? $0
+        let rhs = $1.split(separator: "/").last.map(String.init) ?? $1
+        return lhs.count == rhs.count ? $0 < $1 : lhs.count < rhs.count
+      }
+      for (index, name) in names.enumerated() {
+        if index == 0 { standaloneSlots[name] = category }
+        else if let last = name.split(separator: "/").last.map(String.init),
+          let slot = RepoType.named(last) { standaloneSlots[name] = slot }
+      }
+    }
+    // When a single configured repository is already claimed by its exact
+    // Job, keep a distinct extra Job instead of assigning the same slot twice.
+    for category in RepoType.allCases {
+      let candidates = jobGit.keys.filter { $0.category == category }
+      guard candidates.count == 1, let slot = candidates.first,
+        jobNames.contains(where: { RepoType.matching(name: $0, in: jobGit) == slot }) else { continue }
+      for name in jobNames where RepoType.match(name) == category && RepoType.matching(name: name, in: jobGit) == nil {
+        if let last = name.split(separator: "/").last.map(String.init), let extra = RepoType.named(last) {
+          standaloneSlots[name] = extra
+        }
+      }
+    }
     for i in d.servers.indices {
       for j in d.servers[i].importedJobs.indices {
         let name = d.servers[i].importedJobs[j].name
-        d.servers[i].importedJobs[j].type = RepoType.jobSlot(name: name, git: jobGit)
+        d.servers[i].importedJobs[j].type = standaloneSlots[name] ?? RepoType.jobSlot(name: name, git: jobGit)
         if d.servers[i].importedJobs[j].type == nil { warnings.append("Jenkins Job 无法唯一匹配仓库，请在预览中选择") }
       }
     }
