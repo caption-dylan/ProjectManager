@@ -431,9 +431,14 @@ public enum ImportParser {
           if job.type == nil { warnings.append("Jenkins Job 无法唯一匹配仓库，请手动选择") }
         }
         // An identical staged Job may be refreshed; a different staged Job for the same slot is not silently replaced.
-        if let index = server.importedJobs.firstIndex(where: { $0.name == job.name && $0.type == job.type }) {
+        if let index = server.importedJobs.firstIndex(where: { $0.name == job.name }) {
           var updated = job
-          if job.preserveBranchWhenMissing { updated = server.importedJobs[index] }
+          if job.preserveBranchWhenMissing {
+            let previous = server.importedJobs[index]
+            updated.branchEnabled = previous.branchEnabled
+            updated.branchParameter = previous.branchParameter
+            updated.branchPrefix = previous.branchPrefix
+          }
           server.importedJobs[index] = updated
           continue
         }
