@@ -31,7 +31,7 @@ final class JenkinsImportTests: XCTestCase {
     }
   }
 
-  func testUnmatchedAdminJobCanSaveWithMultipleAdminRepositories() async throws {
+  func testAliasesRebindAndReopenWithoutExtraRepositoryRows() async throws {
     let raw = """
     #Git
     https://git.example.com/team/pcuu-api.git
@@ -46,8 +46,8 @@ final class JenkinsImportTests: XCTestCase {
     fake#password=1&
     """
     let result = ImportParser.parse(raw)
-    let admin = try XCTUnwrap(RepoType.named("pcuu-admin-api"))
-    let agent = try XCTUnwrap(RepoType.named("pcuu-agent-api"))
+    let admin = try XCTUnwrap(RepoType.matching(name: "pcuu-super-admin-api", in: result.draft.repositoryIdentity))
+    let agent = try XCTUnwrap(RepoType.matching(name: "pcuu-agent-admin-api", in: result.draft.repositoryIdentity))
     let server = try XCTUnwrap(result.draft.servers.first)
     XCTAssertEqual(server.importedJobs.map(\.type), [.api, admin, agent])
     XCTAssertFalse(result.warnings.contains { $0.contains("无法唯一匹配") })
@@ -56,9 +56,18 @@ final class JenkinsImportTests: XCTestCase {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: dir) }
     let store = try ProjectStore(directory: dir)
-    let id = try await store.save(draft)
+    // Simulate a project saved by the previous standalone-slot importer.
+    var legacy = draft
+    legacy.servers[0].importedJobs[1].type = RepoType.named("pcuu-admin-api")
+    legacy.servers[0].importedJobs[2].type = RepoType.named("pcuu-agent-api")
+    let id = try await store.save(legacy)
+    let oldBindings = try await store.bindings(projectID: id)
+    _ = try await store.save(draft, projectID: id)
     let bindings = try await store.bindings(projectID: id)
+    XCTAssertEqual(Set(bindings.map(\.id)), Set(oldBindings.map(\.id)))
     XCTAssertEqual(Set(bindings.map(\.type)), Set([.api, admin, agent]))
+    let reopened = try await store.draft(projectID: id)
+    XCTAssertEqual(Set(reopened.servers.flatMap(\.importedJobs).compactMap(\.type)), Set([.api, admin, agent]))
     let scoped = ImportParser.parseWebResources(String(raw[raw.range(of: "#测试 Jenkins")!.lowerBound...]), projectName: "pcuu", scope: .jenkins, repositoryIdentity: draft.repositoryIdentity)
     var existing = draft
     existing.servers = []
