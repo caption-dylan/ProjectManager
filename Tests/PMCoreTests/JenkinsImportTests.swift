@@ -2,6 +2,35 @@ import XCTest
 @testable import PMCore
 
 final class JenkinsImportTests: XCTestCase {
+  func testThreeUnbranchedJobsWithPunctuationCredentials() throws {
+    let raw = """
+    #测试 Jenkins
+    http://ci.example.com:8082/view/demo/
+    demo-api
+    demo-admin-api
+    demo-agent-api
+    admin
+    example#P=Q&,R@7#
+    """
+    let extra = try XCTUnwrap(RepoType.named("demo-agent-api"))
+    for identity: [RepoType: String] in [[:], [.api: "https://git.example.com/demo-api.git", .admin: "https://git.example.com/demo-admin-api.git"], [.api: "https://git.example.com/demo-api.git", .admin: "https://git.example.com/demo-admin-api.git", extra: "https://git.example.com/demo-agent-api.git"]] {
+      let result = ImportParser.parseWebResources(raw, projectName: "Demo", scope: .jenkins, repositoryIdentity: identity)
+      let server = try XCTUnwrap(result.draft.servers.first)
+      XCTAssertEqual(server.baseURL, "http://ci.example.com:8082")
+      XCTAssertEqual(server.viewURL, "http://ci.example.com:8082/view/demo/")
+      XCTAssertEqual(server.username, "admin")
+      XCTAssertEqual(server.password, "example#P=Q&,R@7#")
+      XCTAssertEqual(server.importedJobs.map(\.name), ["demo-api", "demo-admin-api", "demo-agent-api"])
+      XCTAssertEqual(server.importedJobs.map(\.type), [.api, .admin, extra])
+      XCTAssertTrue(server.importedJobs.allSatisfy { !$0.branchEnabled && !$0.preserveBranchWhenMissing })
+      XCTAssertFalse(result.warnings.joined().contains(server.password))
+      var draft = ProjectDraft()
+      draft.repositoryNames = identity
+      _ = ImportParser.appendWebResources(result, to: &draft, scope: .jenkins)
+      XCTAssertEqual(draft.servers.first?.importedJobs.map(\.type), [.api, .admin, extra])
+    }
+  }
+
   func testPositionalJobAndOriginBranch() throws {
     let r = ImportParser.parse("""
     #Jenkins
