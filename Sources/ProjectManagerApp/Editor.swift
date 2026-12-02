@@ -37,6 +37,61 @@
     }
   }
 
+  /// Lightweight presentation first, editable data second. Failure never opens
+  /// an empty editable draft that might accidentally overwrite saved resources.
+  @MainActor struct ProjectEditorLoader: View {
+    let session: EditorSession
+    let m: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: ProjectDraft?
+    @State private var failure: String?
+    @State private var retry = UUID()
+    init(session: EditorSession, m: AppModel) {
+      self.session = session; self.m = m
+      _draft = State(initialValue: session.draft)
+    }
+    var body: some View {
+      Group {
+        if let draft {
+          ProjectEditor(session: session, m: m, initialDraft: draft)
+        } else {
+          VStack(spacing: 0) {
+            HStack {
+              VStack(alignment: .leading, spacing: 4) {
+                Text("编辑项目").font(.title2.weight(.semibold))
+                Text(session.projectName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+              }
+              Spacer()
+              WorkspaceCloseButton { dismiss() }
+            }.padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.group)
+            Divider()
+            VStack(spacing: 12) {
+              if let failure {
+                Text("无法加载项目配置").font(.headline)
+                Text(failure).font(.callout).foregroundStyle(.secondary)
+                Button("重新加载") { retry = UUID() }.workspaceSecondaryAction()
+              } else {
+                ProgressView("正在读取项目配置…").controlSize(.regular)
+              }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+          }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+      }.task(id: retry) {
+        guard draft == nil, let id = session.projectID else { return }
+        failure = nil
+        do {
+          guard let store = m.store else { throw PMError("数据库未初始化") }
+          let fresh = try await store.draft(projectID: id)
+          guard !Task.isCancelled else { return }
+          draft = fresh
+        } catch {
+          guard !Task.isCancelled else { return }
+          failure = error.localizedDescription
+        }
+      }
+    }
+  }
+
   @MainActor struct ProjectEditor: View {
     let session: EditorSession
     // The editor owns its draft; dashboard publications need not invalidate it.
@@ -67,10 +122,10 @@
     @State private var databaseEnvironment = "TEST"
     @State private var databasePreview: ImportResult?
     @State private var databaseImportedIDs: Set<UUID> = []
-    init(session: EditorSession, m: AppModel) {
+    init(session: EditorSession, m: AppModel, initialDraft: ProjectDraft) {
       self.session = session
       self.m = m
-      _draft = State(initialValue: session.draft)
+      _draft = State(initialValue: initialDraft)
       _projectID = State(initialValue: session.projectID)
       _clone = State(initialValue: session.projectID == nil)
     }
@@ -1033,6 +1088,7 @@
   @MainActor struct ProjectDetail: View {
     let projectID: Int64
     @EnvironmentObject var m: AppModel
+    @EnvironmentObject var cloneHistory: CloneLogState
     @Environment(\.dismiss) var dismiss
     @State private var snapshot: ProjectDetailSnapshot?
     @State private var loadedRevision: UUID?
@@ -1065,7 +1121,7 @@
     var body: some View {
       VStack(spacing: 0) {
         HStack {
-          Text(p?.name ?? "项目详情").font(.title2.weight(.semibold))
+          Text(p?.name ?? m.projectsByID[projectID]?.name ?? "项目详情").font(.title2.weight(.semibold))
           if let p, p.repositories.isEmpty { CLIOpenButton(project: p) }
           Spacer()
           if let p { ConfigurationExportMenu(project: p) }
@@ -1114,7 +1170,7 @@
                     }.workspaceContentSurface()
                   }
                 }
-                if let l = m.cloneLogs[projectID], !l.isEmpty {
+                if let l = cloneHistory.logs[projectID], !l.isEmpty {
                   Text("Clone 输出").font(.headline)
                   Text(l).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                 }
