@@ -423,6 +423,7 @@ public enum ImportParser {
           let exact = RepoType.matching(name: job.name, in: draft.repositoryIdentity)
           // Preserve independent named Jobs unless an exact Git identity exists.
           if let exact { job.type = exact }
+          else if job.type.map({ draft.repositoryIdentity[$0] != nil }) == true { /* Keep batch alias mapping. */ }
           else if job.type?.repositoryName == nil {
             job.type = RepoType.jobSlot(name: job.name, git: draft.repositoryIdentity)
               ?? job.name.split(separator: "/").last.flatMap { RepoType.named(String($0)) }
@@ -430,9 +431,14 @@ public enum ImportParser {
           if job.type == nil { warnings.append("Jenkins Job 无法唯一匹配仓库，请手动选择") }
         }
         // An identical staged Job may be refreshed; a different staged Job for the same slot is not silently replaced.
-        if let index = server.importedJobs.firstIndex(where: { $0.name == job.name && $0.type == job.type }) {
+        if let index = server.importedJobs.firstIndex(where: { $0.name == job.name }) {
           var updated = job
-          if job.preserveBranchWhenMissing { updated = server.importedJobs[index] }
+          if job.preserveBranchWhenMissing {
+            let previous = server.importedJobs[index]
+            updated.branchEnabled = previous.branchEnabled
+            updated.branchParameter = previous.branchParameter
+            updated.branchPrefix = previous.branchPrefix
+          }
           server.importedJobs[index] = updated
           continue
         }
@@ -1069,13 +1075,29 @@ public enum ImportParser {
         }
       }
     }
+    // Match aliases only after exact matches, without creating extra dashboard
+    // rows for an existing repository. The remote Job name stays unchanged.
+    var claimed = Set(jobNames.compactMap { RepoType.matching(name: $0, in: jobGit) })
+    var aliasSlots: [String: RepoType] = [:]
+    for name in Set(jobNames).sorted() where RepoType.matching(name: name, in: jobGit) == nil {
+      let last = name.split(separator: "/").last.map(String.init) ?? name
+      let matches = jobGit.keys.filter { slot in
+        guard !claimed.contains(slot), let repo = RepoType.name(from: jobGit[slot] ?? "") else { return false }
+        return repo.hasSuffix("-admin-api") && String(repo.dropLast("-admin-api".count)) + "-api" == last
+          || repo.hasSuffix("-super-admin-api") && String(repo.dropLast("-super-admin-api".count)) + "-admin-api" == last
+      }
+      if matches.count == 1, let slot = matches.first {
+        aliasSlots[name] = slot
+        claimed.insert(slot)
+      }
+    }
     for i in d.servers.indices {
       for j in d.servers[i].importedJobs.indices {
         let name = d.servers[i].importedJobs[j].name
         // A Job can exist without a matching Git repository. Give it its own
         // named slot rather than guessing among several configured repositories.
         let independent = name.split(separator: "/").last.flatMap { RepoType.named(String($0)) }
-        d.servers[i].importedJobs[j].type = standaloneSlots[name] ?? RepoType.jobSlot(name: name, git: jobGit) ?? independent
+        d.servers[i].importedJobs[j].type = aliasSlots[name] ?? standaloneSlots[name] ?? RepoType.jobSlot(name: name, git: jobGit) ?? independent
         if d.servers[i].importedJobs[j].type == nil { warnings.append("Jenkins Job 无法唯一匹配仓库，请在预览中选择") }
       }
     }
