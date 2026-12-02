@@ -274,6 +274,16 @@ public actor ProjectStore {
       e.allowHTTP = r.n("allow_http") == 1
       e.browser = r.s("browser")
       e.login = try readLogin("server_id", r.n("id"))
+      e.importedJobs = try bindings(projectID: projectID).filter { $0.serverID == r.n("id") }.map { binding in
+        var job = ImportedJenkinsJob()
+        job.name = binding.name
+        job.type = binding.type
+        job.branchEnabled = binding.branchEnabled
+        job.branchParameter = binding.branchParameter
+        job.branchPrefix = binding.branchPrefix
+        job.preserveBranchWhenMissing = false
+        return job
+      }
       return e
     }
     d.resources = try db.rows(
@@ -602,6 +612,13 @@ public actor ProjectStore {
             let params = (previous?.parameters ?? []).filter { !enabled || $0.name != parameter }
             if let p = previous, p.type == type, p.branchEnabled == enabled,
               p.branchParameter == parameter, p.branchPrefix == prefix { continue }
+            // Rebind the same remote identity without deleting its history.
+            if let p = previous, p.type != type {
+              guard try db.rows("SELECT id FROM jenkins_build_record WHERE job_id=? AND is_active=1 LIMIT 1", [.integer(p.id)]).isEmpty else {
+                throw PMError("该 Jenkins Job 正在构建，结束后再调整仓库绑定")
+              }
+              try db.run("UPDATE jenkins_job SET retired=1 WHERE id=?", [.integer(p.id)])
+            }
             try saveBindingInTransaction(projectID: id, serverID: sid, type: type, name: j.name,
               branchEnabled: enabled, branchParameter: parameter, parameters: params,
               timeouts: previous?.timeouts ?? [:], branchPrefix: prefix)
