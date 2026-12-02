@@ -16,7 +16,11 @@ public enum ProjectCardLayout {
   public static let rowHeight: Double = 32
   public static let rowSpacing: Double = 8
   public static let headerHeight: Double = 32
-  public static var buildHeight: Double { headerHeight + rowSpacing + 2 * rowHeight + rowSpacing }
+  public static var buildHeight: Double { buildHeight(rows: 2) }
+  public static func buildHeight(rows: Int) -> Double {
+    let count = Double(max(2, rows))
+    return headerHeight + count * rowHeight + count * rowSpacing
+  }
 }
 
 public enum ProjectDashboardState: Equatable, Sendable {
@@ -30,15 +34,67 @@ public enum ProjectDashboardState: Equatable, Sendable {
   }
 }
 
-public enum RepoType: String, CaseIterable, Sendable, Identifiable {
-  case api = "API"
-  case admin = "ADMIN_API"
+/// A repository slot, not a fixed repository category. Legacy keys remain valid
+/// for existing local bindings and build history. Extra slots are derived from
+/// repository names at runtime; new repositories never require a code change.
+public struct RepoType: RawRepresentable, Hashable, Sendable, Identifiable, CaseIterable {
+  public let rawValue: String
+  private init(key: String) { rawValue = key }
+  public static let api = Self(key: "API")
+  public static let admin = Self(key: "ADMIN_API")
+  public static let allCases: [Self] = [.api, .admin]
+  public init?(rawValue: String) {
+    if rawValue == "API" || rawValue == "ADMIN_API" { self.rawValue = rawValue; return }
+    let parts = rawValue.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+    guard parts.count == 2, let slot = Self.named(String(parts[1])), slot.rawValue == rawValue else { return nil }
+    self = slot
+  }
   public var id: String { rawValue }
-  public var title: String { self == .api ? "API" : "Admin API" }
-  public var suffix: String { self == .api ? "-api" : "-admin-api" }
+  public var repositoryName: String? {
+    rawValue.split(separator: ":", maxSplits: 1).dropFirst().first.map(String.init)
+  }
+  public var category: Self { rawValue == "ADMIN_API" || rawValue.hasPrefix("ADMIN_API:") ? .admin : .api }
+  public var title: String { repositoryName ?? (category == .api ? "API" : "Admin API") }
+  public var suffix: String { category == .api ? "-api" : "-admin-api" }
   public static func match(_ name: String) -> Self? {
     let lower = name.lowercased()
     return lower.hasSuffix("-admin-api") ? .admin : lower.hasSuffix("-api") ? .api : nil
+  }
+  public static func named(_ name: String) -> Self? {
+    guard let category = match(name), !name.contains("/"), !name.contains("\\"), !name.contains(":"),
+      !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+      !name.contains(where: { $0.isWhitespace }) else { return nil }
+    return Self(key: category.rawValue + ":" + name)
+  }
+  public static func name(from address: String) -> String? {
+    let value = address.trimmingCharacters(in: .whitespacesAndNewlines)
+    let path = value.contains("://") ? URLComponents(string: value)?.path ?? "" : value
+    guard var name = path.split(separator: "/").last.map(String.init) else { return nil }
+    if !value.contains("://"), let colon = name.lastIndex(of: ":") {
+      name = String(name[name.index(after: colon)...])
+    }
+    if name.lowercased().hasSuffix(".git") { name.removeLast(4) }
+    return named(name) == nil ? nil : name
+  }
+  public static func ordered<S: Sequence>(_ values: S) -> [Self] where S.Element == Self {
+    Array(Set(values)).sorted { lhs, rhs in
+      if lhs.category != rhs.category { return lhs.category == .api }
+      if (lhs.repositoryName == nil) != (rhs.repositoryName == nil) { return lhs.repositoryName == nil }
+      return lhs.rawValue < rhs.rawValue
+    }
+  }
+  public static func matching(name: String, in git: [Self: String]) -> Self? {
+    let last = name.split(separator: "/").last.map(String.init) ?? name
+    let matches = git.keys.filter { $0.repositoryName == last || Self.name(from: git[$0] ?? "") == last }
+    return matches.count == 1 ? matches.first : nil
+  }
+  public static func jobSlot(name: String, git: [Self: String]) -> Self? {
+    let last = name.split(separator: "/").last.map(String.init) ?? name
+    guard let category = match(last) else { return nil }
+    if let exact = matching(name: last, in: git) { return exact }
+    let candidates = git.keys.filter { $0.category == category }
+    // Do not guess which of several repositories a nonmatching Job belongs to.
+    return candidates.count > 1 ? nil : (candidates.first ?? category)
   }
 }
 public struct Repository: Identifiable, Sendable, Equatable {
@@ -48,6 +104,7 @@ public struct Repository: Identifiable, Sendable, Equatable {
   public let path: String
   public let manualPath: String
   public var effectivePath: String { manualPath.isEmpty ? path : manualPath }
+  public var displayName: String { RepoType.name(from: gitURL) ?? RepoType.name(from: effectivePath) ?? type.title }
   public let status: String
   public let error: String
 }
@@ -190,6 +247,29 @@ public struct ProjectDraft: Sendable {
   public var git: [RepoType: String] = [:]
   /// Explicitly selected absolute working-tree roots, independent of the scan root.
   public var manualGitPaths: [RepoType: String] = [:]
+  /// Names of scanned repositories with or without a configured remote.
+  /// This is local editor context, not part of portable configuration.
+  public var repositoryNames: [RepoType: String] = [:]
+  public var repositoryIdentity: [RepoType: String] {
+    repositoryNames.merging(git.filter { !$0.value.isEmpty }) { _, remote in remote }
+  }
+  public var repositoryTypes: [RepoType] { RepoType.ordered(RepoType.allCases + Array(git.keys) + Array(manualGitPaths.keys) + Array(repositoryNames.keys)) }
+  public func repositoryTitle(_ slot: RepoType) -> String {
+    RepoType.name(from: git[slot] ?? "") ?? RepoType.name(from: manualGitPaths[slot] ?? "") ?? repositoryNames[slot] ?? slot.title
+  }
+  /// A single URL identifies one configured repository. Same-name different
+  /// remotes require manual resolution rather than silently overwriting a slot.
+  @discardableResult public mutating func addGitURL(_ address: String, preserving previous: [RepoType: String] = [:]) -> Bool {
+    let value = address.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard ConfigurationExport.remoteGitURL(value), let name = RepoType.name(from: value),
+      let category = RepoType.match(name), let named = RepoType.named(name),
+      !git.values.contains(value), RepoType.matching(name: name, in: git.filter { !$0.value.isEmpty }) == nil else { return false }
+    let saved = RepoType.matching(name: name, in: previous)
+    let slot = saved ?? ((git[category]?.isEmpty != false && previous[category] == nil && manualGitPaths[category] == nil) ? category : named)
+    guard git[slot]?.isEmpty != false else { return false }
+    git[slot] = value
+    return true
+  }
   public var endpoints: [Endpoint] = []
   public var databases: [DBResource] = []
   public var servers: [Server] = []

@@ -127,6 +127,7 @@ final class SmartImportTests: XCTestCase {
       #git地址
       https://git.example.com/demo-api.git
       https://git.example.com/other-api.git
+      https://git.example.com/other-api.git
       #mysql
       192.0.2.11:3306
       user: root
@@ -135,6 +136,8 @@ final class SmartImportTests: XCTestCase {
     XCTAssertEqual(r.draft.databases.count, 1)
     guard r.draft.databases.count == 1 else { return }
     XCTAssertEqual(r.draft.git[.api], "https://git.example.com/demo-api.git")
+    XCTAssertEqual(r.draft.git.count, 2)
+    XCTAssertEqual(r.draft.git[RepoType.named("other-api")!], "https://git.example.com/other-api.git")
     XCTAssertTrue(r.warnings.contains { $0.contains("第 1 行") })
     XCTAssertTrue(r.warnings.contains { $0.contains("重复仓库") })
     XCTAssertFalse(r.warnings.joined().contains("private#secret"))

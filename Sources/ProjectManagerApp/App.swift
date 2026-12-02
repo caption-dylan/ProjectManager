@@ -214,7 +214,7 @@
         }
         if clone {
           let current = try await store.projects()
-          for t in RepoType.allCases where !(d.git[t] ?? "").isEmpty {
+          for t in RepoType.ordered(d.git.keys) where !(d.git[t] ?? "").isEmpty {
             if let p = current.first(where: { $0.id == pid }),
               let r = p.repositories.first(where: { $0.type == t }),
               r.manualPath.isEmpty, ["NOT_CLONED", "FAILURE", "MISSING"].contains(r.status) {
@@ -245,7 +245,7 @@
         if section == .git, clone {
           // Dashboard projects may intentionally be stale during editing.
           let current = try await store.projects()
-          for t in RepoType.allCases where !(d.git[t] ?? "").isEmpty {
+          for t in RepoType.ordered(d.git.keys) where !(d.git[t] ?? "").isEmpty {
             if let p = current.first(where: { $0.id == pid }),
                let r = p.repositories.first(where: { $0.type == t }),
                r.manualPath.isEmpty, ["NOT_CLONED", "FAILURE", "MISSING"].contains(r.status) {

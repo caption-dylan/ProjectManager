@@ -91,38 +91,62 @@ public actor ProjectStore {
             "INSERT INTO project(name,folder_name,root_path_snapshot,relative_path,source_type,directory_state) VALUES(?,?,?,?,'SCANNED','PRESENT')",
             [.text(p.folder), .text(p.folder), .text(root.path), .text(p.folder)])
         }
-        for (type, paths) in p.paths {
-          let old = try db.rows(
-            "SELECT * FROM project_repository WHERE project_id=? AND type=?",
-            [.integer(pid), .text(type.rawValue)]
-          ).first
-          if old?.s("clone_status") == "CLONING" { continue }
-          if let manual = old?.s("manual_path"), !manual.isEmpty {
-            if ProjectPaths.manualRepositoryStatus(manual) == "SUCCESS" {
-              try fillMissingGitURL(projectID: pid, type: type, directory: URL(fileURLWithPath: manual, isDirectory: true))
+        // A project can contain any number of backend working trees. Match
+        // existing slots first by path or remote repository name; never assign
+        // two directories to the same slot, or overwrite an unrelated remote.
+        let existing = try db.rows("SELECT * FROM project_repository WHERE project_id=? ORDER BY id", [.integer(pid)])
+        for (category, paths) in p.paths {
+          let previous = existing.filter { RepoType(rawValue: $0.s("type"))?.category == category }
+          let primary = previous.first { $0.s("type") == category.rawValue }
+          var assigned = Set<RepoType>()
+          let ordered = paths.sorted { a, b in
+            let canonical = p.folder + "/" + p.folder + category.suffix
+            if (a == canonical) != (b == canonical) { return a == canonical }
+            return a < b
+          }
+          for path in ordered {
+            let u = try ProjectPaths.inside(root: root, relative: path)
+            let name = u.lastPathComponent
+            guard let named = RepoType.named(name) else { continue }
+            let byPath = previous.first { $0.s("relative_path") == path }
+            let byName = previous.filter {
+              RepoType(rawValue: $0.s("type"))?.repositoryName == name
+                || RepoType.name(from: $0.s("git_url")) == name
+                || RepoType.name(from: $0.s("manual_path")) == name
             }
-            continue
-          }
-          let chosen =
-            paths.count == 1 ? paths.first : paths.first(where: { $0 == old?.s("relative_path") })
-          let status: String
-          if let chosen {
-            let u = try ProjectPaths.inside(root: root, relative: chosen)
-            status =
-              FileManager.default.fileExists(atPath: u.appendingPathComponent(".git").path)
-              ? "SUCCESS" : "NOT_GIT"
-          } else {
-            status = "CONFLICT"
-            try db.run("UPDATE project SET directory_state='CONFLICT' WHERE id=?", [.integer(pid)])
-          }
-          try db.run(
-            "INSERT INTO project_repository(project_id,type,relative_path,clone_status) VALUES(?,?,?,?) ON CONFLICT(project_id,type) DO UPDATE SET relative_path=excluded.relative_path,clone_status=excluded.clone_status,update_time=CURRENT_TIMESTAMP",
-            [
-              .integer(pid), .text(type.rawValue), chosen.map(SQLValue.text) ?? .null,
-              .text(status),
-            ])
-          if status == "SUCCESS", let chosen {
-            try fillMissingGitURL(projectID: pid, type: type, directory: ProjectPaths.inside(root: root, relative: chosen))
+            var old = byPath ?? (byName.count == 1 ? byName.first : nil)
+            if old == nil, !previous.isEmpty,
+              let origin = ProjectPaths.originURL(at: u) {
+              let same = previous.filter { $0.s("git_url") == origin }
+              if same.count == 1 { old = same.first }
+            }
+            if let candidate = old, let slot = RepoType(rawValue: candidate.s("type")), assigned.contains(slot) { old = nil }
+            let type: RepoType
+            if let old, let saved = RepoType(rawValue: old.s("type")) {
+              type = saved
+            } else if !assigned.contains(category),
+              primary == nil || (primary?.s("relative_path").isEmpty == true
+                && primary?.s("manual_path").isEmpty == true && primary?.s("clone_status") != "CLONING"
+                && (primary?.s("git_url").isEmpty == true || (previous.count == 1 && paths.count == 1))) {
+              type = category
+              old = primary
+            } else {
+              type = named
+              old = previous.first { $0.s("type") == type.rawValue }
+            }
+            guard assigned.insert(type).inserted else { continue }
+            if old?.s("clone_status") == "CLONING" { continue }
+            if let manual = old?.s("manual_path"), !manual.isEmpty {
+              if ProjectPaths.manualRepositoryStatus(manual) == "SUCCESS" {
+                try fillMissingGitURL(projectID: pid, type: type, directory: URL(fileURLWithPath: manual, isDirectory: true))
+              }
+              continue
+            }
+            let status = FileManager.default.fileExists(atPath: u.appendingPathComponent(".git").path) ? "SUCCESS" : "NOT_GIT"
+            try db.run(
+              "INSERT INTO project_repository(project_id,type,relative_path,clone_status) VALUES(?,?,?,?) ON CONFLICT(project_id,type) DO UPDATE SET relative_path=excluded.relative_path,clone_status=excluded.clone_status,update_time=CURRENT_TIMESTAMP",
+              [.integer(pid), .text(type.rawValue), .text(path), .text(status)])
+            if status == "SUCCESS" { try fillMissingGitURL(projectID: pid, type: type, directory: u) }
           }
         }
       }
@@ -140,7 +164,8 @@ public actor ProjectStore {
   public func chooseRepository(projectID: Int64, type: RepoType, relative: String) throws {
     guard let p = try projects().first(where: { $0.id == projectID }),
       relative.hasPrefix(p.folder + "/"), relative.split(separator: "/").count == 2,
-      RepoType.match(URL(fileURLWithPath: relative).lastPathComponent) == type,
+      RepoType.match(URL(fileURLWithPath: relative).lastPathComponent) == type.category,
+      !p.repositories.contains(where: { $0.type != type && $0.path == relative }),
       let repository = p.repositories.first(where: { $0.type == type }),
       repository.manualPath.isEmpty, repository.status != "CLONING"
     else { throw PMError("候选目录无效") }
@@ -180,6 +205,7 @@ public actor ProjectStore {
     d.folder = p.folder
     d.remark = p.remark
     for r in p.repositories {
+      d.repositoryNames[r.type] = r.displayName
       if !r.gitURL.isEmpty { d.git[r.type] = r.gitURL }
       if !r.manualPath.isEmpty { d.manualGitPaths[r.type] = r.manualPath }
     }
@@ -300,9 +326,27 @@ public actor ProjectStore {
       for row in preview.rows {
         let project = file.projects[row.id]
         var draft = project.draft()
+        var slotMap: [RepoType: RepoType] = [:]
         if let id = row.existingID {
           let previous = try self.draft(projectID: id)
           draft.folder = previous.folder; draft.manualGitPaths = previous.manualGitPaths
+          draft.repositoryNames = previous.repositoryNames
+          // Match existing repositories by remote/name before accepting a portable
+          // slot key. A different import order must not swap local paths or jobs.
+          let incoming = draft.git
+          var used = Set<RepoType>()
+          for type in RepoType.ordered(incoming.keys) {
+            guard let url = incoming[type] else { continue }
+            let exact = previous.git.filter { $0.value == url }.map(\.key)
+            let target = exact.count == 1 ? exact.first : RepoType.name(from: url).flatMap { RepoType.matching(name: $0, in: previous.repositoryIdentity) }
+            if let target, used.insert(target).inserted { slotMap[type] = target }
+          }
+          for type in RepoType.ordered(incoming.keys) where slotMap[type] == nil {
+            if used.insert(type).inserted { slotMap[type] = type; continue }
+            guard let url = incoming[type], let name = RepoType.name(from: url), let named = RepoType.named(name), used.insert(named).inserted else { throw PMError("Git 仓库标识冲突，请核对导入配置") }
+            slotMap[type] = named
+          }
+          draft.git = Dictionary(uniqueKeysWithValues: incoming.map { (slotMap[$0.key] ?? $0.key, $0.value) })
           // Local-only repository references were intentionally excluded by export.
           for (type, url) in previous.git where draft.git[type] == nil && ConfigurationImport.gitKey(url) == nil { draft.git[type] = url }
         } else {
@@ -318,13 +362,18 @@ public actor ProjectStore {
           // Retire obsolete jobs without deleting their historical/active records.
           try db.run("UPDATE jenkins_job SET retired=1 WHERE server_id IN (SELECT id FROM jenkins_server WHERE project_id=?)", [.integer(id)])
           let servers = try self.servers(projectID: id)
+          let importedSlots = project.jenkins.flatMap(\.jobs).compactMap { job -> RepoType? in
+            guard let type = RepoType(rawValue: job.type) else { return nil }
+            return slotMap[type] ?? type
+          }
+          guard Set(importedSlots).count == importedSlots.count else { throw PMError("导入 Jenkins Job 仓库标识冲突，请核对配置") }
           for service in project.jenkins {
             let root = try ImportParser.canonicalRoot(service.baseURL)
             guard let sid = servers.first(where: { $0.1.baseURL == root })?.0 else { throw PMError("导入 Jenkins 服务失败") }
             var names = Set<String>()
             for job in service.jobs {
               guard let type = RepoType(rawValue: job.type), names.insert(job.name).inserted else { throw PMError("导入 Jenkins Job 无效或重复") }
-              try saveBindingInTransaction(projectID: id, serverID: sid, type: type, name: job.name,
+              try saveBindingInTransaction(projectID: id, serverID: sid, type: slotMap[type] ?? type, name: job.name,
                 branchEnabled: job.branchEnabled, branchParameter: job.branchParameter, parameters: job.parameters,
                 timeouts: job.timeouts, branchPrefix: job.branchPrefix)
             }
@@ -398,13 +447,19 @@ public actor ProjectStore {
     let a: [SQLValue] = [.integer(id)]
     let scopedArgs = a + (configurationScope.flatMap { $0 == .all ? nil : SQLValue.text($0.rawValue) }.map { [$0] } ?? [])
     if includes(.git) {
+      let oldRepos = try db.rows("SELECT * FROM project_repository WHERE project_id=?", a)
+      let remotes = d.git.values.filter { !$0.isEmpty }
+      guard Set(remotes).count == remotes.count else { throw PMError("Git 地址重复，请核对") }
+      for old in oldRepos where old.s("clone_status") == "CLONING" {
+        guard let type = RepoType(rawValue: old.s("type")), d.git[type] == old.s("git_url") else { throw PMError("正在拉取代码，暂不能修改 Git 地址") }
+      }
       try db.run(
         "UPDATE project_repository SET git_url=NULL,update_time=CURRENT_TIMESTAMP WHERE project_id=?",
         a)
       // Manual bindings are only edited by a Git/full save, not by other sections.
-      let oldRepos = try db.rows("SELECT * FROM project_repository WHERE project_id=?", a)
       var paths: [RepoType: String] = [:]
-      for t in RepoType.allCases {
+      let slots = RepoType.ordered(d.repositoryTypes + oldRepos.compactMap { RepoType(rawValue: $0.s("type")) })
+      for t in slots {
         let old = oldRepos.first { $0.s("type") == t.rawValue }
         let previous = old?.s("manual_path") ?? ""
         let requested = d.manualGitPaths[t] ?? ""
@@ -419,12 +474,15 @@ public actor ProjectStore {
           try db.run("INSERT INTO project_repository(project_id,type,manual_path,clone_status) VALUES(?,?,?,'SUCCESS') ON CONFLICT(project_id,type) DO UPDATE SET manual_path=excluded.manual_path,clone_status='SUCCESS',clone_error=NULL,update_time=CURRENT_TIMESTAMP", [.integer(id), .text(t.rawValue), .text(path)])
         }
       }
-      guard Set(paths.values).count == paths.count else { throw PMError("API 与 Admin API 不能绑定同一本地目录") }
+      guard Set(paths.values).count == paths.count else { throw PMError("多个仓库不能绑定同一本地目录") }
       for (t, v) in d.git where !v.isEmpty {
         try db.run(
           "INSERT INTO project_repository(project_id,type,git_url) VALUES(?,?,?) ON CONFLICT(project_id,type) DO UPDATE SET git_url=excluded.git_url,update_time=CURRENT_TIMESTAMP",
           [.integer(id), .text(t.rawValue), .text(v)])
       }
+      // Removing a configuration does not remove files or build history. Local
+      // paths remain discoverable; purely empty extra slots can be cleaned up.
+      try db.run("DELETE FROM project_repository WHERE project_id=? AND type NOT IN ('API','ADMIN_API') AND COALESCE(git_url,'')='' AND COALESCE(relative_path,'')='' AND manual_path='' AND clone_status!='CLONING'", a)
     }
     if includes(.endpoints) || includes(.xxlJob) {
       // Preserve endpoint identity (and login overrides) for unchanged environment/type/URL.
@@ -568,8 +626,11 @@ public actor ProjectStore {
     else {
       throw PMError("项目根目录不存在")
     }
-    let relative = p.folder + "/" + p.folder + type.suffix
+    let folderName = RepoType.name(from: r.gitURL) ?? type.repositoryName ?? (p.folder + type.suffix)
+    try ProjectPaths.validateName(folderName)
+    let relative = r.path.isEmpty ? p.folder + "/" + folderName : r.path
     let target = try ProjectPaths.inside(root: URL(fileURLWithPath: root), relative: relative)
+    guard !p.repositories.contains(where: { $0.id != r.id && ($0.path == relative || $0.manualPath == target.path) }) else { throw PMError("目标目录已被其他仓库绑定") }
     guard !FileManager.default.fileExists(atPath: target.path) else {
       throw PMError("目标目录已存在，不覆盖现有文件")
     }

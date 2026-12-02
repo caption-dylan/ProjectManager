@@ -47,6 +47,7 @@
     @State private var projectID: Int64?
     @State private var scopedSave = EditorScopedSaveState()
     @State private var raw = ""
+    @State private var newGitAddress = ""
     @State private var warnings: [String] = []
     @State private var section = "general"
     @State private var clone = false
@@ -271,7 +272,7 @@
     private var menuItems: [WorkspaceMenuItem] {
       var items: [WorkspaceMenuItem] = [
         .init(id: "general", title: "基本信息", symbol: "folder"),
-        .init(id: "git", title: "Git 仓库", symbol: "chevron.left.forwardslash.chevron.right", count: RepoType.allCases.filter { !(draft.git[$0] ?? "").isEmpty || !(draft.manualGitPaths[$0] ?? "").isEmpty }.count),
+        .init(id: "git", title: "Git 仓库", symbol: "chevron.left.forwardslash.chevron.right", count: draft.repositoryTypes.filter { !(draft.git[$0] ?? "").isEmpty || !(draft.manualGitPaths[$0] ?? "").isEmpty || draft.repositoryNames[$0] != nil }.count),
         .init(id: "databases", title: "数据库", symbol: "externaldrive", count: draft.databases.count),
         .init(id: "jenkins", title: "Jenkins", symbol: "hammer", count: draft.servers.count),
         .init(id: "xxlJob", title: "XXL-Job", symbol: "clock", count: draft.endpoints.filter(\.isXXLJob).count),
@@ -345,9 +346,19 @@
 
     private var gitSection: some View {
             EditorGroup {
-              ForEach(RepoType.allCases) { t in
-                EditorTextField(
-                  t.title, text: Binding(get: { draft.git[t] ?? "" }, set: { draft.git[t] = $0 }))
+              ForEach(draft.repositoryTypes) { t in
+                HStack(alignment: .center, spacing: 8) {
+                  EditorTextField(t.title, text: Binding(get: { draft.git[t] ?? "" }, set: { draft.git[t] = $0 }))
+                  if t.repositoryName != nil {
+                    Button {
+                      draft.git.removeValue(forKey: t)
+                      draft.manualGitPaths.removeValue(forKey: t)
+                      draft.repositoryNames.removeValue(forKey: t)
+                    } label: { Image(systemName: "minus.circle").workspaceIconGlyph() }
+                      .workspaceIconAction().workspaceTooltip("移除 Git 配置（不会删除本地文件）")
+                      .accessibilityLabel("移除 " + t.title)
+                  }
+                }
                 VStack(alignment: .leading, spacing: 6) {
                   HStack {
                     Text("本地目录").font(.subheadline.weight(.medium))
@@ -368,7 +379,17 @@
                   }
                 }.padding(.bottom, 8)
               }
-              Text("手动绑定优先于自动识别，支持不同名称及根目录之外的 Git 工作区；保存后生效。请确认所选仓库正确，T/M 使用本地仓库已有的 Git remote。")
+              HStack(alignment: .center, spacing: 8) {
+                EditorTextField("新增 Git 地址", text: $newGitAddress)
+                Button("添加") {
+                  if draft.addGitURL(newGitAddress, preserving: draft.repositoryIdentity) {
+                    newGitAddress = ""
+                  } else {
+                    scopedSave.toast = WorkspaceToastMessage(source: .editorSave, title: "无法添加", message: "请填写有效且不重复的 -api Git 地址；同名仓库请先核对。", warning: true)
+                  }
+                }.workspaceSecondaryAction().disabled(newGitAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+              }
+              Text("支持任意数量的 -api 仓库；手动绑定优先于自动识别，支持不同名称及根目录之外的 Git 工作区。移除配置不会删除本地文件。T/M 使用本地仓库已有的 Git remote。")
                 .font(.caption).foregroundStyle(.secondary)
               Toggle("保存后拉取尚未存在的仓库", isOn: $clone).disabled(session.root.isEmpty)
               if session.root.isEmpty { Text("未设置根目录，仍可手动绑定；自动识别和 Clone 暂不可用。").foregroundStyle(.secondary) }
@@ -657,7 +678,7 @@
           .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary) }
           .accessibilityLabel(webImportTitle(scope) + "原文")
         Button("识别并预览") {
-          webPreview = ImportParser.parseWebResources(webRaw, projectName: draft.name, scope: scope, environment: webEnvironment)
+          webPreview = ImportParser.parseWebResources(webRaw, projectName: draft.name, scope: scope, environment: webEnvironment, repositoryIdentity: draft.repositoryIdentity)
         }.workspacePrimaryAction().disabled(webRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         if let result = webPreview { webImportPreview(result, scope: scope) }
       }.workspaceContentSurface()
@@ -805,7 +826,7 @@
                       }
                       Picker("仓库类型", selection: $j.type) {
                         Text("请选择").tag(nil as RepoType?)
-                        ForEach(RepoType.allCases) { Text($0.title).tag(Optional($0)) }
+                        ForEach(draft.repositoryTypes) { Text(draft.repositoryTitle($0)).tag(Optional($0)) }
                       }
                       Toggle("未提供分支时保留已有设置", isOn: $j.preserveBranchWhenMissing)
                       if !j.preserveBranchWhenMissing {
@@ -1066,7 +1087,7 @@
                   ForEach(p.repositories) { r in
                     VStack(alignment: .leading, spacing: 8) {
                       HStack {
-                        Text(r.type.title).font(.headline)
+                        Text(r.displayName).font(.headline)
                         CLIOpenButton(project: p, repository: r)
                         Spacer()
                         Text(statusName(r.status)).foregroundStyle(.secondary)
@@ -1081,7 +1102,7 @@
                       if r.status == "CONFLICT",
                         let c = m.candidates.first(where: { $0.folder == p.folder })
                       {
-                        ForEach(c.paths[r.type] ?? [], id: \.self) { path in
+                        ForEach(c.paths[r.type.category] ?? [], id: \.self) { path in
                           Button("关联 \(path)") { m.choose(p, r.type, path) }
                         }
                       }

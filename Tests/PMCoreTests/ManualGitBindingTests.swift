@@ -39,6 +39,7 @@ final class ManualGitBindingTests: XCTestCase {
     XCTAssertEqual(loaded.manualGitPaths, d.manualGitPaths)
     let imported = ImportParser.parse("#Git\nhttps://git.example.com/new-api.git", preserving: loaded).draft
     XCTAssertEqual(imported.manualGitPaths, d.manualGitPaths)
+    XCTAssertEqual(imported.git[.api], "https://git.example.com/new-api.git")
     try await reopened.save(imported, projectID: id)
     let after = try await reopened.draft(projectID: id)
     XCTAssertEqual(after.manualGitPaths, d.manualGitPaths)
