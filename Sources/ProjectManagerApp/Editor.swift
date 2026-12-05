@@ -333,9 +333,9 @@
 
     private var menuItems: [WorkspaceMenuItem] {
       var items: [WorkspaceMenuItem] = [
-        .init(id: "general", title: "基本信息", symbol: "folder"),
+        .init(id: "general", title: "基本信息", symbol: "info.circle"),
         .init(id: "git", title: "Git 仓库", symbol: "chevron.left.forwardslash.chevron.right", count: draft.repositoryTypes.filter { !(draft.git[$0] ?? "").isEmpty || !(draft.manualGitPaths[$0] ?? "").isEmpty || draft.repositoryNames[$0] != nil }.count),
-        .init(id: "databases", title: "数据库", symbol: "externaldrive", count: draft.databases.count),
+        .init(id: "databases", title: "数据库", symbol: "cylinder", count: draft.databases.count),
         .init(id: "jenkins", title: "Jenkins", symbol: "hammer", count: draft.servers.count),
         .init(id: "xxlJob", title: "XXL-Job", symbol: "clock", count: draft.endpoints.filter(\.isXXLJob).count),
         .init(id: "endpoints", title: "访问地址", symbol: "link", count: draft.endpoints.filter { !$0.isXXLJob }.count),
@@ -547,13 +547,13 @@
 
     private var databasesSection: some View {
             EditorGroup {
-              if draft.databases.isEmpty { WorkspaceEmptySection(title: "尚无数据库", detail: "添加数据库连接、库名及凭据。", symbol: "externaldrive") }
+              if draft.databases.isEmpty { WorkspaceEmptySection(title: "尚无数据库", detail: "添加数据库连接、库名及凭据。", symbol: "cylinder") }
               if showDatabaseImport { databaseImportPanel }
               ForEach($draft.databases) { $d in
                 WorkspaceResourceEditor(
                   title: d.name.isEmpty ? d.type : d.name,
                   subtitle: (d.environment == "PROD" ? "生产 · " : "测试 · ") + d.type + " · " + d.host + ":" + String(d.port),
-                  symbol: "externaldrive",
+                  symbol: "cylinder",
                   initiallyExpanded: draft.databases.first?.id == d.id || d.host.isEmpty || databaseImportedIDs.contains(d.id),
                   removeTitle: "移除数据库",
                   onRemove: {
@@ -1093,16 +1093,22 @@
     }
   }
   @MainActor struct ProjectDetail: View {
-    let projectID: Int64
+    let session: ProjectDetailSession
+    var projectID: Int64 { session.projectID }
     @EnvironmentObject var m: AppModel
     @EnvironmentObject var cloneHistory: CloneLogState
-    @Environment(\.dismiss) var dismiss
     @State private var snapshot: ProjectDetailSnapshot?
     @State private var loadedRevision: UUID?
     @State private var loadError: String?
     @State private var retryID = UUID()
     @Environment(\.workspaceSize) private var workspaceSize
-    @State private var section = "TEST"
+    @State private var section: String
+    init(session: ProjectDetailSession) {
+      self.session = session
+      _section = State(initialValue: session.section)
+      _snapshot = State(initialValue: session.snapshot)
+      _loadedRevision = State(initialValue: session.revision)
+    }
     @State private var showJobConfiguration = false
     @State private var toast: WorkspaceToastMessage?
     @State private var detailVisible = false
@@ -1131,8 +1137,11 @@
           Text(p?.name ?? m.projectsByID[projectID]?.name ?? "项目详情").font(.title2.weight(.semibold)).lineLimit(1)
           if let p, p.repositories.isEmpty { CLIOpenButton(project: p) }
           Spacer()
-          if let p { ConfigurationExportMenu(project: p) }
-          WorkspaceCloseButton { dismiss() }
+          if let p {
+            ConfigurationExportMenu(project: p)
+            WorkspaceIconButton(symbol: "square.and.pencil", title: "编辑项目") { m.edit(p) }
+          }
+          WorkspaceCloseButton { m.detailTabs.close(projectID) }
         }.padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.group)
           .background(.bar)
         Divider()
@@ -1208,6 +1217,7 @@
         toast = nil
       }
       .onAppear { detailVisible = true }
+      .onChange(of: section) { _, value in session.section = value }
       .onDisappear {
         detailVisible = false
         loginAttempt = UUID()
@@ -1216,13 +1226,9 @@
       .sheet(isPresented: $showJobConfiguration) {
         JobConfigurationSheet(projectID: projectID).environmentObject(m)
       }
-      .alert("操作失败", isPresented: Binding(get: { m.error != nil && m.detail?.projectID == projectID }, set: { if !$0 && m.detail?.projectID == projectID { m.error = nil } })) {
-        Button("确定") { m.error = nil }
-      } message: {
-        Text(m.error ?? "")
-      }
       .task(id: loadKey) {
         let key = loadKey
+        if loadedRevision == key.revision && snapshot != nil && loadError == nil { return }
         snapshot = nil
         loadError = nil
         do {
@@ -1231,6 +1237,8 @@
           guard !Task.isCancelled, key == loadKey else { return }
           snapshot = fresh
           loadedRevision = key.revision
+          session.snapshot = fresh
+          session.revision = key.revision
         } catch {
           guard !Task.isCancelled, key == loadKey else { return }
           loadError = (error as? PMError)?.message ?? "读取项目配置失败，请重新加载。"

@@ -12,7 +12,7 @@ checks = {
     'no redundant selected category heading in detail content': 'menuItems.first' not in pane and '.font(.title3.weight(.semibold))' not in pane,
     'all four detail categories and sidebar selection preserved': all(f'id: "{key}"' in s for key in ['TEST','PROD','REPO','HISTORY']) and 'selection: $section' in pane,
     'right pane starts with actual category content': 'VStack(alignment: .leading, spacing: 20) {\n              if section == "REPO"' in pane and 'BuildHistoryView(projectID: projectID)' in pane and 'environmentResources(d)' in pane,
-    'detail title, export and close remain in header': all(x in s.split('WorkspaceSidebar',1)[0] for x in ['Text(p?.name ?? "项目详情")', 'ConfigurationExportMenu(project: p)', 'WorkspaceCloseButton { dismiss() }']),
+    'detail title, export and close remain in header': all(x in s.split('WorkspaceSidebar',1)[0] for x in ['Text(p?.name ?? "项目详情")', 'ConfigurationExportMenu(project: p)', 'WorkspaceCloseButton { m.detailTabs.close(projectID) }']),
     'section ordering': positions == sorted(positions),
     'Jenkins test only and configured': 'if section == "TEST", !draft.servers.isEmpty {\n        jenkinsSection(draft.servers)' in layout,
     'mutually exclusive environment and type filter': '$0.environment == section && $0.isXXLJob == isXXLJob' in s and 'type == "XXL_JOB"' in (root / 'Sources/PMCore/Models.swift').read_text(),

@@ -25,7 +25,7 @@ checks = {
  'editor save action stays in footer': '保存全部' in footer and 'saveAll()' in footer,
  'help popover closes only itself': '@Binding var presented: Bool' in help and 'WorkspaceCloseButton(title: "关闭示例") { presented = false }' in help and 'presented: $showingImportExamples' in header,
  'settings close moved to header': 'Spacer()' in settings_header and 'WorkspaceCloseButton { dismiss() }' in settings_header and 'WorkspaceCloseButton' not in settings_footer and '修改自动保存' in settings_footer,
- 'detail close remains after export': detail.index('ConfigurationExportMenu') < detail.index('WorkspaceCloseButton { dismiss() }'),
+ 'detail close remains after export': detail.index('ConfigurationExportMenu') < detail.index('WorkspaceCloseButton { m.detailTabs.close(projectID) }'),
  'pending build detail can close': 'WorkspaceCloseButton { dismiss() }' in route,
  'job header guards save but not discovery': 'WorkspaceCloseButton { if !saving { dismiss() } }' in job_header and '.disabled(saving)' in job_header and '.interactiveDismissDisabled(saving)' in job and 'saving = true' in job_save and 'defer { busy = false; saving = false }' in job_save and 'saving = true' not in job.split('func save() {',1)[0],
  'build log header close is presentation only': 'WorkspaceCloseButton { dismiss() }' in log.split('if let message',1)[0],
