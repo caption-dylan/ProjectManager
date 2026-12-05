@@ -1,31 +1,29 @@
 #!/usr/bin/env python3
-"""Static wiring checks only; pointer behavior and native SwiftUI require macOS."""
+"""Regression checks for hover recovery after scrolling; native events require macOS."""
 from pathlib import Path
-root = Path(__file__).resolve().parents[1] / 'Sources/ProjectManagerApp'
-app = (root / 'App.swift').read_text()
-design = (root / 'WorkspaceDesign.swift').read_text()
-build = (root / 'BuildUI.swift').read_text()
-cli = (root / 'CLILaunch.swift').read_text()
-card = app.split('func card(_ p: Project)', 1)[1].split('struct SettingsView', 1)[0]
-surface = design.split('private struct WorkspaceProjectHoverSurface:', 1)[1].split('private struct WorkspaceProjectGlyphHighlight:', 1)[0]
-glyph = design.split('private struct WorkspaceProjectGlyphHighlight:', 1)[1].split('extension View', 1)[0]
+root = Path(__file__).resolve().parents[1] / "Sources/ProjectManagerApp"
+app = (root / "App.swift").read_text()
+design = (root / "WorkspaceDesign.swift").read_text()
+card = app.split("private struct DashboardCard: View, Equatable", 1)[1].split("struct SettingsView:", 1)[0]
+surface = design.split("private struct WorkspaceProjectHoverSurface:", 1)[1].split("extension View", 1)[0]
+fast = design.split("private struct FastIconSurface:", 1)[1].split("private struct Surface:", 1)[0]
+presenter = design.split("private final class WorkspaceTooltipPresenter", 1)[1].split("private struct WorkspaceTooltipModifier", 1)[0]
+tooltip = design.split("private struct WorkspaceTooltipModifier:", 1)[1].split("extension View", 1)[0]
 checks = {
-    'dashboard-only card wiring': app.count('.workspaceProjectHoverSurface(') == 1 and 'archived: p.isArchived' in card and 'padding: WorkspaceDesign.row' in card,
-    'stable layout': '.padding(padding)' in surface and '.frame(maxWidth: .infinity, alignment: .leading)' in surface and all(x not in surface for x in ['.scaleEffect(', '.offset(', '.rotationEffect(', '.rotation3DEffect(', '.id(']),
-    'pointer stored in local state': '@State private var pointer = CGPoint.zero' in surface and '.onContinuousHover(coordinateSpace: .local)' in surface and 'case .active(let location)' in surface and 'pointer = location' in surface and 'AppModel' not in surface,
-    'normalized pointer center': 'pointer.x / size.width' in surface and 'pointer.y / size.height' in surface and surface.count('min(1, max(0,') == 2,
-    'clipped low-opacity glow': 'shape.fill(RadialGradient(' in surface and '0.08 : 0.05' in surface and '.transaction { $0.animation = nil }' in surface,
-    'fixed stroke widths and archived red': 'archived ? .systemRed : .systemBlue' in surface and 'shape.strokeBorder(Color(nsColor: .systemRed), lineWidth: 1.5)' in surface and surface.count('lineWidth: 1.5') == 2 and surface.count('lineWidth: 1)') == 2,
-    'decoration ignores hit testing': surface.count('.allowsHitTesting(false)') == 2 and surface.count('.accessibilityHidden(true)') == 2,
-    'hover animation and fixed shadow': 'hovering ? 0.18 : 0.20' in surface and 'radius: 8, x: 0, y: 3' in surface,
-    'clears stale hover': 'case .ended:' in surface and 'hovering = false' in surface and 'pointer = nil' not in surface and '.onDisappear { hovering = false }' in surface and 'NSApplication.didResignActiveNotification' in surface and 'NSWindow.didResignKeyNotification' in surface,
-    'accessibility motion and transparency': 'reduceMotion ? nil' in surface and 'if !reduceMotion && !reduceTransparency' in surface and 'if !reduceTransparency' in surface and 'guard !reduceMotion' in surface,
-    'icon scope and disabled state': 'static let defaultValue = false' in design and '.environment(\\.workspaceProjectHovered, hovering)' in surface and 'hovering && enabled' in glyph,
-    'semantic colors retained': 'preserveForeground: role == .destructive' in design and 'preserveForeground: !status.isEmpty' in build and '!preserveForeground' in glyph,
-    'build and CLI glyphs included': build.count('.workspaceProjectActionHighlight(') == 3 and cli.count('.workspaceProjectActionHighlight(') == 1,
-    'tooltip unchanged': 'tooltipDelay: Duration = .seconds(2)' in design and '.workspaceTooltip(title)' in design,
+    "card wiring and lazy grid": ".workspaceProjectHoverSurface(" in card and "LazyVGrid" in app and ".workspaceFastControls()" in app,
+    "continuous pointer tracking": "onContinuousHover(coordinateSpace: .local)" in design and "case .active: action(true)" in design and "case .ended: action(false)" in design,
+    "no scroll suppression": "isScrolling" not in design and "lastScrollTime" not in design,
+    "local card state changes only on transition": "if hovering != inside { hovering = inside }" in surface and ".onDisappear { hovering = false }" in surface and ".environment(" not in surface,
+    "fast controls remain animation-free": "if hovered != inside { hovered = inside }" in fast and ".animation(" not in fast and ".scaleEffect(" not in fast,
+    "native menu hover respects enabled state": "let next = enabled && inside" in design,
+    "tooltip re-arms after scroll": ".workspacePointerHover" in tooltip and "self.owner != owner" in presenter and "owner = nil" in presenter,
+    "single timer and delay": "private var pending: Task<Void, Never>?" in presenter and "Task.sleep(for: WorkspaceDesign.tooltipDelay)" in presenter and "tooltipDelay: Duration = .seconds(2)" in design,
+    "wheel and click cancel without consuming input": "[.scrollWheel, .leftMouseDown, .rightMouseDown]" in presenter and "if let self, self.owner != nil { self.cancelAll() }" in presenter and "return event" in presenter,
+    "tooltip title changes re-arm": "cancelAll()\n    request(title, owner: owner)" in presenter,
+    "decoration does not capture clicks": ".allowsHitTesting(false).accessibilityHidden(true)" in surface and "window.ignoresMouseEvents = true" in presenter,
+    "resign and disappear clear stale feedback": "NSApplication.didResignActiveNotification" in surface and "NSWindow.didResignKeyNotification" in surface and ".onDisappear" in tooltip,
 }
 for name, passed in checks.items():
     assert passed, name
-    print('PASS', name)
-print(f'{len(checks)}/{len(checks)} static checks passed')
+    print("PASS", name)
+print(f"{len(checks)}/{len(checks)} static checks passed")
