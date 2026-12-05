@@ -16,6 +16,7 @@ public actor ProjectStore {
     db = try SQLiteConnection(path: file.path)
     // Additive settings for existing V1 databases; preserve user values.
     try db.run("INSERT OR IGNORE INTO app_settings(key,value) VALUES ('default_terminal','TERMINAL'),('default_cli','SHELL'),('custom_cli_command',''),('project_grid_mode','adaptive')")
+    try db.run("CREATE TABLE IF NOT EXISTS project_search_usage (project_id INTEGER PRIMARY KEY REFERENCES project(id) ON DELETE CASCADE, search_count INTEGER NOT NULL DEFAULT 0)")
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
   }
   public func setting(_ key: String) throws -> String {
@@ -25,6 +26,12 @@ public actor ProjectStore {
     try db.run(
       "INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,update_time=CURRENT_TIMESTAMP",
       [.text(key), .text(value)])
+  }
+  public func searchCounts() throws -> [Int64: Int64] {
+    Dictionary(uniqueKeysWithValues: try db.rows("SELECT project_id,search_count FROM project_search_usage").map { ($0.n("project_id"), $0.n("search_count")) })
+  }
+  public func recordSearch(projectID: Int64) throws {
+    try db.run("INSERT INTO project_search_usage(project_id,search_count) SELECT id,1 FROM project WHERE id=? ON CONFLICT(project_id) DO UPDATE SET search_count=search_count+1", [.integer(projectID)])
   }
   public func projects() throws -> [Project] {
     let rows = try db.rows("SELECT * FROM project ORDER BY is_archived ASC,name COLLATE NOCASE,id")

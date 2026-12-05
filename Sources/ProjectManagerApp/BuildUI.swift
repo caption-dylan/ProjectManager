@@ -452,7 +452,7 @@
            canOpen(p) {
           RepositoryShortcutControl(m: m, project: p, tools: tools, available: true).font(.callout)
         }
-        WorkspaceIconButton(symbol: "gearshape", title: "配置 Jenkins Job", action: onConfigure)
+        WorkspaceIconButton(symbol: "slider.horizontal.3", title: "配置 Jenkins Job", action: onConfigure)
       }
     }
     @ViewBuilder private func backendRow(_ row: DashboardBuildRow) -> some View {
@@ -524,7 +524,7 @@
     }
     private func logButton(_ t: RepoType, binding: JenkinsBinding?, record: DashboardBuildRecord?, pending: Bool, enabled: Bool) -> some View {
       Button { openLog(t, binding: binding, record: record, pending: pending) } label: {
-        Image(systemName: "doc.text").workspaceIconGlyph()
+        Image(systemName: "doc.text.magnifyingglass").workspaceIconGlyph()
       }.workspaceIconAction().disabled(!enabled)
         .workspaceTooltip(t.title + " · 构建详情 / 日志").accessibilityLabel(t.title + " 构建详情 / 日志")
     }

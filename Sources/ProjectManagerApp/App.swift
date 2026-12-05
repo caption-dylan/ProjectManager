@@ -40,12 +40,43 @@
     @Published var projects: [Project] = [] {
       didSet {
         projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
-        searchIndex = DashboardSearchIndex(projects)
-        cachedQuery = nil
+        rebuildSearchIndex()
         dashboardRowsCache.removeAll(keepingCapacity: true)
       }
     }
     private(set) var searchIndex = DashboardSearchIndex()
+    let detailTabs = ProjectDetailTabs()
+    private var searchCounts: [Int64: Int64] = [:]
+    private var searchSessionQuery = ""
+    private var countedSearchIDs = Set<Int64>()
+    private func rebuildSearchIndex() {
+      searchIndex = DashboardSearchIndex(projects, searchCounts: searchCounts)
+      cachedQuery = nil
+    }
+    func updateSearchSession(_ query: String) {
+      searchSessionQuery = query
+      if query.isEmpty { countedSearchIDs.removeAll(keepingCapacity: true); return }
+      let matches = filteredProjects(query)
+      if matches.count == 1, let project = matches.first { recordSearchSelection(project.id) }
+    }
+    func recordSearchSelection(_ id: Int64) {
+      guard detail == nil, !searchSessionQuery.isEmpty, let store,
+        filteredProjects(searchSessionQuery).contains(where: { $0.id == id }),
+        countedSearchIDs.insert(id).inserted else { return }
+      Task {
+        do {
+          try await store.recordSearch(projectID: id)
+          guard projectsByID[id] != nil else { return }
+          objectWillChange.send()
+          searchCounts[id, default: 0] += 1
+          rebuildSearchIndex()
+        } catch { self.error = "搜索次数保存失败：" + error.localizedDescription }
+      }
+    }
+    func openDetail(_ p: Project) {
+      recordSearchSelection(p.id)
+      detailTabs.open(p)
+    }
     private var cachedQuery: String?
     private var cachedMatches: [Project] = []
     func filteredProjects(_ query: String) -> [Project] {
@@ -97,7 +128,7 @@
     @Published var candidates: [ScanCandidate] = []
     let cloneHistory = CloneLogState()
     @Published var editing: EditorSession?
-    @Published var detail: ProjectDetailSession?
+    var detail: ProjectDetailSession? { detailTabs.active }
     // Resource-only saves do not change Project equality.
     @Published private(set) var detailRevision = UUID()
     var store: ProjectStore?
@@ -194,6 +225,7 @@
         customCLICommand = try await s.setting("custom_cli_command")
         niceDBCLIPath = try await s.setting("nicedb_cli_path")
         gridMode = ProjectGridMode(rawValue: try await s.setting("project_grid_mode")) ?? .adaptive
+        searchCounts = try await s.searchCounts()
         try await reload()
         if !root.isEmpty { await scan() }
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [
@@ -207,9 +239,7 @@
       let snapshot = try await store.projects()
       if projects != snapshot { projects = snapshot }
       await refreshDirectoryAvailability()
-      if let session = detail, !snapshot.contains(where: { $0.id == session.projectID }) {
-        detail = nil
-      }
+      detailTabs.reconcile(projectsByID)
       detailRevision = UUID()
       try await refreshBuilds()
     }
@@ -279,6 +309,7 @@
     }
     func edit(_ p: Project? = nil) {
       guard store != nil, editing == nil else { return }
+      if let p { recordSearchSelection(p.id) }
       // Present synchronously. An existing project's editable snapshot loads
       // inside the sheet; never wait on the store actor before presenting it.
       editing = EditorSession(projectID: p?.id, draft: p == nil ? ProjectDraft() : nil,
@@ -290,7 +321,7 @@
       guard let store else { throw PMError("数据库未初始化") }
       let pid = try await store.save(d, projectID: id)
       editorNeedsRefresh = true
-      if detail != nil { detailRevision = UUID() }
+      if !detailTabs.items.isEmpty { detailRevision = UUID() }
       do {
         if !root.isEmpty {
           let found = try await store.scan(root: URL(fileURLWithPath: root))
@@ -320,7 +351,7 @@
       guard let store else { throw PMError("数据库未初始化") }
       let pid = try await store.save(d, projectID: id, section: section)
       editorNeedsRefresh = true
-      if detail != nil { detailRevision = UUID() }
+      if !detailTabs.items.isEmpty { detailRevision = UUID() }
       do {
         if (section == .git || id == nil), !root.isEmpty {
           let found = try await store.scan(root: URL(fileURLWithPath: root))
@@ -382,6 +413,7 @@
       Task {
         do {
           try await store?.delete(projectID: p.id)
+          searchCounts.removeValue(forKey: p.id)
           try await reload()
         } catch { self.error = error.localizedDescription }
       }
@@ -479,7 +511,7 @@
       .menuStyle(.borderlessButton)
       .menuIndicator(iconOnly ? .hidden : .visible)
       .fixedSize()
-      .workspaceBorderedControl(iconOnly: iconOnly, showsBorder: project == nil)
+      .workspaceBorderedControl(iconOnly: iconOnly, showsBorder: false)
       .disabled(busy || !enabled)
       .workspaceTooltip(project == nil ? "导出所有项目配置" : "导出当前项目配置")
       .accessibilityLabel(project == nil ? "导出所有项目配置" : "导出当前项目配置")
@@ -677,10 +709,103 @@
     }
   }
 
-  // A fresh presentation identity, even when reopening the same project.
-  struct ProjectDetailSession: Identifiable {
+  // Inactive detail tabs retain data and navigation, never a live detail view.
+  @MainActor final class ProjectDetailSession: Identifiable {
     let id = UUID()
     let projectID: Int64
+    var title: String
+    var section = "TEST"
+    var snapshot: ProjectDetailSnapshot?
+    var revision: UUID?
+    init(_ project: Project) { projectID = project.id; title = project.name }
+  }
+
+  @MainActor final class ProjectDetailTabs: ObservableObject {
+    @Published private(set) var items: [ProjectDetailSession] = []
+    @Published var selectedID: Int64?
+    var active: ProjectDetailSession? { items.first { $0.projectID == selectedID } }
+    func open(_ project: Project) {
+      if !items.contains(where: { $0.projectID == project.id }) { items.append(ProjectDetailSession(project)) }
+      selectedID = project.id
+    }
+    func close(_ id: Int64) {
+      guard let index = items.firstIndex(where: { $0.projectID == id }) else { return }
+      if selectedID == id { selectedID = index > 0 ? items[index - 1].projectID : nil }
+      items.remove(at: index)
+    }
+    func reconcile(_ projects: [Int64: Project]) {
+      for tab in items.filter({ projects[$0.projectID] == nil }) { close(tab.projectID) }
+      var renamed = false
+      for tab in items {
+        if let name = projects[tab.projectID]?.name, name != tab.title { tab.title = name; renamed = true }
+      }
+      if renamed { objectWillChange.send() }
+    }
+  }
+
+  @MainActor private struct ProjectDetailWorkspace<Home: View>: View {
+    @ObservedObject var tabs: ProjectDetailTabs
+    let home: Home
+    init(tabs: ProjectDetailTabs, @ViewBuilder home: () -> Home) {
+      self.tabs = tabs; self.home = home()
+    }
+    var body: some View {
+      VStack(spacing: 0) {
+        if !tabs.items.isEmpty {
+          HStack(spacing: 4) {
+            Button { tabs.selectedID = nil } label: {
+              Label("全部项目", systemImage: "square.grid.2x2")
+                .font(.callout.weight(tabs.selectedID == nil ? .semibold : .regular))
+                .padding(.horizontal, 10).frame(height: 28)
+                .background(tabs.selectedID == nil ? Color.accentColor.opacity(0.15) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityAddTraits(tabs.selectedID == nil ? .isSelected : [])
+            WorkspaceActionDivider()
+            ScrollViewReader { reader in
+              ScrollView(.horizontal) {
+                HStack(spacing: 4) {
+                  ForEach(tabs.items) { tab in
+                    HStack(spacing: 3) {
+                      Button { tabs.selectedID = tab.projectID } label: {
+                        Label(tab.title, systemImage: "folder")
+                          .font(.callout.weight(tabs.selectedID == tab.projectID ? .semibold : .regular))
+                          .lineLimit(1).frame(maxWidth: 160).contentShape(Rectangle())
+                      }.buttonStyle(.plain)
+                        .accessibilityAddTraits(tabs.selectedID == tab.projectID ? .isSelected : [])
+                      Button { tabs.close(tab.projectID) } label: {
+                        Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
+                          .frame(width: 22, height: 26).contentShape(Rectangle())
+                      }.buttonStyle(.plain).accessibilityLabel("关闭 " + tab.title)
+                    }.padding(.horizontal, 7).frame(height: 28)
+                      .background(tabs.selectedID == tab.projectID ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
+                                  in: RoundedRectangle(cornerRadius: 7))
+                      .workspaceTooltip(tab.title).id(tab.projectID)
+                      .contextMenu {
+                        Button("关闭标签页") { tabs.close(tab.projectID) }
+                        Button("关闭其他项目标签") {
+                          for other in tabs.items.filter({ $0.projectID != tab.projectID }) { tabs.close(other.projectID) }
+                        }
+                      }
+                  }
+                }
+              }.scrollIndicators(.hidden)
+                .onChange(of: tabs.selectedID) { _, id in if let id { reader.scrollTo(id, anchor: .center) } }
+                .onAppear { if let id = tabs.selectedID { reader.scrollTo(id, anchor: .center) } }
+            }
+          }.padding(.horizontal, 8).frame(height: 34).background(.bar)
+          Divider()
+        }
+        ZStack {
+          home.opacity(tabs.selectedID == nil ? 1 : 0)
+            .allowsHitTesting(tabs.selectedID == nil)
+            .accessibilityHidden(tabs.selectedID != nil)
+          if let session = tabs.active {
+            ProjectDetail(session: session).id(session.id)
+          }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }
   }
 
   struct EditorSession: Identifiable {
@@ -871,7 +996,7 @@
     @State private var showSettings = false
     private var settingsPresentation: Binding<Bool> {
       Binding(get: { showSettings }, set: { value in
-        if !value || (m.editing == nil && m.detail == nil && configuringProject == nil && buildLog == nil) {
+        if !value || (m.editing == nil && configuringProject == nil && buildLog == nil) {
           showSettings = value
         }
       })
@@ -917,7 +1042,7 @@
         availability: m.directoryAvailability, tools: m.repositoryTools,
         bindingsRevision: m.bindingsRevision, buildRevision: m.buildRevision,
         launching: m.launching, failed: m.failedLaunchIDs, exportEnabled: m.store != nil,
-        onConfigure: { configuringProject = $0 }, onRemove: { remove = $0 },
+        onConfigure: { m.recordSearchSelection($0.id); configuringProject = $0 }, onRemove: { remove = $0 },
         onOpenLog: { projectID, route in buildLog = DashboardLogSession(projectID: projectID, route: route) })
         .equatable()
     }
@@ -925,6 +1050,7 @@
       let filtered = m.filteredProjects(appliedQuery)
       let archivedCount = m.searchIndex.archivedCount
       let margin = CGFloat(WorkspaceWindowLayout.dashboardMargin)
+      ProjectDetailWorkspace(tabs: m.detailTabs) {
       VStack(spacing: 0) {
         HStack(spacing: workspaceSize.width < 680 ? WorkspaceDesign.compact : WorkspaceDesign.row) {
           VStack(alignment: .leading, spacing: 4) {
@@ -943,7 +1069,7 @@
           }
           WorkspaceActionDivider()
           Button { m.edit() } label: {
-            Image(systemName: "plus").workspaceIconGlyph()
+            Image(systemName: "folder.badge.plus").workspaceIconGlyph()
           }.buttonStyle(.borderedProminent).controlSize(.regular)
             .workspaceTooltip("新增项目").accessibilityLabel("新增项目")
             .disabled(m.store == nil)
@@ -968,12 +1094,15 @@
         if !m.buildNotice.isEmpty {
           Text(m.buildNotice).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
         }
-      }.frame(minWidth: CGFloat(WorkspaceWindowLayout.minimumWidth), minHeight: 520).toolbar {
+      }
+      }.frame(minWidth: CGFloat(WorkspaceWindowLayout.minimumWidth), minHeight: 520)
+        .onChange(of: appliedQuery) { _, query in m.updateSearchSession(query) }
+        .toolbar {
         ToolbarItemGroup(placement: .primaryAction) {
           Button {
             m.update("project_grid_mode", m.gridMode == .adaptive ? "single" : "adaptive")
           } label: {
-            Image(systemName: m.gridMode == .adaptive ? "square.grid.2x2" : "rectangle.grid.1x2")
+            Image(systemName: m.gridMode == .adaptive ? "rectangle.grid.1x2" : "square.grid.2x2")
           }
           .disabled(m.store == nil)
           .workspaceTooltip(m.gridMode == .adaptive ? "切换为单列网格" : "切换为自适应网格")
@@ -1004,10 +1133,6 @@
         WorkspaceSheet(width: 760, height: 580) { SettingsView().environmentObject(m) }
       }.sheet(item: $m.editing, onDismiss: { m.editorDidDismiss() }) { s in
         WorkspaceSheet(width: 960, height: 680) { ProjectEditorLoader(session: s, m: m) }
-      }.sheet(item: $m.detail) { session in
-        WorkspaceSheet(width: 880, height: 680) {
-          ProjectDetail(projectID: session.projectID).environmentObject(m).id(session.id)
-        }
       }.sheet(item: $configuringProject) { p in
         JobConfigurationSheet(projectID: p.id).environmentObject(m)
       }.sheet(item: $buildLog) { session in
@@ -1015,7 +1140,7 @@
           BuildLogRouteView(projectID: session.projectID, route: session.route).environmentObject(m)
         }
       }.alert(
-        "操作失败", isPresented: Binding(get: { m.error != nil && m.detail == nil && m.editing == nil && configuringProject == nil && buildLog == nil && !showSettings }, set: { if !$0 && m.detail == nil && m.editing == nil && configuringProject == nil && buildLog == nil && !showSettings { m.error = nil } })
+        "操作失败", isPresented: Binding(get: { m.error != nil && m.editing == nil && configuringProject == nil && buildLog == nil && !showSettings }, set: { if !$0 && m.editing == nil && configuringProject == nil && buildLog == nil && !showSettings { m.error = nil } })
       ) {
         Button("确定") { m.error = nil }
       } message: {
@@ -1117,10 +1242,10 @@
     }
     private func projectActions(_ p: Project) -> some View {
       HStack(spacing: 4) {
-        WorkspaceIconButton(symbol: "sidebar.right", title: "项目详情") { m.detail = ProjectDetailSession(projectID: p.id) }
-        WorkspaceIconButton(symbol: "pencil", title: "编辑项目") { m.edit(p) }
+        WorkspaceIconButton(symbol: "info.circle", title: "项目详情") { m.openDetail(p) }
+        WorkspaceIconButton(symbol: "square.and.pencil", title: "编辑项目") { m.edit(p) }
         ConfigurationExportControl(m: m, project: p, iconOnly: true, enabled: exportEnabled)
-        WorkspaceIconButton(symbol: p.isArchived ? "arrow.uturn.up" : "archivebox",
+        WorkspaceIconButton(symbol: p.isArchived ? "arrow.up.bin" : "archivebox",
                             title: p.isArchived ? "重新上架" : "下架项目") {
           m.setArchived(p, archived: !p.isArchived)
         }
@@ -1167,7 +1292,7 @@
       .init(id: "cli", title: "终端与 CLI", symbol: "terminal"),
       .init(id: "browser", title: "浏览器", symbol: "globe"),
       .init(id: "jenkins", title: "Jenkins", symbol: "hammer"),
-      .init(id: "nicedb", title: "NiceDB", symbol: "externaldrive")
+      .init(id: "nicedb", title: "NiceDB", symbol: "cylinder")
     ]
     private func testBrowser() {
       let selected = m.browser

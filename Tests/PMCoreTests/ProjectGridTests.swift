@@ -79,6 +79,31 @@ final class ProjectGridTests: XCTestCase {
     XCTAssertEqual(index.repositoryCount, 0)
   }
 
+  func testSearchRankKeepsArchivedLastAndStableTies() {
+    func project(_ id: Int64, archived: Bool = false) -> Project {
+      Project(id: id, name: "Demo \(id)", folder: "demo", root: "", relativePath: "", state: "UNLINKED",
+        source: "CONFIG_ONLY", remark: "", repositories: [], isArchived: archived)
+    }
+    let index = DashboardSearchIndex([project(1), project(2), project(3, archived: true), project(4)],
+      searchCounts: [1: 1, 2: 4, 3: 100, 4: 1])
+    XCTAssertEqual(index.matching("").map(\.id), [2, 1, 4, 3])
+    XCTAssertEqual(index.matching("demo").map(\.id), [2, 1, 4, 3])
+  }
+  func testSearchCountPersistsAndIsDeletedWithProject() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = try ProjectStore(directory: dir)
+    var draft = ProjectDraft(); draft.name = "Demo"; draft.folder = "Demo"
+    let id = try await store.save(draft)
+    try await store.recordSearch(projectID: id)
+    try await store.recordSearch(projectID: id)
+    let reopened = try ProjectStore(directory: dir)
+    let counts = try await reopened.searchCounts()
+    XCTAssertEqual(counts[id], 2)
+    try await store.delete(projectID: id)
+    let remaining = try await reopened.searchCounts()
+    XCTAssertNil(remaining[id])
+  }
   func testCardRowEqualityIgnoresLogProgressButNotStatusOrRemoteLock() {
     var server = Server()
     server.baseURL = "https://jenkins.example"
