@@ -80,6 +80,18 @@ extension View {
   @MainActor func workspaceFastControls() -> some View {
     environment(\.workspaceFastControls, true)
   }
+
+  // A scroll can move a view under the pointer without another enter event.
+  // Continuous tracking re-evaluates hover on the next pointer movement.
+  // Callers only write state when the inside/outside value actually changes.
+  @MainActor fileprivate func workspacePointerHover(_ action: @escaping (Bool) -> Void) -> some View {
+    onContinuousHover(coordinateSpace: .local) { phase in
+      switch phase {
+      case .active: action(true)
+      case .ended: action(false)
+      }
+    }
+  }
 }
 
 /// Quiet desktop controls; accent is reserved for primary actions and selection.
@@ -115,10 +127,10 @@ extension View {
         .background((selected ? Color.accentColor : ink).opacity(fill), in: shape)
         .contentShape(shape)
         .opacity(enabled ? 1 : 0.45)
-        .onHover { inside in
-          let next = inside && !WorkspaceTooltipPresenter.shared.isScrolling
-          if hovered != next { hovered = next }
+        .workspacePointerHover { inside in
+          if hovered != inside { hovered = inside }
         }
+        .onDisappear { hovered = false }
     }
   }
 
@@ -151,7 +163,10 @@ extension View {
         }
         .contentShape(shape)
         .opacity(enabled ? 1 : 0.45)
-        .onHover { hovered = $0 }
+        .workspacePointerHover { inside in
+          if hovered != inside { hovered = inside }
+        }
+        .onDisappear { hovered = false }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
     }
   }
@@ -187,7 +202,11 @@ extension View {
         }
       }
       .contentShape(shape)
-      .onHover { hovered = enabled && $0 }
+      .workspacePointerHover { inside in
+        let next = enabled && inside
+        if hovered != next { hovered = next }
+      }
+      .onDisappear { hovered = false }
       .animation(reduceMotion || fastControls ? nil : .easeOut(duration: 0.12), value: hovered)
   }
 }
@@ -255,9 +274,8 @@ extension View {
           .allowsHitTesting(false).accessibilityHidden(true)
       }
       .contentShape(shape)
-      .onHover { inside in
-        let next = inside && !WorkspaceTooltipPresenter.shared.isScrolling
-        if hovering != next { hovering = next }
+      .workspacePointerHover { inside in
+        if hovering != inside { hovering = inside }
       }
       .onDisappear { hovering = false }
       .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in hovering = false }
@@ -279,22 +297,14 @@ extension View {
   private var owner: UUID?
   private var pending: Task<Void, Never>?
   private var eventMonitor: Any?
-  private var lastScrollTime: TimeInterval = -.infinity
-
-  var isScrolling: Bool { ProcessInfo.processInfo.systemUptime - lastScrollTime < 0.18 }
-  private var resignObservers: [NSObjectProtocol] = []
+   private var resignObservers: [NSObjectProtocol] = []
 
   private init() {
-    // Install once; track wheel events even when no tooltip is pending.
+    // Cancel stale tooltips during scrolling or clicking, never suppress the
+    // actual pointer feedback or consume the original AppKit event.
     eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown, .rightMouseDown]) { [weak self] event in
       MainActor.assumeIsolated {
-        guard let self else { return }
-        if event.type == .scrollWheel {
-          self.lastScrollTime = ProcessInfo.processInfo.systemUptime
-          if self.owner != nil { self.cancelAll() }
-        } else {
-          if self.owner != nil { self.cancelAll() }
-        }
+        if let self, self.owner != nil { self.cancelAll() }
       }
       return event
     }
@@ -306,7 +316,10 @@ extension View {
   }
 
   func request(_ title: String, owner: UUID) {
-    guard !isScrolling, NSApp.isActive, !title.isEmpty else { return }
+    guard NSApp.isActive, !title.isEmpty, self.owner != owner else { return }
+    // Continuous hover produces many active events. Do not restart the same
+    // two-second delay on every move; a wheel event clears the owner so the
+    // next active event can arm a fresh tooltip even inside the same control.
     cancelAll()
     self.owner = owner
     pending = Task { [weak self] in
@@ -318,7 +331,7 @@ extension View {
   }
 
   private func show(_ title: String, owner: UUID) {
-    guard !isScrolling, NSApp.isActive, self.owner == owner, !title.isEmpty else { return }
+    guard NSApp.isActive, self.owner == owner, !title.isEmpty else { return }
     let point = NSEvent.mouseLocation
     guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else { return }
     let font = NSFont.systemFont(ofSize: 12)
@@ -360,6 +373,7 @@ extension View {
 
   func update(_ title: String, owner: UUID) {
     guard self.owner == owner else { return }
+    cancelAll()
     request(title, owner: owner)
   }
 
@@ -383,7 +397,7 @@ extension View {
 
   func body(content: Content) -> some View {
     content
-      .onHover { inside in
+      .workspacePointerHover { inside in
         if inside { WorkspaceTooltipPresenter.shared.request(title, owner: owner) }
         else { WorkspaceTooltipPresenter.shared.hide(owner: owner) }
       }
