@@ -474,6 +474,7 @@ struct WorkspaceMenuItem: Identifiable {
   let items: [WorkspaceMenuItem]
   @Binding var selection: String
   var width: CGFloat = 184
+  private var compactWidth: Bool { width < 152 }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorSchemeContrast) private var contrast
   @State private var hoveredItem: String?
@@ -482,11 +483,11 @@ struct WorkspaceMenuItem: Identifiable {
     ScrollView {
       VStack(alignment: .leading, spacing: 4) {
         Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-          .padding(.horizontal, WorkspaceDesign.row).padding(.top, 4).padding(.bottom, 6)
+          .padding(.horizontal, compactWidth ? 6 : WorkspaceDesign.row).padding(.top, 4).padding(.bottom, 6)
         ForEach(items) { item in
           menuButton(item)
         }
-      }.padding(WorkspaceDesign.row)
+      }.padding(compactWidth ? WorkspaceDesign.compact : WorkspaceDesign.row)
     }.frame(width: width).frame(maxHeight: .infinity)
       .background(Color(nsColor: .underPageBackgroundColor))
       .accessibilityLabel(Text(title))
@@ -495,14 +496,14 @@ struct WorkspaceMenuItem: Identifiable {
   private func menuButton(_ item: WorkspaceMenuItem) -> some View {
     let selected = selection == item.id
     return Button { selection = item.id } label: {
-      HStack(spacing: 8) {
-        Image(systemName: item.symbol).font(.system(size: WorkspaceDesign.iconSize)).frame(width: 22).accessibilityHidden(true)
+      HStack(spacing: compactWidth ? 6 : 8) {
+        Image(systemName: item.symbol).font(.system(size: WorkspaceDesign.iconSize)).frame(width: compactWidth ? 18 : 22).accessibilityHidden(true)
         Text(item.title).font(.callout.weight(selected ? .semibold : .regular)).lineLimit(1)
         Spacer(minLength: 0)
         if let count = item.count {
           Text(String(count)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
-      }.padding(.horizontal, WorkspaceDesign.row).frame(height: 36)
+      }.padding(.horizontal, compactWidth ? 6 : WorkspaceDesign.row).frame(height: 36)
         .background {
           RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius)
             .fill(selected ? Color.accentColor.opacity(contrast == .increased ? 0.24 : 0.15)

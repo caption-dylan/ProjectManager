@@ -13,6 +13,17 @@ final class ProjectGridTests: XCTestCase {
     XCTAssertEqual(ProjectGridMode.adaptive.columnCount(contentWidth: 0), 1)
     XCTAssertEqual(ProjectGridMode.single.columnCount(contentWidth: 1840), 1)
   }
+  func testCompactWindowPreservesCardWidthAndSearch() {
+    let width = WorkspaceWindowLayout.minimumWidth
+    let content = width - 2 * WorkspaceWindowLayout.dashboardMargin
+    XCTAssertEqual(width, 560)
+    XCTAssertEqual(content, 536)
+    XCTAssertGreaterThanOrEqual(content, ProjectGridMode.minimumCardWidth)
+    XCTAssertEqual(ProjectGridMode.adaptive.columnCount(contentWidth: content), 1)
+    XCTAssertEqual(WorkspaceWindowLayout.searchWidth(windowWidth: width), 144)
+    XCTAssertEqual(WorkspaceWindowLayout.searchWidth(windowWidth: 1050), 200)
+    XCTAssertEqual(ProjectGridMode.adaptive.columnCount(contentWidth: 936 - 2 * WorkspaceWindowLayout.dashboardMargin), 2)
+  }
   func testCardBuildAreaReservesTwoRows() {
     XCTAssertEqual(ProjectCardLayout.buildHeight, 112)
     XCTAssertGreaterThanOrEqual(ProjectCardLayout.headerHeight, 30)
