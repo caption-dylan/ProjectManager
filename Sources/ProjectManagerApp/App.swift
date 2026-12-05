@@ -105,12 +105,14 @@
     @Published var bindings: [JenkinsBinding] = [] {
       didSet {
         bindingsByProject = Dictionary(grouping: bindings, by: \.projectID)
+        bindingProjectIDs = Dictionary(bindings.map { ($0.id, $0.projectID) }, uniquingKeysWith: { first, _ in first })
         bindingsRevision &+= 1
         dashboardRowsCache.removeAll(keepingCapacity: true)
       }
     }
     private(set) var bindingsRevision = 0
     private(set) var bindingsByProject: [Int64: [JenkinsBinding]] = [:]
+    private var bindingProjectIDs: [Int64: Int64] = [:]
     let buildHistory = BuildHistoryState()
     @Published private(set) var buildRevision = 0
     private var dashboardBuildRecords: [DashboardBuildRecord] = []
@@ -131,26 +133,35 @@
     var buildLogRefreshTask: Task<Void, Never>?
     var pendingLogRecordIDs: Set<Int64> = []
     private var dashboardRowsCache: [Int64: [DashboardBuildRow]] = [:]
-    private var dashboardRowsCacheLaunching = Set<Int64>()
-    private var dashboardRowsCacheFailed = Set<Int64>()
+    private(set) var failedLaunchIDs = Set<Int64>()
+
+    private func invalidateDashboardRows(for bindingIDs: Set<Int64>) {
+      for id in bindingIDs {
+        if let projectID = bindingProjectIDs[id] {
+          dashboardRowsCache.removeValue(forKey: projectID)
+        }
+      }
+    }
 
     func dashboardRows(projectID: Int64) -> [DashboardBuildRow] {
-      let failed = Set(buildLaunchErrors.keys)
-      if dashboardRowsCacheLaunching != launching || dashboardRowsCacheFailed != failed {
-        dashboardRowsCache.removeAll(keepingCapacity: true)
-        dashboardRowsCacheLaunching = launching
-        dashboardRowsCacheFailed = failed
-      }
       if let cached = dashboardRowsCache[projectID] { return cached }
       let rows = DashboardBuildRow.make(projectID: projectID,
         repositories: projectsByID[projectID]?.repositories ?? [],
         bindings: bindingsByProject[projectID] ?? [], index: buildIndex,
-        launching: launching, failed: failed)
+        launching: launching, failed: failedLaunchIDs)
       dashboardRowsCache[projectID] = rows
       return rows
     }
-    @Published var launching = Set<Int64>()
-    @Published var buildLaunchErrors: [Int64: String] = [:]
+    @Published var launching = Set<Int64>() {
+      didSet { invalidateDashboardRows(for: oldValue.symmetricDifference(launching)) }
+    }
+    @Published var buildLaunchErrors: [Int64: String] = [:] {
+      didSet {
+        let next = Set(buildLaunchErrors.keys)
+        invalidateDashboardRows(for: failedLaunchIDs.symmetricDifference(next))
+        failedLaunchIDs = next
+      }
+    }
     @Published var buildActions = Set<Int64>()
     @Published var buildActionErrors: [Int64: String] = [:]
     @Published var processes: [Int64: JenkinsProcess] = [:]
@@ -895,7 +906,7 @@
       DashboardGrid(m: m, projects: filtered, mode: m.gridMode,
         availability: m.directoryAvailability, tools: m.repositoryTools,
         bindingsRevision: m.bindingsRevision, buildRevision: m.buildRevision,
-        launching: m.launching, failed: Set(m.buildLaunchErrors.keys), exportEnabled: m.store != nil,
+        launching: m.launching, failed: m.failedLaunchIDs, exportEnabled: m.store != nil,
         onConfigure: { configuringProject = $0 }, onRemove: { remove = $0 },
         onOpenLog: { projectID, route in buildLog = DashboardLogSession(projectID: projectID, route: route) })
         .equatable()

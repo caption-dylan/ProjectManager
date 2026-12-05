@@ -271,11 +271,6 @@ extension View {
     modifier(WorkspaceProjectHoverSurface(padding: padding, archived: archived))
   }
 
-  // Individual controls already provide native/local hover feedback. A card
-  // hover no longer changes the environment or color of every action glyph.
-  @MainActor func workspaceProjectActionHighlight(preserveForeground: Bool = false) -> some View {
-    self
-  }
 }
 
 /// Mouse-transparent tooltip window; never changes a grid card's geometry.
@@ -443,7 +438,6 @@ extension View {
   var body: some View {
     Button(role: role, action: action) {
       Image(systemName: symbol).workspaceIconGlyph()
-        .workspaceProjectActionHighlight(preserveForeground: role == .destructive)
     }
     .workspaceIconAction()
     .workspaceTooltip(title)
