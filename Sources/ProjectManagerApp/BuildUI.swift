@@ -688,7 +688,8 @@
         Spacer()
         WorkspaceCloseButton { if !saving { dismiss() } }
           .disabled(saving)
-      }.padding()
+      }.padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.group)
+        .background(.bar)
     }
 
     private var configurationForm: some View {
@@ -1011,15 +1012,17 @@
       VStack(alignment: .leading, spacing: 12) {
         HStack(alignment: .center, spacing: WorkspaceDesign.row) {
           VStack(alignment: .leading) {
-            Text("\(r?.projectName ?? "构建") · \(r?.type.title ?? "")").font(.headline)
+            Text("\(r?.projectName ?? "构建") · \(r?.type.title ?? "")").font(.title3.weight(.semibold))
             Text("\(r?.jobName ?? "") #\(r?.number.map(String.init) ?? "—")").foregroundStyle(
               .secondary
-            ).font(.caption)
+            ).font(.caption.monospacedDigit())
           }
           Spacer()
           Label(r?.status == "UNKNOWN" && r?.active == false ? "已解除本地锁定" : buildStatus(r?.status ?? ""), systemImage: buildSymbol(r?.status ?? ""))
             .font(.callout.weight(.medium)).foregroundStyle(buildColor(r?.status ?? ""))
+            .padding(.horizontal, WorkspaceDesign.compact)
             .frame(minHeight: WorkspaceDesign.logControlHeight)
+            .background(buildColor(r?.status ?? "").opacity(0.08), in: RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius))
           WorkspaceCloseButton { dismiss() }
         }.fixedSize(horizontal: false, vertical: true)
         if let message = m.buildActionErrors[recordID] {
