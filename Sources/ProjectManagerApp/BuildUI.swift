@@ -92,7 +92,7 @@
       }
     }
     func startAll(projectID: Int64, branches: [RepoType: String]) {
-      let jobs = bindings.filter { $0.projectID == projectID }
+      let jobs = bindingsByProject[projectID] ?? []
       let eligible = jobs.filter { !active($0) }
       let slots = RepoType.ordered((projectsByID[projectID]?.repositories.map(\.type) ?? []) + jobs.map(\.type))
       let skipped = slots.filter { t in !eligible.contains { $0.type == t } }
@@ -444,7 +444,7 @@
             m.startAll(projectID: projectID, branches: branches.mapValues { $0.isEmpty ? "test" : $0 })
             branches = [:]
           } label: {
-            Image(systemName: "play.rectangle.on.rectangle").workspaceIconGlyph().workspaceProjectActionHighlight()
+            Image(systemName: "play.rectangle.on.rectangle").workspaceIconGlyph()
           }.workspaceIconAction().disabled(!rows.contains { $0.binding != nil && !$0.busy })
             .workspaceTooltip("全部构建（并行）").accessibilityLabel("全部构建（并行）")
         }
@@ -460,20 +460,16 @@
       let repository = row.repository
       let binding = row.binding
       let latest = row.latest
-      let blocking = row.blocking
-      let busy = row.busy
-      let pending = row.pending
-      let launchFailed = row.launchFailed
       let controls = HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
         if let binding {
           branchControl(t, binding: binding)
-          buildButton(t, binding: binding, latest: latest, blocking: blocking, busy: busy, pending: pending, currentStatus: row.currentStatus)
+          buildButton(t, binding: binding, latest: latest, blocking: row.blocking, busy: row.busy, pending: row.pending, currentStatus: row.currentStatus)
         } else {
           Text(latest?.active == true ? buildStatus(latest?.status ?? "") : "未绑定 Job")
             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
-        logButton(t, binding: binding, record: latest, pending: pending,
-          enabled: latest != nil || busy || launchFailed)
+        logButton(t, binding: binding, record: latest, pending: row.pending,
+          enabled: latest != nil || row.busy || row.launchFailed)
       }.fixedSize(horizontal: true, vertical: false)
       let shortcuts = Group {
         if let p = project, let repository, canOpen(p, repository: repository) {
@@ -528,7 +524,7 @@
     }
     private func logButton(_ t: RepoType, binding: JenkinsBinding?, record: DashboardBuildRecord?, pending: Bool, enabled: Bool) -> some View {
       Button { openLog(t, binding: binding, record: record, pending: pending) } label: {
-        Image(systemName: "doc.text").workspaceIconGlyph().workspaceProjectActionHighlight()
+        Image(systemName: "doc.text").workspaceIconGlyph()
       }.workspaceIconAction().disabled(!enabled)
         .workspaceTooltip(t.title + " · 构建详情 / 日志").accessibilityLabel(t.title + " 构建详情 / 日志")
     }
@@ -550,7 +546,6 @@
         Image(systemName: buildSymbol(status))
           .foregroundStyle(status.isEmpty ? Color.primary : buildColor(status))
           .workspaceIconGlyph()
-          .workspaceProjectActionHighlight(preserveForeground: !status.isEmpty)
       }.workspaceIconAction()
         .workspaceTooltip(t.title + " · " + statusText + (busy ? " · 点击详情" : " · 点击构建"))
         .accessibilityLabel(t.title + (busy ? " 构建详情" : " 构建")).accessibilityValue(statusText)
@@ -693,7 +688,8 @@
         Spacer()
         WorkspaceCloseButton { if !saving { dismiss() } }
           .disabled(saving)
-      }.padding()
+      }.padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.group)
+        .background(.bar)
     }
 
     private var configurationForm: some View {
@@ -1016,15 +1012,17 @@
       VStack(alignment: .leading, spacing: 12) {
         HStack(alignment: .center, spacing: WorkspaceDesign.row) {
           VStack(alignment: .leading) {
-            Text("\(r?.projectName ?? "构建") · \(r?.type.title ?? "")").font(.headline)
+            Text("\(r?.projectName ?? "构建") · \(r?.type.title ?? "")").font(.title3.weight(.semibold))
             Text("\(r?.jobName ?? "") #\(r?.number.map(String.init) ?? "—")").foregroundStyle(
               .secondary
-            ).font(.caption)
+            ).font(.caption.monospacedDigit())
           }
           Spacer()
           Label(r?.status == "UNKNOWN" && r?.active == false ? "已解除本地锁定" : buildStatus(r?.status ?? ""), systemImage: buildSymbol(r?.status ?? ""))
             .font(.callout.weight(.medium)).foregroundStyle(buildColor(r?.status ?? ""))
+            .padding(.horizontal, WorkspaceDesign.compact)
             .frame(minHeight: WorkspaceDesign.logControlHeight)
+            .background(buildColor(r?.status ?? "").opacity(0.08), in: RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius))
           WorkspaceCloseButton { dismiss() }
         }.fixedSize(horizontal: false, vertical: true)
         if let message = m.buildActionErrors[recordID] {

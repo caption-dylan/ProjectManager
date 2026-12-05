@@ -105,12 +105,14 @@
     @Published var bindings: [JenkinsBinding] = [] {
       didSet {
         bindingsByProject = Dictionary(grouping: bindings, by: \.projectID)
+        bindingProjectIDs = Dictionary(bindings.map { ($0.id, $0.projectID) }, uniquingKeysWith: { first, _ in first })
         bindingsRevision &+= 1
         dashboardRowsCache.removeAll(keepingCapacity: true)
       }
     }
     private(set) var bindingsRevision = 0
     private(set) var bindingsByProject: [Int64: [JenkinsBinding]] = [:]
+    private var bindingProjectIDs: [Int64: Int64] = [:]
     let buildHistory = BuildHistoryState()
     @Published private(set) var buildRevision = 0
     private var dashboardBuildRecords: [DashboardBuildRecord] = []
@@ -131,26 +133,35 @@
     var buildLogRefreshTask: Task<Void, Never>?
     var pendingLogRecordIDs: Set<Int64> = []
     private var dashboardRowsCache: [Int64: [DashboardBuildRow]] = [:]
-    private var dashboardRowsCacheLaunching = Set<Int64>()
-    private var dashboardRowsCacheFailed = Set<Int64>()
+    private(set) var failedLaunchIDs = Set<Int64>()
+
+    private func invalidateDashboardRows(for bindingIDs: Set<Int64>) {
+      for id in bindingIDs {
+        if let projectID = bindingProjectIDs[id] {
+          dashboardRowsCache.removeValue(forKey: projectID)
+        }
+      }
+    }
 
     func dashboardRows(projectID: Int64) -> [DashboardBuildRow] {
-      let failed = Set(buildLaunchErrors.keys)
-      if dashboardRowsCacheLaunching != launching || dashboardRowsCacheFailed != failed {
-        dashboardRowsCache.removeAll(keepingCapacity: true)
-        dashboardRowsCacheLaunching = launching
-        dashboardRowsCacheFailed = failed
-      }
       if let cached = dashboardRowsCache[projectID] { return cached }
       let rows = DashboardBuildRow.make(projectID: projectID,
         repositories: projectsByID[projectID]?.repositories ?? [],
         bindings: bindingsByProject[projectID] ?? [], index: buildIndex,
-        launching: launching, failed: failed)
+        launching: launching, failed: failedLaunchIDs)
       dashboardRowsCache[projectID] = rows
       return rows
     }
-    @Published var launching = Set<Int64>()
-    @Published var buildLaunchErrors: [Int64: String] = [:]
+    @Published var launching = Set<Int64>() {
+      didSet { invalidateDashboardRows(for: oldValue.symmetricDifference(launching)) }
+    }
+    @Published var buildLaunchErrors: [Int64: String] = [:] {
+      didSet {
+        let next = Set(buildLaunchErrors.keys)
+        invalidateDashboardRows(for: failedLaunchIDs.symmetricDifference(next))
+        failedLaunchIDs = next
+      }
+    }
     @Published var buildActions = Set<Int64>()
     @Published var buildActionErrors: [Int64: String] = [:]
     @Published var processes: [Int64: JenkinsProcess] = [:]
@@ -800,6 +811,8 @@
   @MainActor private struct DashboardSearchField: View {
     @Binding var appliedQuery: String
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private func clearSearch() {
       search = ""
@@ -815,6 +828,8 @@
           .workspaceTooltip("搜索项目")
         TextField("搜索项目", text: $search)
           .textFieldStyle(.plain)
+          .focused($searchFocused)
+          .accessibilityLabel("搜索项目")
           .frame(maxWidth: .infinity)
         ZStack {
           Color.clear.allowsHitTesting(false).accessibilityHidden(true)
@@ -826,8 +841,12 @@
       }
       .padding(.leading, WorkspaceDesign.compact)
       .frame(width: 200, height: 32)
-      .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-      .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary).allowsHitTesting(false) }
+      .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius))
+      .overlay {
+        RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius)
+          .strokeBorder(searchFocused ? Color.accentColor : Color.primary.opacity(contrast == .increased ? 0.48 : 0.18), lineWidth: searchFocused ? 2 : 1)
+          .allowsHitTesting(false).accessibilityHidden(true)
+      }
       .task(id: search) {
         let raw = search
         let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -895,7 +914,7 @@
       DashboardGrid(m: m, projects: filtered, mode: m.gridMode,
         availability: m.directoryAvailability, tools: m.repositoryTools,
         bindingsRevision: m.bindingsRevision, buildRevision: m.buildRevision,
-        launching: m.launching, failed: Set(m.buildLaunchErrors.keys), exportEnabled: m.store != nil,
+        launching: m.launching, failed: m.failedLaunchIDs, exportEnabled: m.store != nil,
         onConfigure: { configuringProject = $0 }, onRemove: { remove = $0 },
         onOpenLog: { projectID, route in buildLog = DashboardLogSession(projectID: projectID, route: route) })
         .equatable()
@@ -904,23 +923,29 @@
       let filtered = m.filteredProjects(appliedQuery)
       let archivedCount = m.searchIndex.archivedCount
       VStack(spacing: 0) {
-        HStack {
+        HStack(spacing: WorkspaceDesign.row) {
           VStack(alignment: .leading, spacing: 4) {
-            Text("全部项目").font(.title2.weight(.semibold))
+            Text("全部项目").font(.title.weight(.semibold))
             Text("\(m.projects.count - archivedCount) 个在架 · \(archivedCount) 个已下架 · \(m.searchIndex.repositoryCount) 个仓库")
-              .foregroundStyle(.secondary).font(.subheadline)
+              .foregroundStyle(.secondary).font(.subheadline.monospacedDigit()).lineLimit(1)
           }
-          Spacer()
+          Spacer(minLength: WorkspaceDesign.compact)
           DashboardSearchField(appliedQuery: $appliedQuery).id(searchReset)
-          ConfigurationImportButton()
-          ConfigurationExportMenu()
-          WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新项目") {
-            Task { await m.scan() }
-          }.disabled(m.scanning || m.root.isEmpty)
-          WorkspaceIconButton(symbol: "plus", title: "新增项目") {
-            m.edit()
-          }.disabled(m.store == nil)
-        }.padding(.horizontal, 24).padding(.vertical, 16)
+          HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
+            ConfigurationImportButton()
+            ConfigurationExportMenu()
+            WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新项目") {
+              Task { await m.scan() }
+            }.disabled(m.scanning || m.root.isEmpty)
+          }
+          WorkspaceActionDivider()
+          Button { m.edit() } label: {
+            Image(systemName: "plus").workspaceIconGlyph()
+          }.buttonStyle(.borderedProminent).controlSize(.regular)
+            .workspaceTooltip("新增项目").accessibilityLabel("新增项目")
+            .disabled(m.store == nil)
+        }.padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.group)
+          .background(Color(nsColor: .windowBackgroundColor))
         Divider()
         projectContent(filtered).frame(maxWidth: .infinity, maxHeight: .infinity)
           .background(Color(nsColor: .windowBackgroundColor))
@@ -935,7 +960,8 @@
           } else {
             Text("\(filtered.count) 个项目")
           }
-        }.foregroundStyle(.secondary).font(.caption).padding(12)
+        }.foregroundStyle(.secondary).font(.caption.monospacedDigit())
+          .padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.compact)
         if !m.buildNotice.isEmpty {
           Text(m.buildNotice).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
         }
@@ -1077,6 +1103,14 @@
         && lhs.availability == rhs.availability && lhs.tools == rhs.tools
         && lhs.exportEnabled == rhs.exportEnabled && lhs.compactActions == rhs.compactActions
     }
+    private var projectStatusSymbol: String {
+      switch p.state {
+      case "SUCCESS", "PRESENT": return "checkmark.circle"
+      case "MISSING", "CONFLICT", "FAILURE", "NOT_GIT": return "exclamationmark.triangle"
+      case "CLONING": return "arrow.down.circle"
+      default: return "folder"
+      }
+    }
     private func projectActions(_ p: Project) -> some View {
       HStack(spacing: 4) {
         WorkspaceIconButton(symbol: "sidebar.right", title: "项目详情") { m.detail = ProjectDetailSession(projectID: p.id) }
@@ -1093,10 +1127,10 @@
       VStack(alignment: .leading, spacing: 8) {
         HStack(alignment: .top, spacing: 8) {
           VStack(alignment: .leading, spacing: 4) {
-            Text(p.name).font(.headline).lineLimit(1).workspaceTooltip(p.name)
+            Text(p.name).font(.system(.headline, design: .default).weight(.semibold)).lineLimit(1).workspaceTooltip(p.name)
             HStack(spacing: 6) {
-              Label(statusName(p.state), systemImage: p.state == "MISSING" ? "folder.badge.questionmark" : "folder")
-                .font(.caption).imageScale(.large).foregroundStyle(.secondary).lineLimit(1).workspaceTooltip(statusName(p.state))
+              Label(statusName(p.state), systemImage: projectStatusSymbol)
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1).workspaceTooltip(statusName(p.state))
               if p.isArchived {
                 Label("已下架", systemImage: "archivebox")
                   .font(.caption).imageScale(.large).foregroundStyle(.secondary).fixedSize().workspaceTooltip("已下架")
@@ -1179,6 +1213,7 @@
     }
     private var settingsFooter: some View {
       HStack {
+        Image(systemName: "checkmark.circle").foregroundStyle(.secondary).accessibilityHidden(true)
         Text("修改自动保存").font(.caption).foregroundStyle(.secondary)
         Spacer()
       }.padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.row)

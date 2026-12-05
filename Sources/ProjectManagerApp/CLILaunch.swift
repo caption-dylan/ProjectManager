@@ -205,7 +205,6 @@
       } label: {
         Image(systemName: shortcut.symbol)
           .workspaceIconGlyph()
-          .workspaceProjectActionHighlight()
       }
       .buttonStyle(WorkspaceActionStyle(kind: .icon, selected: selected.contains(shortcut)))
       .disabled(!canOpen || ((shortcut == .test || shortcut == .master) && !canSwitch))

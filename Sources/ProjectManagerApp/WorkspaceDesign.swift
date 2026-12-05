@@ -11,14 +11,13 @@ enum WorkspaceDesign {
   static let row: CGFloat = 12
   static let group: CGFloat = 16
   static let page: CGFloat = 24
-  static let radius: CGFloat = 16
+  static let radius: CGFloat = 12
   static let shortcutHitSpacing: CGFloat = 3
   static let shortcutDividerHeight: CGFloat = 16
   static let shortcutDividerWidth: CGFloat = 1
   static let logControlHeight: CGFloat = 30
-  static let controlRadius: CGFloat = 7
+  static let controlRadius: CGFloat = 8
   static let borderWidth: CGFloat = 1
-  static let pressScale: CGFloat = 0.96
   static var shortcutSelected: Color { Color.primary.opacity(0.16) }
   static var shortcutBorder: Color { Color.primary.opacity(0.22) }
   static let iconSize: CGFloat = 14
@@ -83,8 +82,8 @@ extension View {
   }
 }
 
-/// Neutral desktop controls. Keep the action hierarchy without using the system
-/// accent as a full background. Hover and press only change paint, never geometry.
+/// Quiet desktop controls; accent is reserved for primary actions and selection.
+/// Hover and press change paint only, never the geometry of the workspace.
 @MainActor struct WorkspaceActionStyle: ButtonStyle {
   enum Kind { case primary, secondary, danger, icon }
   var kind: Kind
@@ -108,12 +107,12 @@ extension View {
     @State private var hovered = false
     var body: some View {
       let ink: Color = configuration.role == .destructive ? Color(nsColor: .systemRed) : .primary
-      let fill: Double = !enabled ? 0.035 : configuration.isPressed || selected ? 0.16 : hovered ? 0.12 : 0.06
+      let fill: Double = !enabled ? 0.025 : configuration.isPressed || selected ? 0.17 : hovered ? 0.10 : 0.025
       let shape = RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius)
       configuration.label
         .foregroundStyle(ink)
         .frame(minHeight: WorkspaceDesign.logControlHeight)
-        .background(ink.opacity(fill), in: shape)
+        .background((selected ? Color.accentColor : ink).opacity(fill), in: shape)
         .contentShape(shape)
         .opacity(enabled ? 1 : 0.45)
         .onHover { inside in
@@ -134,8 +133,8 @@ extension View {
     private var danger: Bool { kind == .danger || configuration.role == .destructive }
     private var ink: Color { danger ? Color(nsColor: .systemRed) : .primary }
     private var fill: Double {
-      if kind == .icon { return !enabled ? 0.035 : configuration.isPressed || selected ? 0.16 : hovered ? 0.12 : 0.06 }
-      let base: Double = kind == .primary ? 0.12 : danger ? 0.045 : 0.04
+      if kind == .icon { return !enabled ? 0.025 : configuration.isPressed || selected ? 0.17 : hovered ? 0.10 : 0.025 }
+      let base: Double = kind == .primary ? 0.19 : danger ? 0.045 : 0.04
       return base + (enabled ? (configuration.isPressed ? 0.09 : hovered ? 0.045 : 0) : 0)
     }
     var body: some View {
@@ -145,17 +144,15 @@ extension View {
         .foregroundStyle(ink)
         .padding(.horizontal, kind == .icon ? 0 : 12)
         .frame(minHeight: WorkspaceDesign.logControlHeight)
-        .background((danger ? ink : Color.primary).opacity(fill), in: shape)
+        .background((kind == .primary || selected ? Color.accentColor : ink).opacity(fill), in: shape)
         .overlay {
-          shape.strokeBorder(ink.opacity(kind == .icon ? (selected ? 0.22 : 0) : (contrast == .increased ? 0.48 : kind == .primary ? 0.22 : danger ? 0.27 : 0.12)), lineWidth: 1)
+          shape.strokeBorder((kind == .primary || selected ? Color.accentColor : ink).opacity(kind == .icon ? (selected ? 0.35 : 0) : (contrast == .increased ? 0.65 : kind == .primary ? 0.45 : danger ? 0.27 : 0.16)), lineWidth: 1)
             .allowsHitTesting(false)
         }
         .contentShape(shape)
         .opacity(enabled ? 1 : 0.45)
         .onHover { hovered = $0 }
-        .scaleEffect(configuration.isPressed && !reduceMotion ? WorkspaceDesign.pressScale : 1)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
-        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: configuration.isPressed)
     }
   }
 }
@@ -165,6 +162,7 @@ extension View {
 @MainActor private struct WorkspaceBorderedControl: ViewModifier {
   let iconOnly: Bool
   let showsBorder: Bool
+  @Environment(\.workspaceFastControls) private var fastControls
   @Environment(\.isEnabled) private var enabled
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorSchemeContrast) private var contrast
@@ -179,7 +177,7 @@ extension View {
              minHeight: WorkspaceDesign.logControlHeight)
       .background(Color.primary.opacity(showsBorder
         ? (enabled && hovered ? 0.10 : 0.04)
-        : (!enabled ? 0.035 : hovered ? 0.12 : 0.06)), in: shape)
+        : (!enabled ? 0.025 : hovered ? 0.10 : 0.025)), in: shape)
       .overlay {
         if showsBorder {
           shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.48 : enabled && hovered ? 0.28 : 0.18),
@@ -190,7 +188,7 @@ extension View {
       }
       .contentShape(shape)
       .onHover { hovered = enabled && $0 }
-      .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+      .animation(reduceMotion || fastControls ? nil : .easeOut(duration: 0.12), value: hovered)
   }
 }
 
@@ -221,9 +219,9 @@ extension View {
       .background(Color(nsColor: .controlBackgroundColor), in: shape)
       .overlay {
         if let borderColor {
-          shape.strokeBorder(borderColor, lineWidth: 1.5)
+          shape.strokeBorder(borderColor, lineWidth: 1.5).allowsHitTesting(false).accessibilityHidden(true)
         } else {
-          shape.strokeBorder(.quaternary)
+          shape.strokeBorder(.quaternary).allowsHitTesting(false).accessibilityHidden(true)
         }
       }
   }
@@ -235,9 +233,10 @@ extension View {
   let padding: CGFloat
   let archived: Bool
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.colorSchemeContrast) private var contrast
   @State private var hovering = false
   private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: WorkspaceDesign.radius) }
-  private var tint: Color { Color(nsColor: archived ? .systemRed : .systemBlue) }
+  private var tint: Color { archived ? Color(nsColor: .systemRed) : .accentColor }
 
   func body(content: Content) -> some View {
     content
@@ -251,7 +250,7 @@ extension View {
           .allowsHitTesting(false).accessibilityHidden(true)
       }
       .overlay {
-        shape.strokeBorder(archived ? Color(nsColor: .systemRed) : (hovering ? tint.opacity(0.48) : Color.primary.opacity(0.12)),
+        shape.strokeBorder(archived ? Color(nsColor: .systemRed) : (hovering ? tint.opacity(0.55) : Color.primary.opacity(contrast == .increased ? 0.42 : 0.15)),
                            lineWidth: archived ? 1.5 : 1)
           .allowsHitTesting(false).accessibilityHidden(true)
       }
@@ -271,11 +270,6 @@ extension View {
     modifier(WorkspaceProjectHoverSurface(padding: padding, archived: archived))
   }
 
-  // Individual controls already provide native/local hover feedback. A card
-  // hover no longer changes the environment or color of every action glyph.
-  @MainActor func workspaceProjectActionHighlight(preserveForeground: Bool = false) -> some View {
-    self
-  }
 }
 
 /// Mouse-transparent tooltip window; never changes a grid card's geometry.
@@ -443,7 +437,6 @@ extension View {
   var body: some View {
     Button(role: role, action: action) {
       Image(systemName: symbol).workspaceIconGlyph()
-        .workspaceProjectActionHighlight(preserveForeground: role == .destructive)
     }
     .workspaceIconAction()
     .workspaceTooltip(title)
@@ -481,18 +474,21 @@ struct WorkspaceMenuItem: Identifiable {
   let items: [WorkspaceMenuItem]
   @Binding var selection: String
   var width: CGFloat = 184
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.colorSchemeContrast) private var contrast
+  @State private var hoveredItem: String?
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 4) {
-        Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-          .padding(.horizontal, 8).padding(.bottom, 6)
+        Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+          .padding(.horizontal, WorkspaceDesign.row).padding(.top, 4).padding(.bottom, 6)
         ForEach(items) { item in
           menuButton(item)
         }
       }.padding(WorkspaceDesign.row)
     }.frame(width: width).frame(maxHeight: .infinity)
-      .background(Color(nsColor: .controlBackgroundColor))
+      .background(Color(nsColor: .underPageBackgroundColor))
       .accessibilityLabel(Text(title))
   }
 
@@ -501,17 +497,30 @@ struct WorkspaceMenuItem: Identifiable {
     return Button { selection = item.id } label: {
       HStack(spacing: 8) {
         Image(systemName: item.symbol).font(.system(size: WorkspaceDesign.iconSize)).frame(width: 22).accessibilityHidden(true)
-        Text(item.title).lineLimit(1)
+        Text(item.title).font(.callout.weight(selected ? .semibold : .regular)).lineLimit(1)
         Spacer(minLength: 0)
         if let count = item.count {
           Text(String(count)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
-      }.padding(.horizontal, 8).frame(height: 36)
-        .background(selected ? Color.accentColor.opacity(0.13) : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 6))
-        .foregroundStyle(selected ? Color.accentColor : Color.primary)
+      }.padding(.horizontal, WorkspaceDesign.row).frame(height: 36)
+        .background {
+          RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius)
+            .fill(selected ? Color.accentColor.opacity(contrast == .increased ? 0.24 : 0.15)
+                  : Color.primary.opacity(hoveredItem == item.id ? 0.055 : 0))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: selected)
+        }
+        .overlay(alignment: .leading) {
+          Capsule().fill(Color.accentColor).frame(width: 3, height: 18)
+            .opacity(selected ? 1 : 0).padding(.leading, 3)
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .foregroundStyle(Color.primary)
         .contentShape(Rectangle())
     }.buttonStyle(.plain)
+      .onHover { inside in
+        if inside { hoveredItem = item.id }
+        else if hoveredItem == item.id { hoveredItem = nil }
+      }
       .workspaceTooltip(item.title)
       .accessibilityAddTraits(selected ? .isSelected : [])
   }
@@ -545,9 +554,10 @@ struct WorkspaceMenuItem: Identifiable {
   }
   var body: some View {
     VStack(spacing: 16) {
-      Image(systemName: symbol).font(.system(size: 42, weight: .light))
-        .foregroundStyle(.secondary).accessibilityHidden(true)
-        .frame(height: 60)
+      Image(systemName: symbol).font(.system(size: 30, weight: .regular))
+        .foregroundStyle(Color.accentColor).accessibilityHidden(true)
+        .frame(width: 64, height: 64)
+        .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
       VStack(spacing: 8) {
         Text(title).font(.title2.weight(.semibold))
         Text(detail).font(.callout).foregroundStyle(.secondary)

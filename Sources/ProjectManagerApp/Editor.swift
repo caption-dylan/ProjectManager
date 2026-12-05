@@ -151,7 +151,7 @@
           VStack(spacing: 0) {
             sectionActionBar
             ScrollView {
-              VStack(alignment: .leading, spacing: 20) {
+              VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
                 sectionSaveGuidance
                 selectedSection
               }.padding(WorkspaceDesign.page).frame(maxWidth: .infinity, alignment: .topLeading)
@@ -981,7 +981,7 @@
     }
     var body: some View {
       VStack(alignment: .leading, spacing: 4) {
-        Text(title).font(.callout).foregroundStyle(.secondary)
+        Text(title).font(.callout.weight(.medium)).foregroundStyle(.primary)
         TextField(title, text: $text, axis: axis).labelsHidden().textFieldStyle(.roundedBorder).controlSize(.large)
           .accessibilityLabel(Text(title))
       }.frame(maxWidth: .infinity, alignment: .leading)
@@ -993,7 +993,7 @@
     init(_ title: String, value: Binding<Int>) { self.title = title; self._value = value }
     var body: some View {
       VStack(alignment: .leading, spacing: 4) {
-        Text(title).font(.callout).foregroundStyle(.secondary)
+        Text(title).font(.callout.weight(.medium)).foregroundStyle(.primary)
         TextField(title, value: $value, format: .number.grouping(.never)).labelsHidden().textFieldStyle(.roundedBorder).controlSize(.large).accessibilityLabel(Text(title))
       }
     }
@@ -1121,12 +1121,13 @@
     var body: some View {
       VStack(spacing: 0) {
         HStack {
-          Text(p?.name ?? m.projectsByID[projectID]?.name ?? "项目详情").font(.title2.weight(.semibold))
+          Text(p?.name ?? m.projectsByID[projectID]?.name ?? "项目详情").font(.title2.weight(.semibold)).lineLimit(1)
           if let p, p.repositories.isEmpty { CLIOpenButton(project: p) }
           Spacer()
           if let p { ConfigurationExportMenu(project: p) }
           WorkspaceCloseButton { dismiss() }
         }.padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.group)
+          .background(.bar)
         Divider()
         HStack(spacing: 0) {
           WorkspaceSidebar(title: "项目详情", items: menuItems, selection: $section,
