@@ -710,7 +710,7 @@
       WindowGroup {
         GeometryReader { geometry in
           Dashboard().environment(\.workspaceSize, geometry.size)
-        }.frame(minWidth: 720, minHeight: 520)
+        }.frame(minWidth: CGFloat(WorkspaceWindowLayout.minimumWidth), minHeight: 520)
           .environmentObject(model).environmentObject(model.buildHistory).environmentObject(model.cloneHistory)
           .preferredColorScheme(model.colorScheme).task {
           delegate.model = model
@@ -810,6 +810,7 @@
   // trimmed, debounced query, and clearing applies immediately.
   @MainActor private struct DashboardSearchField: View {
     @Binding var appliedQuery: String
+    let width: CGFloat
     @State private var search = ""
     @FocusState private var searchFocused: Bool
     @Environment(\.colorSchemeContrast) private var contrast
@@ -840,7 +841,7 @@
         .frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.logControlHeight, alignment: .trailing)
       }
       .padding(.leading, WorkspaceDesign.compact)
-      .frame(width: 200, height: 32)
+      .frame(width: width, height: 32)
       .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius))
       .overlay {
         RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius)
@@ -861,6 +862,7 @@
 
   @MainActor struct Dashboard: View {
     @EnvironmentObject var m: AppModel
+    @Environment(\.workspaceSize) private var workspaceSize
     @State private var appliedQuery = ""
     @State private var searchReset = 0
     @State private var remove: Project?
@@ -922,15 +924,16 @@
     var body: some View {
       let filtered = m.filteredProjects(appliedQuery)
       let archivedCount = m.searchIndex.archivedCount
+      let margin = CGFloat(WorkspaceWindowLayout.dashboardMargin)
       VStack(spacing: 0) {
-        HStack(spacing: WorkspaceDesign.row) {
+        HStack(spacing: workspaceSize.width < 680 ? WorkspaceDesign.compact : WorkspaceDesign.row) {
           VStack(alignment: .leading, spacing: 4) {
             Text("全部项目").font(.title.weight(.semibold))
             Text("\(m.projects.count - archivedCount) 个在架 · \(archivedCount) 个已下架 · \(m.searchIndex.repositoryCount) 个仓库")
               .foregroundStyle(.secondary).font(.subheadline.monospacedDigit()).lineLimit(1)
           }
           Spacer(minLength: WorkspaceDesign.compact)
-          DashboardSearchField(appliedQuery: $appliedQuery).id(searchReset)
+          DashboardSearchField(appliedQuery: $appliedQuery, width: CGFloat(WorkspaceWindowLayout.searchWidth(windowWidth: Double(workspaceSize.width)))).id(searchReset)
           HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
             ConfigurationImportButton()
             ConfigurationExportMenu()
@@ -944,7 +947,7 @@
           }.buttonStyle(.borderedProminent).controlSize(.regular)
             .workspaceTooltip("新增项目").accessibilityLabel("新增项目")
             .disabled(m.store == nil)
-        }.padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.group)
+        }.padding(.horizontal, margin).padding(.vertical, WorkspaceDesign.row)
           .background(Color(nsColor: .windowBackgroundColor))
         Divider()
         projectContent(filtered).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -961,11 +964,11 @@
             Text("\(filtered.count) 个项目")
           }
         }.foregroundStyle(.secondary).font(.caption.monospacedDigit())
-          .padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.compact)
+          .padding(.horizontal, margin).padding(.vertical, WorkspaceDesign.compact)
         if !m.buildNotice.isEmpty {
           Text(m.buildNotice).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
         }
-      }.frame(minWidth: 720, minHeight: 520).toolbar {
+      }.frame(minWidth: CGFloat(WorkspaceWindowLayout.minimumWidth), minHeight: 520).toolbar {
         ToolbarItemGroup(placement: .primaryAction) {
           Button {
             m.update("project_grid_mode", m.gridMode == .adaptive ? "single" : "adaptive")
@@ -1064,7 +1067,8 @@
     var body: some View {
       GeometryReader { geometry in
         let spacing = CGFloat(ProjectGridMode.spacing)
-        let available = max(1, geometry.size.width - 48)
+        let margin = CGFloat(WorkspaceWindowLayout.dashboardMargin)
+        let available = max(1, geometry.size.width - 2 * margin)
         let count = mode.columnCount(contentWidth: Double(available))
         let cardWidth = floor((available - CGFloat(count - 1) * spacing) / CGFloat(count))
         let columns = Array(repeating: GridItem(.fixed(cardWidth), spacing: spacing, alignment: .top), count: count)
@@ -1077,7 +1081,7 @@
                 onRemove: { onRemove(p) }, onOpenLog: { onOpenLog(p.id, $0) })
                 .equatable()
             }
-          }.padding(24)
+          }.padding(margin)
         }
         .workspaceFastControls()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1151,6 +1155,7 @@
   }
   @MainActor struct SettingsView: View {
     @EnvironmentObject var m: AppModel
+    @Environment(\.workspaceSize) private var workspaceSize
     @Environment(\.dismiss) private var dismiss
     @State private var section = "general"
     @State private var browserTesting = false
@@ -1205,7 +1210,8 @@
     }
     private var settingsContent: some View {
       HStack(spacing: 0) {
-        WorkspaceSidebar(title: "设置分类", items: menuItems, selection: $section, width: 152)
+        WorkspaceSidebar(title: "设置分类", items: menuItems, selection: $section,
+                         width: CGFloat(min(152, WorkspaceWindowLayout.sidebarWidth(contentWidth: Double(workspaceSize.width)))))
         Divider()
         settingsForm
           .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -7,7 +7,7 @@ header = s.split('private var settingsHeader:',1)[1].split('private var settings
 form = s.split('private var settingsForm:',1)[1]
 checks = {
     'all five sidebar categories retained': all(f'id: "{k}"' in s for k in ['general','cli','browser','jenkins','nicedb']),
-    'sidebar retains selection binding': 'WorkspaceSidebar(title: "设置分类", items: menuItems, selection: $section, width: 152)' in content,
+    'sidebar retains selection binding': 'WorkspaceSidebar(title: "设置分类", items: menuItems, selection: $section,' in content and 'WorkspaceWindowLayout.sidebarWidth(contentWidth:' in content,
     'right pane directly displays form': 'Divider()\n        settingsForm\n' in content,
     'no repeated category title or horizontal separator': 'Text(' not in content and '.title2' not in content and content.count('Divider()') == 1,
     'form fills available space and retains category identity': '.frame(maxWidth: .infinity, maxHeight: .infinity)' in content and '.id(section)' in form,

@@ -405,10 +405,21 @@ public enum ProjectPaths {
   }
 }
 
+/// Shared content-size rules for a compact workspace without shrinking control targets.
+public enum WorkspaceWindowLayout {
+  public static let minimumWidth: Double = 560
+  public static let dashboardMargin: Double = 12
+  public static func searchWidth(windowWidth: Double) -> Double { windowWidth < 680 ? 144 : 200 }
+  public static func sidebarWidth(contentWidth: Double) -> Double {
+    contentWidth < 640 ? 136 : contentWidth < 800 ? 152 : 184
+  }
+  public static func pagePadding(contentWidth: Double) -> Double { contentWidth < 640 ? 12 : 24 }
+}
+
 /// Bounded sheet size for the presenting content area (also used by nested sheets).
 public enum WorkspaceSheetLayout {
   public static func size(parentWidth: Double, parentHeight: Double, preferredWidth: Double, preferredHeight: Double) -> (width: Double, height: Double) {
-    let availableWidth = max(1, parentWidth - 32)
+    let availableWidth = max(1, parentWidth - (parentWidth < 640 ? 24 : 32))
     let availableHeight = max(1, parentHeight - 48)
     return (min(availableWidth, max(1, preferredWidth)), min(availableHeight, max(1, preferredHeight)))
   }

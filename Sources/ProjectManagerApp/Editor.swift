@@ -146,7 +146,7 @@
         Divider()
         HStack(spacing: 0) {
           WorkspaceSidebar(title: "项目配置", items: menuItems, selection: $section,
-                           width: workspaceSize.width < 800 ? 152 : 184)
+                           width: CGFloat(WorkspaceWindowLayout.sidebarWidth(contentWidth: Double(workspaceSize.width))))
           Divider()
           VStack(spacing: 0) {
             sectionActionBar
@@ -154,7 +154,7 @@
               VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
                 sectionSaveGuidance
                 selectedSection
-              }.padding(WorkspaceDesign.page).frame(maxWidth: .infinity, alignment: .topLeading)
+              }.padding(pagePadding).frame(maxWidth: .infinity, alignment: .topLeading)
             }.id(section).frame(maxWidth: .infinity, maxHeight: .infinity)
           }
           .background(Color(nsColor: .windowBackgroundColor))
@@ -164,7 +164,7 @@
           ProgressView().controlSize(.small).opacity(saving ? 1 : 0)
             .frame(width: 16, height: 16).accessibilityHidden(!saving)
           Text(parsed ? "保存将覆盖已导入的资源" : "单独保存立即生效；关闭将放弃未保存修改")
-            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            .font(.caption).foregroundStyle(.secondary).lineLimit(workspaceSize.width < 640 ? 2 : 1)
           Spacer()
           Button(parsed ? "确认覆盖并保存" : "保存全部") {
             saveAll()
@@ -211,6 +211,7 @@
         }
       }
     }
+    private var pagePadding: CGFloat { CGFloat(WorkspaceWindowLayout.pagePadding(contentWidth: Double(workspaceSize.width))) }
     private var sectionTitle: String {
       menuItems.first(where: { $0.id == section })?.title ?? "当前分类"
     }
@@ -219,12 +220,18 @@
     // background on the right pane avoids the separate material strip.
     @ViewBuilder private var sectionActionBar: some View {
       if let target = ProjectEditSection(rawValue: section) {
-        HStack(spacing: WorkspaceDesign.row) {
-          sectionResourceActions(target)
-          Spacer(minLength: 0)
-          sectionSaveButton(target)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: WorkspaceDesign.row) {
+            sectionResourceActions(target)
+            Spacer(minLength: 0)
+            sectionSaveButton(target)
+          }
+          VStack(alignment: .leading, spacing: WorkspaceDesign.compact) {
+            HStack(spacing: WorkspaceDesign.compact) { sectionResourceActions(target) }
+            sectionSaveButton(target).frame(maxWidth: .infinity, alignment: .trailing)
+          }
         }
-        .padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.row)
+        .padding(.horizontal, pagePadding).padding(.vertical, WorkspaceDesign.row)
         .frame(maxWidth: .infinity, alignment: .leading)
         Divider()
       } else if section == "import" {
@@ -232,7 +239,7 @@
           importPreviewButton
           Spacer(minLength: 0)
         }
-        .padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.row)
+        .padding(.horizontal, pagePadding).padding(.vertical, WorkspaceDesign.row)
         .frame(maxWidth: .infinity, alignment: .leading)
         Divider()
       }
@@ -1131,7 +1138,7 @@
         Divider()
         HStack(spacing: 0) {
           WorkspaceSidebar(title: "项目详情", items: menuItems, selection: $section,
-                           width: workspaceSize.width < 800 ? 152 : 184)
+                           width: CGFloat(WorkspaceWindowLayout.sidebarWidth(contentWidth: Double(workspaceSize.width))))
           Divider()
         if let d = currentSnapshot?.draft {
           ScrollView {
@@ -1180,7 +1187,7 @@
               } else {
                 environmentResources(d)
               }
-            }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(CGFloat(WorkspaceWindowLayout.pagePadding(contentWidth: Double(workspaceSize.width)))).frame(maxWidth: .infinity, alignment: .leading)
           }.id(section).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if loadedRevision == m.detailRevision, let loadError {
           VStack(spacing: 12) {
