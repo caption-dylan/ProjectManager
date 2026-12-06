@@ -1094,6 +1094,7 @@
   }
   @MainActor struct ProjectDetail: View {
     let session: ProjectDetailSession
+    let onClose: () -> Void
     var projectID: Int64 { session.projectID }
     @EnvironmentObject var m: AppModel
     @EnvironmentObject var cloneHistory: CloneLogState
@@ -1103,8 +1104,9 @@
     @State private var retryID = UUID()
     @Environment(\.workspaceSize) private var workspaceSize
     @State private var section: String
-    init(session: ProjectDetailSession) {
+    init(session: ProjectDetailSession, onClose: @escaping () -> Void) {
       self.session = session
+      self.onClose = onClose
       _section = State(initialValue: session.section)
       _snapshot = State(initialValue: session.snapshot)
       _loadedRevision = State(initialValue: session.revision)
@@ -1141,7 +1143,7 @@
             ConfigurationExportMenu(project: p)
             WorkspaceIconButton(symbol: "square.and.pencil", title: "编辑项目") { m.edit(p) }
           }
-          WorkspaceCloseButton { m.detailTabs.close(projectID) }
+          WorkspaceCloseButton(action: onClose)
         }.padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.group)
           .background(.bar)
         Divider()
