@@ -845,7 +845,7 @@
             ? nil : NSAppearance(named: model.appearance == "dark" ? .darkAqua : .aqua)
         }
       }.defaultSize(width: 1050, height: 760)
-        .commands { WorkspaceSettingsCommands() }
+        .commands { WorkspaceSettingsCommands(tabs: model.detailTabs) }
     }
   }
   // Route the application menu and Command-comma to the active dashboard,
@@ -861,11 +861,24 @@
   }
   @MainActor private struct WorkspaceSettingsCommands: Commands {
     @FocusedValue(\.workspaceSettingsPresentation) private var presentation
+    @ObservedObject var tabs: ProjectDetailTabs
     var body: some Commands {
       CommandGroup(replacing: .appSettings) {
         Button("设置…") { presentation?.wrappedValue = true }
           .keyboardShortcut(",", modifiers: .command)
           .disabled(presentation == nil || presentation?.wrappedValue == true)
+      }
+      // Replace the system Close Window command, rather than competing for Cmd-W.
+      // The permanent dashboard is not a closable tab.
+      CommandGroup(replacing: .saveItem) {
+        Button("关闭当前标签页") {
+          guard let id = tabs.selectedID, let window = NSApp.keyWindow,
+                window.attachedSheet == nil, window.sheetParent == nil,
+                NSApp.modalWindow == nil else { return }
+          tabs.close(id)
+        }
+        .keyboardShortcut("w", modifiers: .command)
+        .disabled(presentation == nil || tabs.selectedID == nil)
       }
     }
   }
