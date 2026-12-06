@@ -801,7 +801,7 @@
             .allowsHitTesting(tabs.selectedID == nil)
             .accessibilityHidden(tabs.selectedID != nil)
           if let session = tabs.active {
-            ProjectDetail(session: session).id(session.id)
+            ProjectDetail(session: session, onClose: { tabs.close(session.projectID) }).id(session.id)
           }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
       }
@@ -845,7 +845,7 @@
             ? nil : NSAppearance(named: model.appearance == "dark" ? .darkAqua : .aqua)
         }
       }.defaultSize(width: 1050, height: 760)
-        .commands { WorkspaceSettingsCommands() }
+        .commands { WorkspaceSettingsCommands(tabs: model.detailTabs) }
     }
   }
   // Route the application menu and Command-comma to the active dashboard,
@@ -861,11 +861,24 @@
   }
   @MainActor private struct WorkspaceSettingsCommands: Commands {
     @FocusedValue(\.workspaceSettingsPresentation) private var presentation
+    @ObservedObject var tabs: ProjectDetailTabs
     var body: some Commands {
       CommandGroup(replacing: .appSettings) {
         Button("设置…") { presentation?.wrappedValue = true }
           .keyboardShortcut(",", modifiers: .command)
           .disabled(presentation == nil || presentation?.wrappedValue == true)
+      }
+      // Replace the system Close Window command, rather than competing for Cmd-W.
+      // The permanent dashboard is not a closable tab.
+      CommandGroup(replacing: .saveItem) {
+        Button("关闭当前标签页") {
+          guard let id = tabs.selectedID, let window = NSApp.keyWindow,
+                window.attachedSheet == nil, window.sheetParent == nil,
+                NSApp.modalWindow == nil else { return }
+          tabs.close(id)
+        }
+        .keyboardShortcut("w", modifiers: .command)
+        .disabled(presentation == nil || tabs.selectedID == nil)
       }
     }
   }
@@ -994,9 +1007,15 @@
     @State private var configuringProject: Project?
     @State private var buildLog: DashboardLogSession?
     @State private var showSettings = false
+    @State private var detailPopup: ProjectDetailSession?
+    // The editor belongs to the presenting detail sheet when one is open.
+    private var dashboardEditor: Binding<EditorSession?> {
+      Binding(get: { detailPopup == nil ? m.editing : nil },
+              set: { if detailPopup == nil { m.editing = $0 } })
+    }
     private var settingsPresentation: Binding<Bool> {
       Binding(get: { showSettings }, set: { value in
-        if !value || (m.editing == nil && configuringProject == nil && buildLog == nil) {
+        if !value || (m.editing == nil && configuringProject == nil && buildLog == nil && detailPopup == nil) {
           showSettings = value
         }
       })
@@ -1042,6 +1061,10 @@
         availability: m.directoryAvailability, tools: m.repositoryTools,
         bindingsRevision: m.bindingsRevision, buildRevision: m.buildRevision,
         launching: m.launching, failed: m.failedLaunchIDs, exportEnabled: m.store != nil,
+        onOpenDetailPopup: { project in
+          m.recordSearchSelection(project.id)
+          detailPopup = ProjectDetailSession(project)
+        },
         onConfigure: { m.recordSearchSelection($0.id); configuringProject = $0 }, onRemove: { remove = $0 },
         onOpenLog: { projectID, route in buildLog = DashboardLogSession(projectID: projectID, route: route) })
         .equatable()
@@ -1131,8 +1154,23 @@
       }.focusedSceneValue(\.workspaceSettingsPresentation, settingsPresentation)
       .sheet(isPresented: $showSettings) {
         WorkspaceSheet(width: 760, height: 580) { SettingsView().environmentObject(m) }
-      }.sheet(item: $m.editing, onDismiss: { m.editorDidDismiss() }) { s in
+      }.sheet(item: dashboardEditor, onDismiss: { m.editorDidDismiss() }) { s in
         WorkspaceSheet(width: 960, height: 680) { ProjectEditorLoader(session: s, m: m) }
+      }.sheet(item: $detailPopup) { session in
+        WorkspaceSheet(width: 960, height: 680) {
+          ProjectDetail(session: session, onClose: { detailPopup = nil })
+            .sheet(item: $m.editing, onDismiss: { m.editorDidDismiss() }) { s in
+              WorkspaceSheet(width: 960, height: 680) { ProjectEditorLoader(session: s, m: m) }
+            }
+            .alert("操作失败", isPresented: Binding(
+              get: { m.error != nil && m.editing == nil },
+              set: { if !$0 && m.editing == nil { m.error = nil } }
+            )) {
+              Button("确定") { m.error = nil }
+            } message: {
+              Text(m.error ?? "")
+            }
+        }
       }.sheet(item: $configuringProject) { p in
         JobConfigurationSheet(projectID: p.id).environmentObject(m)
       }.sheet(item: $buildLog) { session in
@@ -1140,7 +1178,7 @@
           BuildLogRouteView(projectID: session.projectID, route: session.route).environmentObject(m)
         }
       }.alert(
-        "操作失败", isPresented: Binding(get: { m.error != nil && m.editing == nil && configuringProject == nil && buildLog == nil && !showSettings }, set: { if !$0 && m.editing == nil && configuringProject == nil && buildLog == nil && !showSettings { m.error = nil } })
+        "操作失败", isPresented: Binding(get: { m.error != nil && m.editing == nil && configuringProject == nil && buildLog == nil && detailPopup == nil && !showSettings }, set: { if !$0 && m.editing == nil && configuringProject == nil && buildLog == nil && detailPopup == nil && !showSettings { m.error = nil } })
       ) {
         Button("确定") { m.error = nil }
       } message: {
@@ -1179,6 +1217,7 @@
     let launching: Set<Int64>
     let failed: Set<Int64>
     let exportEnabled: Bool
+    let onOpenDetailPopup: (Project) -> Void
     let onConfigure: (Project) -> Void
     let onRemove: (Project) -> Void
     let onOpenLog: (Int64, BuildLogRoute) -> Void
@@ -1202,7 +1241,8 @@
             ForEach(projects) { p in
               DashboardCard(m: m, p: p, rows: m.dashboardRows(projectID: p.id),
                 availability: availability[p.id], tools: tools, exportEnabled: exportEnabled,
-                compactActions: cardWidth < 580, onConfigure: { onConfigure(p) },
+                compactActions: cardWidth < 580, onOpenDetailPopup: { onOpenDetailPopup(p) },
+                onConfigure: { onConfigure(p) },
                 onRemove: { onRemove(p) }, onOpenLog: { onOpenLog(p.id, $0) })
                 .equatable()
             }
@@ -1224,6 +1264,7 @@
     let tools: RepositoryToolAvailability
     let exportEnabled: Bool
     let compactActions: Bool
+    let onOpenDetailPopup: () -> Void
     let onConfigure: () -> Void
     let onRemove: () -> Void
     let onOpenLog: (BuildLogRoute) -> Void
@@ -1242,7 +1283,8 @@
     }
     private func projectActions(_ p: Project) -> some View {
       HStack(spacing: 4) {
-        WorkspaceIconButton(symbol: "info.circle", title: "项目详情") { m.openDetail(p) }
+        WorkspaceIconButton(symbol: "info.circle", title: "弹窗查看项目详情", action: onOpenDetailPopup)
+        WorkspaceIconButton(symbol: "macwindow", title: "在 Tab 中打开项目详情") { m.openDetail(p) }
         WorkspaceIconButton(symbol: "square.and.pencil", title: "编辑项目") { m.edit(p) }
         ConfigurationExportControl(m: m, project: p, iconOnly: true, enabled: exportEnabled)
         WorkspaceIconButton(symbol: p.isArchived ? "arrow.up.bin" : "archivebox",
