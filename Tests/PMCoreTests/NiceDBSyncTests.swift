@@ -73,6 +73,27 @@ final class NiceDBSyncTests: XCTestCase {
       }
     }
   }
+  func testMongoAuthSourceDefaultsToEachDatabaseForSyncAndTest() throws {
+    for environment in ["TEST", "PROD"] {
+      for explicit in [nil, "", "  ", " admin "] as [String?] {
+        var resource = db("MONGODB", environment: environment)
+        resource.schemas = [Schema(name: "one"), Schema(name: "two")]
+        resource.extra["authSource"] = explicit
+        let sync = try rows(NiceDBImportPlan.make(projectName: "p", databases: [resource], environment: environment))
+        let temporary = try NiceDBTestPlan.make(database: resource)
+        XCTAssertEqual(sync.count, 2)
+        XCTAssertEqual(temporary.entries.count, 2)
+        for (index, schema) in ["one", "two"].enumerated() {
+          let tested = try XCTUnwrap(JSONSerialization.jsonObject(with: temporary.entries[index].payload) as? [String: Any])
+          for row in [sync[index], tested] {
+            let target = try XCTUnwrap(row["target"] as? [String: Any])
+            XCTAssertEqual(target["database"] as? String, schema)
+            XCTAssertEqual(target["auth_source"] as? String, explicit == " admin " ? "admin" : schema)
+          }
+        }
+      }
+    }
+  }
   func testInvalidFieldsAndEnvironment() throws {
     var a = db(); a.port = 0
     XCTAssertThrowsError(try NiceDBImportPlan.make(projectName: "p", databases: [a], environment: "TEST"))

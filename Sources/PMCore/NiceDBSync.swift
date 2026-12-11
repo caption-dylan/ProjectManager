@@ -70,10 +70,11 @@ public struct NiceDBImportPlan: Sendable {
         record["target"] = ["driver": driver, "host": host, "port": db.port,
           "database": db.index ?? 0, "user": db.username, "tls": "disable", "ca_file": NSNull(),
           "ssh": NSNull(), "mode": ["kind": "single"]] as [String: Any]
-      } else if driver == "mongodb", let auth = db.extra["authSource"], !trim(auth).isEmpty {
+      } else if driver == "mongodb" {
+        let auth = trim(db.extra["authSource"] ?? "")
         record["target"] = ["driver": driver, "host": host, "port": db.port,
           "database": c.schema, "user": db.username, "tls": "disable", "ca_file": NSNull(),
-          "ssh": NSNull(), "srv": false, "auth_source": trim(auth), "options": ""] as [String: Any]
+          "ssh": NSNull(), "srv": false, "auth_source": auth.isEmpty ? c.schema : auth, "options": ""] as [String: Any]
       } else {
         record["driver"] = driver
         record["tls"] = "disable"
