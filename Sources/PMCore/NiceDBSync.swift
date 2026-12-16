@@ -376,6 +376,7 @@ public enum NiceDBCLI {
     }
     var seenIndices = Set<Int>()
     var seenIDs = Set<String>()
+    var conflicts: [String] = []
     for item in items {
       guard rows.indices.contains(item.index), seenIndices.insert(item.index).inserted,
             let connection = item.connection, UUID(uuidString: connection.id) != nil,
@@ -388,9 +389,23 @@ public enum NiceDBCLI {
       let old = existing.filter { $0.id == connection.id }
       switch item.action {
       case "updated":
-        guard let groupID, old.count == 1, old[0].folder == groupID,
-              old[0].environment == environment, old[0].driver == connection.driver else {
-          throw PMError("NiceDB 已有匹配连接属于其他项目、环境或驱动，已阻止覆盖。")
+        guard old.count == 1 else {
+          conflicts.append("连接「\(connection.name)」：无法在现有列表中唯一确认该记录")
+          break
+        }
+        var differences: [String] = []
+        if groupID == nil || old[0].folder != groupID {
+          let owner = old[0].folder.map { id in folders.first { $0.id == id }?.name ?? "未知分组" } ?? "未分组"
+          differences.append("所在分组：\(owner)（当前项目：\(plan.group)）")
+        }
+        if old[0].environment != environment {
+          differences.append("环境：\(old[0].environment)（当前：\(environment)）")
+        }
+        if old[0].driver != connection.driver {
+          differences.append("驱动：\(old[0].driver)（当前：\(connection.driver)）")
+        }
+        if !differences.isEmpty {
+          conflicts.append("连接「\(old[0].name)」：" + differences.joined(separator: "；"))
         }
       case "created":
         guard old.isEmpty else { throw PMError("NiceDB 预检连接 ID 冲突，尚未同步。") }
@@ -406,6 +421,10 @@ public enum NiceDBCLI {
       default: throw PMError("NiceDB 更新预检返回未知操作，尚未同步。")
       }
       rows[item.index]["id"] = connection.id
+    }
+    guard conflicts.isEmpty else {
+      throw PMError("已阻止覆盖以下 NiceDB 连接，本次未同步任何数据：\n" + conflicts.joined(separator: "\n")
+                    + "\n请在 NiceDB 中核对，或修改本项目的连接名称和地址后重试。")
     }
     let payload = try JSONSerialization.data(withJSONObject: rows, options: [.sortedKeys])
     guard payload.count <= 16 * 1024 * 1024 else { throw PMError("同步内容超过 NiceDB CLI 的 16 MiB 输入限制。") }
