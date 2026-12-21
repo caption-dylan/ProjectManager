@@ -1103,7 +1103,6 @@
     @State private var loadedRevision: UUID?
     @State private var loadError: String?
     @State private var retryID = UUID()
-    @State private var loadGeneration = UUID()
     @Environment(\.workspaceSize) private var workspaceSize
     @State private var section: String
     @State private var showResources = true
@@ -1127,7 +1126,7 @@
       .init(id: "HISTORY", title: "构建历史", symbol: "clock.arrow.circlepath")
     ]
     private var currentSnapshot: ProjectDetailSnapshot? {
-      loadedRevision == m.detailRevision ? snapshot : nil
+      snapshot
     }
     var p: Project? { currentSnapshot?.project }
     private struct LoadKey: Equatable {
@@ -1279,23 +1278,22 @@
       .sheet(isPresented: $showJobConfiguration) {
         JobConfigurationSheet(projectID: projectID).environmentObject(m)
       }
-      .task(id: loadKey) {
-        let key = loadKey
-        if loadedRevision == key.revision && snapshot != nil && loadError == nil { return }
+      .task(id: retryID) {
+        if snapshot != nil && loadError == nil { return }
         snapshot = nil
         loadError = nil
         do {
           guard let store = m.store else { throw PMError("数据库未初始化") }
           let fresh = try await store.detailSnapshot(projectID: projectID)
-          guard !Task.isCancelled, key == loadKey else { return }
+          guard !Task.isCancelled else { return }
           snapshot = fresh
-          loadedRevision = key.revision
+          loadedRevision = m.detailRevision
           session.snapshot = fresh
-          session.revision = key.revision
+          session.revision = m.detailRevision
         } catch {
-          guard !Task.isCancelled, key == loadKey else { return }
+          guard !Task.isCancelled else { return }
           loadError = (error as? PMError)?.message ?? "读取项目配置失败，请重新加载。"
-          loadedRevision = key.revision
+          loadedRevision = m.detailRevision
         }
       }
     }
