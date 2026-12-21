@@ -174,7 +174,11 @@ import PMCore
         .foregroundStyle(page == id ? Color.accentColor : Color.secondary)
         .background(page == id ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
         .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(page == id ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.12)) }
+        // Make the complete tab surface clickable, not only the text and symbol.
+        .contentShape(Rectangle())
     }
+    .frame(maxWidth: .infinity)
+    .contentShape(Rectangle())
     .buttonStyle(.plain)
   }
 
