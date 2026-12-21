@@ -1155,8 +1155,10 @@
                 }
               }
             } label: {
-              Label(selectedWorkspaceTabID == "terminal" ? "终端" : (internationalizationTabs[selectedWorkspaceTabID]?.name ?? "国际化"),
-                    systemImage: selectedWorkspaceTabID == "terminal" ? "terminal" : "globe")
+              Label(
+                internationalizationTabs.first(where: { $0.id == selectedWorkspaceTabID })?.name ?? "终端",
+                systemImage: internationalizationTabs.contains(where: { $0.id == selectedWorkspaceTabID }) ? "globe" : "terminal"
+              )
                 .lineLimit(1)
             }.fixedSize()
           }.frame(maxWidth: .infinity, alignment: .leading)
