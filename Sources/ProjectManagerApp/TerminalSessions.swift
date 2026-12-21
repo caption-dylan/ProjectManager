@@ -202,7 +202,7 @@
                 }
               }
             } label: { Image(systemName: "plus") }
-              .fixedSize().help("新建终端").accessibilityLabel("新建终端")
+              .fixedSize().help("新建终端或 Git 工作区").accessibilityLabel("新建终端或 Git 工作区")
           }
         }.padding(WorkspaceDesign.compact)
         if let failure { Text(failure).font(.callout).foregroundStyle(.orange) }

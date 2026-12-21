@@ -8,7 +8,13 @@ public struct GitChange: Identifiable, Hashable, Sendable {
   public var id: String { path }
   public var isStaged: Bool { indexStatus != " " && indexStatus != "?" }
   public var isUnstaged: Bool { workTreeStatus != " " || isUntracked }
+  public var isConflict: Bool {
+    indexStatus == "U" || workTreeStatus == "U" ||
+      (indexStatus == "A" && workTreeStatus == "A") ||
+      (indexStatus == "D" && workTreeStatus == "D")
+  }
   public var statusLabel: String {
+    if isConflict { return "冲突" }
     if isUntracked { return "未跟踪" }
     if indexStatus == "A" || workTreeStatus == "A" { return "新增" }
     if indexStatus == "D" || workTreeStatus == "D" { return "删除" }
@@ -37,7 +43,7 @@ public struct GitRepositorySnapshot: Sendable {
   public let branches: [String]
   public let commits: [GitCommit]
   public var isClean: Bool { staged.isEmpty && unstaged.isEmpty }
-  public var changeCount: Int { staged.count + unstaged.count }
+  public var changeCount: Int { Set(staged.map(\.path) + unstaged.map(\.path)).count }
 }
 
 /// Git CLI adapter. Commands are passed as argv (never through a shell) and run off the UI thread.
@@ -76,7 +82,7 @@ public enum GitManager {
       let changes = parseStatusOutput(statusOutput)
       return GitRepositorySnapshot(
         branch: branch, upstream: upstream, ahead: ahead, behind: behind,
-        remoteURL: remoteResult.status == 0 && !remoteResult.output.isEmpty ? remoteResult.output : nil,
+        remoteURL: remoteResult.status == 0 && !remoteResult.output.isEmpty ? sanitized(remoteResult.output) : nil,
         staged: changes.filter(\.isStaged), unstaged: changes.filter(\.isUnstaged),
         branches: branches, commits: commits
       )
@@ -87,15 +93,15 @@ public enum GitManager {
     try validatePath(path)
     return try await Task.detached(priority: .utility) {
       if !staged {
-        let tracked = try run(directory, executable, ["ls-files", "--error-unmatch", "--", path], allowFailure: true)
+        let tracked = try run(directory, executable, ["ls-files", "--error-unmatch", "--", literalPath(path)], allowFailure: true)
         if tracked.status != 0 {
-          return try run(directory, executable, ["diff", "--no-index", "--no-ext-diff", "--no-color", "/dev/null", path],
+          return try run(directory, executable, ["diff", "--no-index", "--no-ext-diff", "--no-color", "--", "/dev/null", path],
                          allowFailure: true).output
         }
       }
       var arguments = ["diff", "--no-ext-diff", "--no-color"]
       if staged { arguments.append("--cached") }
-      arguments += ["--", path]
+      arguments += ["--", literalPath(path)]
       return try run(directory, executable, arguments).output
     }.value
   }
@@ -103,7 +109,7 @@ public enum GitManager {
   public static func stage(directory: URL, executable: String, paths: [String]) async throws {
     guard !paths.isEmpty else { return }
     try paths.forEach(validatePath)
-    try await perform(directory, executable, ["add", "--"] + paths)
+    try await perform(directory, executable, ["add", "--"] + paths.map(literalPath))
   }
 
   public static func stageAll(directory: URL, executable: String) async throws {
@@ -116,9 +122,9 @@ public enum GitManager {
     try await Task.detached(priority: .userInitiated) {
       let head = try run(directory, executable, ["rev-parse", "--verify", "HEAD"], allowFailure: true)
       if head.status == 0 {
-        _ = try run(directory, executable, ["reset", "-q", "HEAD", "--"] + paths)
+        _ = try run(directory, executable, ["reset", "-q", "HEAD", "--"] + paths.map(literalPath))
       } else {
-        _ = try run(directory, executable, ["rm", "--cached", "--"] + paths)
+        _ = try run(directory, executable, ["rm", "--cached", "--"] + paths.map(literalPath))
       }
     }.value
   }
@@ -129,7 +135,7 @@ public enum GitManager {
       if head.status == 0 {
         _ = try run(directory, executable, ["reset", "-q", "HEAD", "--", "."])
       } else {
-        _ = try run(directory, executable, ["rm", "-r", "--cached", "--ignore-unmatch", "--", "."])
+        _ = try run(directory, executable, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ":(literal)."])
       }
     }.value
   }
@@ -185,6 +191,16 @@ public enum GitManager {
     return result
   }
 
+  private static func literalPath(_ path: String) -> String { ":(literal)\(path)" }
+
+  private static func sanitized(_ output: String) -> String {
+    output.replacingOccurrences(
+      of: #"(?i)(https?://)[^/\s@]+@"#,
+      with: "$1***@",
+      options: .regularExpression
+    )
+  }
+
   private static func validatePath(_ path: String) throws {
     guard !path.isEmpty, !path.hasPrefix("/"),
       !path.split(separator: "/", omittingEmptySubsequences: false).contains(".."),
@@ -231,7 +247,7 @@ public enum GitManager {
       process.waitUntilExit()
       let output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
       if process.terminationStatus != 0 && !allowFailure {
-        throw PMError(output.isEmpty ? "Git 操作失败（退出码 \(process.terminationStatus)）" : output)
+        throw PMError(output.isEmpty ? "Git 操作失败（退出码 \(process.terminationStatus)）" : sanitized(output))
       }
       return CommandResult(output: output, status: process.terminationStatus)
     } catch let error as PMError {

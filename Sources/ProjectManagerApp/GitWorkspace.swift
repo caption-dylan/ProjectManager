@@ -238,8 +238,8 @@ import SwiftUI
               select(change, staged: staged)
             } label: {
               HStack(spacing: 7) {
-                Image(systemName: change.isUntracked ? "plus.circle" : "doc.text")
-                  .foregroundStyle(change.isUntracked ? Color.green : Color.secondary)
+                Image(systemName: change.isConflict ? "exclamationmark.triangle.fill" : (change.isUntracked ? "plus.circle" : "doc.text"))
+                  .foregroundStyle(change.isConflict ? Color.orange : (change.isUntracked ? Color.green : Color.secondary))
                   .frame(width: 16)
                 Text(change.path)
                   .font(.system(.caption, design: .monospaced))

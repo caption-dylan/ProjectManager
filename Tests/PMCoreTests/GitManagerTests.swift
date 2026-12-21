@@ -27,6 +27,12 @@ final class GitManagerTests: XCTestCase {
     XCTAssertEqual(changes.first?.path, "Sources/My File.swift")
   }
 
+  func testConflictStatusIsIdentified() {
+    let changes = GitManager.parseStatusOutput("UU Sources/Conflict.swift\0")
+    XCTAssertEqual(changes.first?.statusLabel, "冲突")
+    XCTAssertEqual(changes.first?.isConflict, true)
+  }
+
   func testRenameConsumesTheFollowingOriginalPathRecord() {
     let changes = GitManager.parseStatusOutput("R  Sources/New.swift\0Sources/Old.swift\0 M README.md\0")
     XCTAssertEqual(changes.map(\.path), ["Sources/New.swift", "README.md"])
