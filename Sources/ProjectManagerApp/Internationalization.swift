@@ -34,59 +34,60 @@ import PMCore
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack {
-        VStack(alignment: .leading, spacing: 3) {
-          Text("国际化").font(.title2.weight(.semibold))
-          Text(projectName).font(.caption).foregroundStyle(.secondary)
+      HStack(spacing: 12) {
+        ZStack {
+          RoundedRectangle(cornerRadius: 11).fill(Color.accentColor.opacity(0.13))
+          Image(systemName: "character.bubble.fill")
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(Color.accentColor)
         }
-        Spacer()
-        if loading { ProgressView().controlSize(.small) }
-        Button { Task { await identify(force: true) } } label: { Image(systemName: "arrow.clockwise") }
-          .workspaceIconAction().help("重新识别目录").disabled(loading || applying)
-        Button { chooseDirectory() } label: { Image(systemName: "folder") }
-          .workspaceIconAction().help("手动绑定目录").disabled(applying)
-      }.padding(WorkspaceDesign.group)
+        .frame(width: 40, height: 40)
+        VStack(alignment: .leading, spacing: 3) {
+          Text("国际化工作区").font(.title3.weight(.semibold))
+          Text(projectName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        Spacer(minLength: 8)
+        if loading || applying { ProgressView().controlSize(.small) }
+        WorkspaceIconButton(symbol: "arrow.clockwise", title: "重新扫描国际化目录") {
+          Task { await identify(force: true) }
+        }
+        .disabled(loading || applying)
+        WorkspaceIconButton(symbol: "folder.badge.gearshape", title: "绑定国际化目录") {
+          chooseDirectory()
+        }
+        .disabled(applying)
+      }
+      .padding(.horizontal, WorkspaceDesign.page)
+      .padding(.vertical, WorkspaceDesign.group)
+      .background(.bar)
       Divider()
-      if loading {
-        VStack(spacing: 10) { ProgressView(); Text(status).font(.callout).foregroundStyle(.secondary) }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else if !isBound {
-        VStack(spacing: 12) {
-          Image(systemName: "globe").font(.system(size: 30)).foregroundStyle(.secondary)
-          Text("尚未找到国际化目录").font(.headline)
-          Text(status).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-          Button("选择项目内目录") { chooseDirectory() }.workspaceSecondaryAction()
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else {
-        VStack(spacing: 0) {
-          HStack(spacing: 8) {
-            Image(systemName: "folder.badge.checkmark").foregroundStyle(.green)
-            VStack(alignment: .leading, spacing: 2) {
-              Text(config.directory).font(.callout.weight(.medium)).lineLimit(1)
-              Text("Properties · \(languageFileCount) 个语言文件")
-                .font(.caption).foregroundStyle(.secondary)
+      ScrollView {
+        VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
+          if loading {
+            VStack(spacing: 12) {
+              ProgressView()
+              Text(status).font(.callout).foregroundStyle(.secondary)
             }
-            Spacer()
-            Text("已自动绑定").font(.caption).foregroundStyle(.secondary)
-          }.padding(.horizontal, WorkspaceDesign.group).padding(.vertical, 10)
-          Divider()
-          HStack(spacing: 4) {
-            segment("项目翻译", "translation")
-            segment("提取合成", "assembly")
-          }.padding(WorkspaceDesign.group)
-          ScrollView {
-            VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
-              if page == "translation" { translationPage } else { assemblyPage }
-              if !logs.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                  Text("执行记录").font(.headline)
-                  ForEach(Array(logs.enumerated()), id: \.offset) { _, line in Text(line).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
-                }.workspaceContentSurface()
-              }
-            }.padding(WorkspaceDesign.group).frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 260)
+          } else if !isBound {
+            discoveryEmptyState
+          } else {
+            directoryOverview
+            HStack(spacing: 8) {
+              segment("项目翻译", "translation", symbol: "character.book.closed")
+              segment("提取合成", "assembly", symbol: "arrow.triangle.merge")
+            }
+            if page == "translation" { translationPage } else { assemblyPage }
+          }
+          if !logs.isEmpty {
+            executionLog
           }
         }
+        .padding(WorkspaceDesign.page)
+        .frame(maxWidth: 980, alignment: .leading)
+        .frame(maxWidth: .infinity)
       }
+      .background(Color(nsColor: .windowBackgroundColor))
     }
     .task(id: projectID) { await identify(force: false) }
     .confirmationDialog("选择国际化目录", isPresented: $choosingCandidate, titleVisibility: .visible) {
@@ -99,75 +100,282 @@ import PMCore
     } message: { Text("发现多个候选目录，请选择当前项目实际使用的目录。") }
   }
 
-  private func segment(_ title: String, _ id: String) -> some View {
+  private var discoveryEmptyState: some View {
+    VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
+      HStack(spacing: 12) {
+        Image(systemName: "folder.badge.questionmark")
+          .font(.system(size: 28))
+          .foregroundStyle(.secondary)
+          .frame(width: 52, height: 52)
+          .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
+        VStack(alignment: .leading, spacing: 4) {
+          Text("尚未绑定国际化目录").font(.headline)
+          Text("已扫描当前仓库，暂时没有找到符合条件的 Properties 语言目录。")
+            .font(.callout).foregroundStyle(.secondary)
+        }
+      }
+      Divider()
+      Label(status, systemImage: "info.circle")
+        .font(.callout).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 8) {
+        Button {
+          Task { await identify(force: true) }
+        } label: {
+          Label("重新扫描", systemImage: "arrow.clockwise")
+        }.workspaceSecondaryAction().disabled(loading || applying)
+        Button {
+          chooseDirectory()
+        } label: {
+          Label("选择目录", systemImage: "folder")
+        }.workspacePrimaryAction().disabled(applying)
+      }
+    }
+    .workspaceContentSurface(padding: WorkspaceDesign.page)
+  }
+
+  private var directoryOverview: some View {
+    HStack(spacing: 14) {
+      Image(systemName: "folder.badge.checkmark")
+        .font(.system(size: 22, weight: .medium))
+        .foregroundStyle(.green)
+        .frame(width: 44, height: 44)
+        .background(Color.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+      VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 7) {
+          Text("资源目录").font(.caption).foregroundStyle(.secondary)
+          Text("已绑定").font(.caption2.weight(.semibold)).foregroundStyle(.green)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(Color.green.opacity(0.10), in: Capsule())
+        }
+        Text(config.directory).font(.callout.weight(.semibold)).lineLimit(1).textSelection(.enabled)
+        Text("Properties · \(languageFileCount) 个语言文件")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 4)
+      WorkspaceIconButton(symbol: "folder", title: "更换资源目录") { chooseDirectory() }
+    }
+    .workspaceContentSurface(padding: WorkspaceDesign.row)
+  }
+
+  private var executionLog: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Label("执行记录", systemImage: "text.alignleft").font(.headline)
+        Spacer()
+        Text("\(logs.count) 条").font(.caption).foregroundStyle(.secondary)
+      }
+      ForEach(Array(logs.enumerated()), id: \.offset) { _, line in
+        HStack(alignment: .top, spacing: 8) {
+          Circle().fill(Color.secondary.opacity(0.55)).frame(width: 5, height: 5).padding(.top, 6)
+          Text(line).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+        }
+      }
+    }
+    .workspaceContentSurface()
+  }
+
+  private func segment(_ title: String, _ id: String, symbol: String) -> some View {
     Button { page = id } label: {
-      Text(title).font(.callout.weight(page == id ? .semibold : .medium))
-        .frame(maxWidth: .infinity).frame(height: 32)
-        .background(page == id ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
-    }.buttonStyle(.plain)
+      Label(title, systemImage: symbol)
+        .font(.callout.weight(page == id ? .semibold : .medium))
+        .frame(maxWidth: .infinity).frame(height: 38)
+        .foregroundStyle(page == id ? Color.accentColor : Color.secondary)
+        .background(page == id ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(page == id ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.12)) }
+    }
+    .buttonStyle(.plain)
+  }
+
+  private func editorCard(
+    title: String,
+    detail: String,
+    text: Binding<String>,
+    minHeight: CGFloat,
+    symbol: String
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 9) {
+      HStack(spacing: 8) {
+        Image(systemName: symbol).foregroundStyle(.secondary)
+        Text(title).font(.callout.weight(.semibold))
+      }
+      Text(detail).font(.caption).foregroundStyle(.secondary)
+      TextEditor(text: text)
+        .font(.system(.body, design: .monospaced))
+        .scrollContentBackground(.hidden)
+        .padding(8)
+        .frame(minHeight: minHeight)
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
+        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.quaternary) }
+    }
+    .workspaceContentSurface()
   }
 
   private var translationPage: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("待翻译内容").font(.headline)
-      TextEditor(text: $content).font(.system(.body, design: .monospaced)).frame(minHeight: 110)
-        .padding(6).background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-      HStack {
-        Button("生成提示词") { generatePrompt() }.workspacePrimaryAction().disabled(content.isEmpty)
-        Button("复制提示词") { copy(prompt) }.workspaceSecondaryAction().disabled(prompt.isEmpty)
+    VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
+      HStack(alignment: .center) {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("项目翻译").font(.headline)
+          Text("准备待翻译内容，生成提示词，再校验翻译 JSON 并预览文件变更。")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        Spacer()
+        if applying { ProgressView().controlSize(.small) }
+      }
+      editorCard(
+        title: "待翻译内容",
+        detail: "粘贴需要翻译的文本或项目文案。",
+        text: $content,
+        minHeight: 130,
+        symbol: "text.alignleft"
+      )
+      HStack(spacing: 8) {
+        Button { generatePrompt() } label: {
+          Label("生成提示词", systemImage: "wand.and.stars")
+        }.workspacePrimaryAction().disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        Button { copy(prompt) } label: {
+          Label("复制提示词", systemImage: "doc.on.doc")
+        }.workspaceSecondaryAction().disabled(prompt.isEmpty)
       }
       if !prompt.isEmpty {
-        Text("生成的提示词").font(.headline)
-        TextEditor(text: $prompt).font(.system(.body, design: .monospaced)).frame(minHeight: 100)
+        editorCard(
+          title: "生成的提示词",
+          detail: "可以按需修改后复制到翻译模型。",
+          text: $prompt,
+          minHeight: 120,
+          symbol: "text.quote"
+        )
       }
-      Text("翻译结果 JSON").font(.headline)
-      TextEditor(text: $translationJSON).font(.system(.body, design: .monospaced)).frame(minHeight: 110)
-      Button { prepareTranslation() } label: {
-        Label(applying ? "处理中…" : "校验并预览", systemImage: "checkmark.shield")
-      }.workspacePrimaryAction().disabled(applying || translationJSON.isEmpty)
+      editorCard(
+        title: "翻译结果 JSON",
+        detail: "粘贴翻译结果。写入前会校验 JSON、重复 Key 和目标语言映射。",
+        text: $translationJSON,
+        minHeight: 170,
+        symbol: "curlybraces"
+      )
+      HStack {
+        Spacer()
+        Button {
+          prepareTranslation()
+        } label: {
+          Label(applying ? "正在校验…" : "校验并预览", systemImage: "checkmark.shield")
+        }
+        .workspacePrimaryAction()
+        .disabled(applying || translationJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
       if !previewSummary.isEmpty {
-        VStack(alignment: .leading, spacing: 8) {
-          Text("写入预览").font(.headline)
-          ForEach(previewSummary, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
-          Button("确认写入文件") { commitTranslation() }.workspacePrimaryAction().disabled(pendingWrites.isEmpty || applying)
-        }.workspaceContentSurface()
+        VStack(alignment: .leading, spacing: 12) {
+          Label("写入预览", systemImage: "doc.text.magnifyingglass").font(.headline)
+          ForEach(previewSummary, id: \.self) { line in
+            HStack(spacing: 8) {
+              Image(systemName: line.contains("跳过") ? "minus.circle" : "doc.text")
+                .foregroundStyle(.secondary)
+              Text(line).font(.callout).foregroundStyle(.secondary)
+            }
+          }
+          Divider()
+          HStack {
+            Text("确认后将修改对应语言文件").font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button("确认写入") { commitTranslation() }
+              .workspacePrimaryAction()
+              .disabled(pendingWrites.isEmpty || applying)
+          }
+        }
+        .workspaceContentSurface(borderColor: Color.orange.opacity(0.35))
       }
-    }.workspaceContentSurface()
+    }
   }
 
   private var assemblyPage: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("提取合成").font(.headline)
-      HStack {
-        Text(config.baseLanguageFile.isEmpty ? "未识别基础语言文件" : config.baseLanguageFile)
-          .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        Spacer()
-        Button("重新读取") { loadBaseFile() }.workspaceSecondaryAction()
+    VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
+      VStack(alignment: .leading, spacing: 4) {
+        Text("提取与合成").font(.headline)
+        Text("从基础语言文件提取原文行，再将翻译后的文本按行合并，保留原始 Key 和分隔符。")
+          .font(.caption).foregroundStyle(.secondary)
       }
-      Text("基础文件").font(.headline)
-      TextEditor(text: $base).font(.system(.body, design: .monospaced)).frame(minHeight: 120)
-      Button("提取配置值") { extracted = I18nProperties.extractValues(from: base).joined(separator: "\n") }
-        .workspacePrimaryAction().disabled(base.isEmpty)
-      if !extracted.isEmpty {
-        Text("提取结果").font(.headline)
-        TextEditor(text: $extracted).font(.system(.body, design: .monospaced)).frame(minHeight: 100)
-        Button("复制提取结果") { copy(extracted) }.workspaceSecondaryAction()
-      }
-      Text("粘贴翻译后的文本").font(.headline)
-      TextEditor(text: $translated).font(.system(.body, design: .monospaced)).frame(minHeight: 100)
-      Button("合成预览") {
-        do { assembled = try I18nProperties.assemble(base: base, translatedLines: translated) }
-        catch { logs.append(error.localizedDescription) }
-      }.workspacePrimaryAction().disabled(base.isEmpty || translated.isEmpty)
-      if !assembled.isEmpty {
-        Text("合成结果").font(.headline)
-        TextEditor(text: $assembled).font(.system(.body, design: .monospaced)).frame(minHeight: 120)
+      VStack(alignment: .leading, spacing: 10) {
+        Label("基础语言文件", systemImage: "doc.text").font(.callout.weight(.semibold))
         HStack {
-          Button("复制结果") { copy(assembled) }.workspaceSecondaryAction()
-          Button("保存到文件") { saveAssembly() }.workspacePrimaryAction()
+          VStack(alignment: .leading, spacing: 3) {
+            Text(config.baseLanguageFile.isEmpty ? "尚未识别基础文件" : config.baseLanguageFile)
+              .font(.callout).lineLimit(1)
+            Text(config.baseLanguageFile.isEmpty ? "请检查目录绑定或重新扫描。" : "已自动读取并解码 Unicode 转义。")
+              .font(.caption).foregroundStyle(.secondary)
+          }
+          Spacer()
+          Button("重新读取") { loadBaseFile() }.workspaceSecondaryAction()
+            .disabled(config.baseLanguageFile.isEmpty)
+        }
+      }.workspaceContentSurface()
+      editorCard(
+        title: "基础文件内容",
+        detail: "原始语言文件内容，中文 Unicode 转义会自动转换为可读文本。",
+        text: $base,
+        minHeight: 190,
+        symbol: "doc.text"
+      )
+      HStack {
+        Button { extracted = I18nProperties.extractValues(from: base).joined(separator: "\n") } label: {
+          Label("提取配置值", systemImage: "arrow.down.doc")
+        }.workspacePrimaryAction().disabled(base.isEmpty)
+        if !extracted.isEmpty {
+          Button { copy(extracted) } label: {
+            Label("复制提取结果", systemImage: "doc.on.doc")
+          }.workspaceSecondaryAction()
         }
       }
-    }.workspaceContentSurface()
+      if !extracted.isEmpty {
+        editorCard(
+          title: "提取结果",
+          detail: "仅包含配置值，顺序与基础文件一致。",
+          text: $extracted,
+          minHeight: 140,
+          symbol: "list.bullet.rectangle"
+        )
+      }
+      editorCard(
+        title: "翻译后的文本",
+        detail: "将翻译结果粘贴到这里。请保持行数与基础文件一致。",
+        text: $translated,
+        minHeight: 150,
+        symbol: "character.bubble"
+      )
+      HStack {
+        Spacer()
+        Button {
+          do {
+            assembled = try I18nProperties.assemble(base: base, translatedLines: translated)
+            logs.append("合成预览已生成。")
+          } catch {
+            logs.append(error.localizedDescription)
+            assembled = ""
+          }
+        } label: {
+          Label("生成合成预览", systemImage: "arrow.triangle.merge")
+        }
+        .workspacePrimaryAction()
+        .disabled(base.isEmpty || translated.isEmpty)
+      }
+      if !assembled.isEmpty {
+        editorCard(
+          title: "合成结果",
+          detail: "确认结果无误后保存为新的语言文件。",
+          text: $assembled,
+          minHeight: 190,
+          symbol: "doc.badge.gearshape"
+        )
+        HStack {
+          Button { copy(assembled) } label: {
+            Label("复制结果", systemImage: "doc.on.doc")
+          }.workspaceSecondaryAction()
+          Spacer()
+          Button { saveAssembly() } label: {
+            Label("保存到文件", systemImage: "square.and.arrow.down")
+          }.workspacePrimaryAction()
+        }
+      }
+    }
   }
 
   private func identify(force: Bool) async {
@@ -196,7 +404,7 @@ import PMCore
         status = "发现多个候选目录，等待确认。"
         choosingCandidate = true
       } else {
-        status = "未发现包含多个语言文件的 Properties 目录。"
+        status = "未发现符合条件的 Properties 语言目录。可重新扫描，或绑定已知目录。"
       }
     } catch { status = "目录识别失败：" + error.localizedDescription }
   }

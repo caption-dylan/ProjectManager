@@ -1672,7 +1672,10 @@
       }
     }
     private var settingsForm: some View {
-      Form {
+      if section == "i18n" {
+        InternationalizationSettingsSection(store: m.store)
+      } else {
+        Form {
         if section == "general" {
         Section("项目管理") {
           LabeledContent("项目根目录") {
@@ -1733,7 +1736,6 @@
         }
         }
         if section == "nicedb" { niceDBSettings }
-        if section == "i18n" { InternationalizationSettingsSection(store: m.store) }
         if section == "jenkins" {
         Section("Jenkins") {
           LabeledContent("默认分支", value: "test")
@@ -1761,8 +1763,9 @@
           }
         }
         }
-      }.formStyle(.grouped).textFieldStyle(.roundedBorder).id(section)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.formStyle(.grouped).textFieldStyle(.roundedBorder).id(section)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
     }
   }
 #endif
