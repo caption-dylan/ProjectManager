@@ -1103,6 +1103,7 @@
     @State private var loadedRevision: UUID?
     @State private var loadError: String?
     @State private var retryID = UUID()
+    @State private var loadGeneration = UUID()
     @Environment(\.workspaceSize) private var workspaceSize
     @State private var section: String
     @State private var showResources = true
@@ -1192,7 +1193,7 @@
         Group {
         if let d = currentSnapshot?.draft {
           ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 20) {
               if section == "REPO" {
                 if p?.repositories.isEmpty != false {
                   WorkspaceEmptySection(title: "尚无代码仓库", detail: "请在项目编辑中配置 Git 地址，或刷新本地目录。", symbol: "folder").workspaceContentSurface()
@@ -1246,7 +1247,7 @@
           VStack(spacing: 12) {
             Text("无法加载最新项目详情").font(.headline)
             Text(loadError).font(.callout).foregroundStyle(.secondary)
-            Button("重新加载") { retryID = UUID() }.workspaceSecondaryAction()
+            Button("重新加载") { retryID = UUID(); loadProjectSnapshot() }.workspaceSecondaryAction()
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
           ProgressView("正在加载项目详情").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1265,7 +1266,8 @@
         guard !Task.isCancelled, toast?.id == id else { return }
         toast = nil
       }
-      .onAppear { detailVisible = true }
+      .onAppear { detailVisible = true; loadProjectSnapshot() }
+      .onChange(of: m.detailRevision) { _, _ in loadProjectSnapshot() }
       .onChange(of: section) { _, value in
         session.section = value
         showResources = true
@@ -1278,26 +1280,37 @@
       .sheet(isPresented: $showJobConfiguration) {
         JobConfigurationSheet(projectID: projectID).environmentObject(m)
       }
-      .task(id: loadKey) {
-        let key = loadKey
-        if loadedRevision == key.revision && snapshot != nil && loadError == nil { return }
-        snapshot = nil
-        loadError = nil
+    }
+    /// Use an unstructured main-actor task so detaching a cached NSHostingView
+    /// during a tab switch cannot silently cancel the only snapshot load.
+    private func loadProjectSnapshot() {
+      let key = loadKey
+      if loadedRevision == key.revision && snapshot != nil && loadError == nil { return }
+      let generation = UUID()
+      loadGeneration = generation
+      snapshot = nil
+      loadError = nil
+      Task { @MainActor in
         do {
           guard let store = m.store else { throw PMError("数据库未初始化") }
           let fresh = try await store.detailSnapshot(projectID: projectID)
-          guard !Task.isCancelled, key == loadKey else { return }
+          guard loadGeneration == generation,
+                key.projectID == projectID,
+                key.revision == m.detailRevision else { return }
           snapshot = fresh
           loadedRevision = key.revision
           session.snapshot = fresh
           session.revision = key.revision
         } catch {
-          guard !Task.isCancelled, key == loadKey else { return }
+          guard loadGeneration == generation,
+                key.projectID == projectID,
+                key.revision == m.detailRevision else { return }
           loadError = (error as? PMError)?.message ?? "读取项目配置失败，请重新加载。"
           loadedRevision = key.revision
         }
       }
     }
+
     private func detailNavigation(iconOnly: Bool) -> some View {
       HStack(spacing: 4) {
         detailNavigationButton("终端", symbol: "terminal", selected: !showResources, iconOnly: iconOnly) {
