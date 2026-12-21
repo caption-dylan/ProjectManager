@@ -781,8 +781,10 @@
   /// Independent hosting roots keep the large dashboard out of a detail's
   /// layout/visibility transaction. Detached pages preserve scroll and form
   /// state without participating in hit testing, accessibility or window layout.
-  @MainActor private struct CachedProjectPages<Home: View>: NSViewRepresentable {
-    let tabs: ProjectDetailTabs
+  /// Keep page selection in SwiftUI so appearance and async loading tasks
+  /// have a reliable lifecycle when switching between dashboard and project tabs.
+  @MainActor private struct CachedProjectPages<Home: View>: View {
+    @ObservedObject var tabs: ProjectDetailTabs
     let selectedSession: ProjectDetailSession?
     let openSessionIDs: Set<UUID>
     let model: AppModel
@@ -791,91 +793,21 @@
     let homeRevision: UUID
     let home: Home
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeNSView(context: Context) -> NSView { NSView() }
-    func updateNSView(_ container: NSView, context: Context) {
-      context.coordinator.update(self, in: container)
-    }
-    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
-      coordinator.removeAll()
-    }
-
-    @MainActor final class Coordinator {
-      private var dashboard: NSHostingView<AnyView>?
-      private var dashboardRevision: UUID?
-      private var dashboardSize: CGSize?
-      private var dashboardScheme: ColorScheme?
-      private var details: [UUID: NSHostingView<AnyView>] = [:]
-      private var detailSizes: [UUID: CGSize] = [:]
-      private var detailSchemes: [UUID: ColorScheme] = [:]
-      private var recent: [UUID] = []
-      private weak var mounted: NSView?
-      private let detailCacheLimit = 4
-
-      private func root<Content: View>(_ content: Content, page: CachedProjectPages) -> AnyView {
-        AnyView(content.environmentObject(page.model)
-          .environmentObject(page.model.buildHistory)
-          .environmentObject(page.model.cloneHistory)
-          .environment(\.workspaceSize, page.size)
-          .environment(\.colorScheme, page.colorScheme))
-      }
-      private func host(_ root: AnyView) -> NSHostingView<AnyView> {
-        let view = NSHostingView(rootView: root)
-        // The parent supplies exact bounds; preferred/min/max size probing of
-        // thousands of dashboard controls is unnecessary during a tab switch.
-        view.sizingOptions = []
-        view.autoresizingMask = [.width, .height]
-        return view
-      }
-      func update(_ page: CachedProjectPages, in container: NSView) {
-        for id in Array(details.keys) where !page.openSessionIDs.contains(id) { evict(id) }
-        let target: NSHostingView<AnyView>
-        if let session = page.selectedSession {
-          if details[session.id] == nil || detailSizes[session.id] != page.size || detailSchemes[session.id] != page.colorScheme {
-            let content = root(ProjectDetail(session: session, onClose: { page.tabs.close(session.projectID) }), page: page)
-            if let existing = details[session.id] { existing.rootView = content }
-            else { details[session.id] = host(content) }
-            detailSizes[session.id] = page.size
-            detailSchemes[session.id] = page.colorScheme
-          }
-          guard let detail = details[session.id] else { return }
-          target = detail
-          recent.removeAll { $0 == session.id }
-          recent.append(session.id)
+    var body: some View {
+      Group {
+        if let session = selectedSession {
+          ProjectDetail(session: session, onClose: { tabs.close(session.projectID) })
+            .id(session.id)
         } else {
-          if dashboard == nil || dashboardRevision != page.homeRevision || dashboardSize != page.size || dashboardScheme != page.colorScheme {
-            let content = root(page.home, page: page)
-            if let existing = dashboard { existing.rootView = content }
-            else { dashboard = host(content) }
-            dashboardRevision = page.homeRevision
-            dashboardSize = page.size
-            dashboardScheme = page.colorScheme
-          }
-          guard let dashboard else { return }
-          target = dashboard
-        }
-        if mounted !== target {
-          mounted?.removeFromSuperview()
-          target.frame = container.bounds
-          container.addSubview(target)
-          mounted = target
-        }
-        while recent.count > detailCacheLimit {
-          evict(recent[0])
+          home.id(homeRevision)
         }
       }
-      private func evict(_ id: UUID) {
-        details.removeValue(forKey: id)?.removeFromSuperview()
-        detailSizes[id] = nil
-        detailSchemes[id] = nil
-        recent.removeAll { $0 == id }
-      }
-      func removeAll() {
-        mounted?.removeFromSuperview()
-        dashboard = nil
-        details.removeAll()
-        recent.removeAll()
-      }
+      .environmentObject(model)
+      .environmentObject(model.buildHistory)
+      .environmentObject(model.cloneHistory)
+      .environment(\.workspaceSize, size)
+      .environment(\.colorScheme, colorScheme)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
 
