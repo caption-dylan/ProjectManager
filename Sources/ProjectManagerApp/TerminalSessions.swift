@@ -93,10 +93,20 @@
     }
   }
 
+  struct ProjectInternationalizationTab: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let rootPath: String
+  }
+
   @MainActor struct TerminalPanel: View {
     @EnvironmentObject var m: AppModel
     @ObservedObject var tab: ProjectDetailSession
     let project: Project?
+    @Binding var internationalizationTabs: [ProjectInternationalizationTab]
+    @Binding var selectedWorkspaceTabID: String
+    let projectID: Int64
+    let store: ProjectStore?
     private var sessions: [ProjectTerminalSession] { tab.terminals }
     private var active: ProjectTerminalSession? { tab.activeTerminal }
     @State private var failure: String?
@@ -107,8 +117,32 @@
           ScrollView(.horizontal) {
             HStack(spacing: 4) {
               ForEach(sessions, id: \.self) { session in
-                TerminalChip(session: session, selected: session === active,
+                TerminalChip(session: session, selected: selectedWorkspaceTabID == terminalTabID(session),
                   select: { show(session) }, close: { close(session) })
+              }
+              ForEach(internationalizationTabs) { i18nTab in
+                HStack(spacing: 3) {
+                  Button {
+                    selectedWorkspaceTabID = i18nTab.id
+                  } label: {
+                    Label(i18nTab.name, systemImage: "globe")
+                      .lineLimit(1)
+                  }
+                  .buttonStyle(.plain)
+                  Button {
+                    internationalizationTabs.removeAll { $0.id == i18nTab.id }
+                    if selectedWorkspaceTabID == i18nTab.id {
+                      selectedWorkspaceTabID = active.map(terminalTabID) ?? "terminal-home"
+                    }
+                  } label: {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                  }
+                  .buttonStyle(.plain)
+                  .accessibilityLabel("关闭 \(i18nTab.name) 国际化标签")
+                }
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(selectedWorkspaceTabID == i18nTab.id ? Color.accentColor.opacity(0.18) : .clear,
+                            in: RoundedRectangle(cornerRadius: 6))
               }
             }
           }.scrollIndicators(.hidden)
@@ -129,8 +163,24 @@
           }
         }.padding(WorkspaceDesign.compact)
         if let failure { Text(failure).font(.callout).foregroundStyle(.orange) }
+        if let selectedI18nTab = internationalizationTabs.first(where: { $0.id == selectedWorkspaceTabID }) {
+          if selectedI18nTab.rootPath.isEmpty {
+            WorkspaceEmptySection(
+              title: "未找到项目本地目录",
+              detail: "当前仓库没有可用的本地目录路径。",
+              symbol: "globe"
+            )
+          } else {
+            InternationalizationWorkspace(
+              projectID: projectID,
+              projectName: selectedI18nTab.name,
+              projectRoot: URL(fileURLWithPath: selectedI18nTab.rootPath, isDirectory: true),
+              store: store
+            )
+            .id(selectedI18nTab.id)
+          }
         // Only the selected terminal is mounted; the others keep running off screen.
-        if let active {
+        } else if let active, selectedWorkspaceTabID == terminalTabID(active) {
           TerminalHost(terminal: active.view).id(ObjectIdentifier(active))
         } else {
           VStack(spacing: 16) {
@@ -153,20 +203,31 @@
           }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       }
+      .onAppear {
+        if selectedWorkspaceTabID == "terminal-home", let active {
+          selectedWorkspaceTabID = terminalTabID(active)
+        }
+      }
     }
 
+    private func terminalTabID(_ session: ProjectTerminalSession) -> String {
+      "terminal:\(ObjectIdentifier(session))"
+    }
     private func show(_ session: ProjectTerminalSession?) {
       tab.activeTerminal = session
+      selectedWorkspaceTabID = session.map(terminalTabID) ?? "terminal-home"
     }
     private func close(_ session: ProjectTerminalSession) {
       session.stop()
       tab.terminals.removeAll { $0 === session }
       if session === active { show(sessions.last) }
+      else if selectedWorkspaceTabID == terminalTabID(session) { selectedWorkspaceTabID = active.map(terminalTabID) ?? "terminal-home" }
     }
     private func open(_ project: Project, _ repository: Repository?, mode: CLILaunchMode = .current, codex: Bool = false) {
       do {
         try tab.openTerminal(project: project, repository: repository, mode: mode, codex: codex,
           gitExecutable: m.repositoryTools.gitExecutable)
+        if let active { selectedWorkspaceTabID = terminalTabID(active) }
         failure = nil
       } catch { failure = error.localizedDescription }
     }

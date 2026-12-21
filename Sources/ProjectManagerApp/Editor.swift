@@ -1093,12 +1093,6 @@
       self.workspaceContentSurface()
     }
   }
-  private struct ProjectInternationalizationTab: Identifiable, Hashable {
-    let id: String
-    let name: String
-    let rootPath: String
-  }
-
   @MainActor struct ProjectDetail: View {
     let session: ProjectDetailSession
     let isActive: Bool
@@ -1113,8 +1107,8 @@
     @Environment(\.workspaceSize) private var workspaceSize
     @State private var section: String
     @State private var showResources = true
-    @State private var selectedWorkspaceTabID = "terminal"
-    @State private var internationalizationTabs: [String: ProjectInternationalizationTab] = [:]
+    @State private var selectedWorkspaceTabID = "terminal-home"
+    @State private var internationalizationTabs: [ProjectInternationalizationTab] = []
     @State private var resourceWidth: CGFloat = 320
     @State private var dragStartWidth: CGFloat?
     init(session: ProjectDetailSession, isActive: Bool, onClose: @escaping () -> Void) {
@@ -1151,7 +1145,7 @@
             detailNavigation(iconOnly: true)
             Menu {
               Button("终端", systemImage: "terminal") {
-                selectedWorkspaceTabID = "terminal"
+                selectedWorkspaceTabID = "terminal-home"
                 showResources = false
               }
               ForEach(menuItems) { item in
@@ -1181,67 +1175,15 @@
         HStack(spacing: 0) {
         // Narrow windows show either the resources or the terminal.
         if !showResources || workspaceSize.width >= 800 {
-          VStack(spacing: 0) {
-            ScrollView(.horizontal) {
-              HStack(spacing: 4) {
-                workspaceTabButton("终端", symbol: "terminal", selected: selectedWorkspaceTabID == "terminal") {
-                  selectedWorkspaceTabID = "terminal"
-                }
-                ForEach(internationalizationTabs.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { tab in
-                  HStack(spacing: 2) {
-                    workspaceTabButton(tab.name, symbol: "globe", selected: selectedWorkspaceTabID == tab.id) {
-                      selectedWorkspaceTabID = tab.id
-                    }
-                    Button {
-                      internationalizationTabs.removeValue(forKey: tab.id)
-                      if selectedWorkspaceTabID == tab.id { selectedWorkspaceTabID = "terminal" }
-                    } label: {
-                      Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
-                        .frame(width: 20, height: 24)
-                    }
-                    .buttonStyle(.plain)
-                    .help("关闭 \(tab.name) 国际化标签")
-                  }
-                  .padding(.leading, 4)
-                  .background(selectedWorkspaceTabID == tab.id ? Color.accentColor.opacity(0.12) : .clear,
-                              in: RoundedRectangle(cornerRadius: 7))
-                }
-              }
-              .padding(.horizontal, WorkspaceDesign.row)
-              .padding(.vertical, 6)
-            }
-            .scrollIndicators(.hidden)
-            Rectangle().fill(WorkspaceDesign.separator).frame(height: 1)
-            ZStack {
-              TerminalPanel(tab: session, project: p)
-                .opacity(selectedWorkspaceTabID == "terminal" ? 1 : 0)
-                .allowsHitTesting(selectedWorkspaceTabID == "terminal")
-                .accessibilityHidden(selectedWorkspaceTabID != "terminal")
-              ForEach(internationalizationTabs.values.sorted { $0.id < $1.id }) { tab in
-                Group {
-                  if tab.rootPath.isEmpty {
-                    WorkspaceEmptySection(
-                      title: "未找到项目本地目录",
-                      detail: "当前仓库没有可用的本地目录路径。",
-                      symbol: "globe"
-                    )
-                  } else {
-                    InternationalizationWorkspace(
-                      projectID: projectID,
-                      projectName: tab.name,
-                      projectRoot: URL(fileURLWithPath: tab.rootPath, isDirectory: true),
-                      store: m.store
-                    )
-                  }
-                }
-                .id(tab.id)
-                .opacity(selectedWorkspaceTabID == tab.id ? 1 : 0)
-                .allowsHitTesting(selectedWorkspaceTabID == tab.id)
-                .accessibilityHidden(selectedWorkspaceTabID != tab.id)
-              }
-            }
-            .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
-          }
+          TerminalPanel(
+            tab: session,
+            project: p,
+            internationalizationTabs: $internationalizationTabs,
+            selectedWorkspaceTabID: $selectedWorkspaceTabID,
+            projectID: projectID,
+            store: m.store
+          )
+          .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
         }
         if showResources {
         if workspaceSize.width >= 800 {
@@ -1373,25 +1315,10 @@
         }
       }
     }
-    private func workspaceTabButton(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
-      Button(action: action) {
-        Label(title, systemImage: symbol)
-          .font(.callout.weight(selected ? .semibold : .medium))
-          .lineLimit(1)
-          .padding(.horizontal, 10)
-          .frame(height: 30)
-          .background(selected ? Color.accentColor.opacity(0.14) : .clear,
-                      in: RoundedRectangle(cornerRadius: 7))
-          .contentShape(RoundedRectangle(cornerRadius: 7))
-      }
-      .buttonStyle(.plain)
-      .help(title)
-      .accessibilityAddTraits(selected ? .isSelected : [])
-    }
     private func detailNavigation(iconOnly: Bool) -> some View {
       HStack(spacing: 4) {
         detailNavigationButton("终端", symbol: "terminal", selected: !showResources, iconOnly: iconOnly) {
-          selectedWorkspaceTabID = "terminal"
+          selectedWorkspaceTabID = "terminal-home"
           showResources = false
         }
         ForEach(menuItems) { item in
@@ -1504,11 +1431,12 @@
             let rootPath = !repositoryPath.isEmpty ? repositoryPath : projectPath
             let tabID = rootPath.isEmpty ? "i18n:\(row.type.title)" : "i18n:\(rootPath)"
             let tabName = row.repository?.displayName ?? row.type.title
-            internationalizationTabs[tabID] = ProjectInternationalizationTab(
-              id: tabID,
-              name: tabName,
-              rootPath: rootPath
-            )
+            let newTab = ProjectInternationalizationTab(id: tabID, name: tabName, rootPath: rootPath)
+            if let index = internationalizationTabs.firstIndex(where: { $0.id == tabID }) {
+              internationalizationTabs[index] = newTab
+            } else {
+              internationalizationTabs.append(newTab)
+            }
             selectedWorkspaceTabID = tabID
             section = "TEST"
             showResources = workspaceSize.width >= 800
