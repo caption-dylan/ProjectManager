@@ -1338,15 +1338,34 @@
       }
     }
     private func detailNavigation(iconOnly: Bool) -> some View {
-      HStack(spacing: 4) {
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: iconOnly ? 38 : 104), alignment: .leading)],
+        alignment: .leading,
+        spacing: 4
+      ) {
         detailNavigationButton("终端", symbol: "terminal", selected: !showResources, iconOnly: iconOnly) {
+          showInternationalization = false
           showResources = false
         }
         ForEach(menuItems) { item in
           detailNavigationButton(item.title, symbol: item.symbol,
-            selected: showResources && section == item.id, iconOnly: iconOnly) {
+            selected: showResources && section == item.id && !showInternationalization, iconOnly: iconOnly) {
             section = item.id
+            showInternationalization = false
             showResources = true
+          }
+          if item.id == "TEST" {
+            detailNavigationButton(
+              "国际化",
+              symbol: "globe",
+              selected: section == "TEST" && showInternationalization,
+              iconOnly: iconOnly
+            ) {
+              section = "TEST"
+              showInternationalization.toggle()
+              showResources = true
+              if workspaceSize.width < 800 { showResources = false }
+            }
           }
         }
       }
@@ -1392,38 +1411,8 @@
       } catch { m.error = error.localizedDescription }
     }
     @ViewBuilder private func environmentResources(_ draft: ProjectDraft) -> some View {
-      if section == "TEST" {
-        VStack(alignment: .leading, spacing: 10) {
-          VStack(alignment: .leading, spacing: 3) {
-            Text("测试构建").font(.headline)
-            Text(p?.name ?? "当前项目").font(.caption).foregroundStyle(.secondary)
-          }
-          // Adaptive columns let project actions wrap onto additional rows
-          // instead of compressing or disappearing in a narrow resource pane.
-          LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 112), alignment: .leading)],
-            alignment: .leading,
-            spacing: 8
-          ) {
-            Button {
-              showInternationalization.toggle()
-              if workspaceSize.width < 800 { showResources = false }
-            } label: {
-              Label(
-                showInternationalization ? "返回终端" : "国际化",
-                systemImage: showInternationalization ? "terminal" : "globe"
-              )
-              .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .workspaceSecondaryAction()
-            .help("打开当前项目的国际化工作区")
-          }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .workspaceContentSurface()
-        if !draft.servers.isEmpty {
-          jenkinsSection(draft.servers)
-        }
+      if section == "TEST", !draft.servers.isEmpty {
+        jenkinsSection(draft.servers)
       }
       endpointSection(draft: draft, isXXLJob: true)
       if draft.databases.contains(where: { $0.environment == section }) {
