@@ -30,6 +30,7 @@ import PMCore
 
   private var directoryURL: URL { projectRoot.appendingPathComponent(config.directory).standardizedFileURL }
   private var isBound: Bool { !config.directory.isEmpty && I18nResourceDiscovery.isInside(directoryURL, root: projectRoot) && FileManager.default.fileExists(atPath: directoryURL.path) }
+  private var languageFileCount: Int { (try? FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil).filter { $0.pathExtension.lowercased() == "properties" }.count) ?? 0 }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -62,7 +63,7 @@ import PMCore
             Image(systemName: "folder.badge.checkmark").foregroundStyle(.green)
             VStack(alignment: .leading, spacing: 2) {
               Text(config.directory).font(.callout.weight(.medium)).lineLimit(1)
-              Text("Properties · \(candidates.first(where: { $0.relativePath == config.directory })?.localeCount ?? 0) 个语言文件")
+              Text("Properties · \(languageFileCount) 个语言文件")
                 .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
@@ -71,14 +72,11 @@ import PMCore
           Divider()
           HStack(spacing: 4) {
             segment("项目翻译", "translation")
-            segment("目录翻译", "directory")
             segment("提取合成", "assembly")
           }.padding(WorkspaceDesign.group)
           ScrollView {
             VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
-              if page == "translation" { translationPage }
-              else if page == "directory" { directoryPage }
-              else { assemblyPage }
+              if page == "translation" { translationPage } else { assemblyPage }
               if !logs.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                   Text("执行记录").font(.headline)
@@ -134,15 +132,6 @@ import PMCore
           Button("确认写入文件") { commitTranslation() }.workspacePrimaryAction().disabled(pendingWrites.isEmpty || applying)
         }.workspaceContentSurface()
       }
-    }.workspaceContentSurface()
-  }
-
-  private var directoryPage: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("目录翻译").font(.headline)
-      Text("使用当前项目绑定的国际化目录；可通过顶部文件夹图标更换目录。").font(.callout).foregroundStyle(.secondary)
-      Button("读取基础语言文件") { loadBaseFile() }.workspaceSecondaryAction()
-      if !base.isEmpty { TextEditor(text: $base).font(.system(.body, design: .monospaced)).frame(minHeight: 180) }
     }.workspaceContentSurface()
   }
 
@@ -262,8 +251,9 @@ import PMCore
       for entry in entries {
         for (language, message) in entry.value {
           for code in languageMap[language] ?? [] {
-            let name = "message_" + code.replacingOccurrences(of: "-", with: "_") + ".properties"
-            guard let file = byName[name] else { continue }
+            let normalizedCode = code.replacingOccurrences(of: "-", with: "_").lowercased()
+            guard let file = files.first(where: { $0.lastPathComponent.lowercased().replacingOccurrences(of: "-", with: "_").contains(normalizedCode) }) else { continue }
+            let name = file.lastPathComponent
             guard I18nResourceDiscovery.isInside(file, root: projectRoot) else { continue }
             var existing = writes[name] ?? ((try? String(contentsOf: file, encoding: .utf8)) ?? "")
             if existing.components(separatedBy: .newlines).contains(where: { $0.hasPrefix(entry.key + "=") || $0.hasPrefix(entry.key + ":") }) { skipped += 1; continue }
