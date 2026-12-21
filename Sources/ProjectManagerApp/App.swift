@@ -717,6 +717,8 @@
     var section = "TEST"
     var snapshot: ProjectDetailSnapshot?
     var revision: UUID?
+    var terminals: [ProjectTerminalSession] = []
+    var activeTerminal: ProjectTerminalSession?
     init(_ project: Project) { projectID = project.id; title = project.name }
   }
 
@@ -731,7 +733,7 @@
     func close(_ id: Int64) {
       guard let index = items.firstIndex(where: { $0.projectID == id }) else { return }
       if selectedID == id { selectedID = index > 0 ? items[index - 1].projectID : nil }
-      items.remove(at: index)
+      items.remove(at: index).terminals.forEach { $0.stop() }
     }
     func reconcile(_ projects: [Int64: Project]) {
       for tab in items.filter({ projects[$0.projectID] == nil }) { close(tab.projectID) }
@@ -817,7 +819,10 @@
   }
   @MainActor final class ProjectAppDelegate: NSObject, NSApplicationDelegate {
     weak var model: AppModel?
-    func applicationWillTerminate(_ notification: Notification) { model?.stopMonitoring() }
+    func applicationWillTerminate(_ notification: Notification) {
+      model?.detailTabs.items.flatMap(\.terminals).forEach { $0.stop() }
+      model?.stopMonitoring()
+    }
   }
   @main @MainActor struct ProjectManagerApp: App {
     @NSApplicationDelegateAdaptor(ProjectAppDelegate.self) private var delegate
@@ -863,6 +868,8 @@
     @FocusedValue(\.workspaceSettingsPresentation) private var presentation
     @ObservedObject var tabs: ProjectDetailTabs
     var body: some Commands {
+      // A terminal view can only live in one window.
+      CommandGroup(replacing: .newItem) {}
       CommandGroup(replacing: .appSettings) {
         Button("设置…") { presentation?.wrappedValue = true }
           .keyboardShortcut(",", modifiers: .command)

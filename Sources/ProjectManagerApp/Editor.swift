@@ -1104,6 +1104,8 @@
     @State private var retryID = UUID()
     @Environment(\.workspaceSize) private var workspaceSize
     @State private var section: String
+    @State private var showResources = true
+    @State private var compact = false
     init(session: ProjectDetailSession, onClose: @escaping () -> Void) {
       self.session = session
       self.onClose = onClose
@@ -1143,6 +1145,8 @@
             ConfigurationExportMenu(project: p)
             WorkspaceIconButton(symbol: "square.and.pencil", title: "编辑项目") { m.edit(p) }
           }
+          WorkspaceIconButton(symbol: "sidebar.right", title: showResources ? "收起资源栏" : "展开资源栏") { showResources.toggle() }
+            .keyboardShortcut("i", modifiers: [.command, .option])
           WorkspaceCloseButton(action: onClose)
         }.padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.group)
           .background(.bar)
@@ -1151,6 +1155,14 @@
           WorkspaceSidebar(title: "项目详情", items: menuItems, selection: $section,
                            width: CGFloat(WorkspaceWindowLayout.sidebarWidth(contentWidth: Double(workspaceSize.width))))
           Divider()
+        HSplitView {
+        // Narrow windows show either the resources or the terminal.
+        if !showResources || workspaceSize.width >= 800 {
+          TerminalPanel(tab: session, project: p)
+            .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+        }
+        if showResources {
+        Group {
         if let d = currentSnapshot?.draft {
           ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -1161,10 +1173,10 @@
                 if let p {
                   ForEach(p.repositories) { r in
                     VStack(alignment: .leading, spacing: 8) {
-                      HStack {
+                      AdaptiveStack {
                         Text(r.displayName).font(.headline)
                         CLIOpenButton(project: p, repository: r)
-                        Spacer()
+                        WideSpacer()
                         Text(statusName(r.status)).foregroundStyle(.secondary)
                       }
                       field("Git 地址", r.gitURL)
@@ -1198,7 +1210,7 @@
               } else {
                 environmentResources(d)
               }
-            }.padding(CGFloat(WorkspaceWindowLayout.pagePadding(contentWidth: Double(workspaceSize.width)))).frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(WorkspaceDesign.group).frame(maxWidth: .infinity, alignment: .leading)
           }.id(section).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if loadedRevision == m.detailRevision, let loadError {
           VStack(spacing: 12) {
@@ -1209,6 +1221,12 @@
         } else {
           ProgressView("正在加载项目详情").frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        }.frame(minWidth: 260, idealWidth: 320, maxWidth: workspaceSize.width >= 800 ? 460 : .infinity)
+          .environment(\.compactActions, compact)
+          // Fires only when the threshold is crossed, not on every drag step.
+          .onGeometryChange(for: Bool.self, of: { $0.size.width < 420 }) { compact = $0 }
+        }
+        }.frame(maxWidth: .infinity)
         }.frame(maxHeight: .infinity)
           .overlay(alignment: .topTrailing) { toastOverlay }
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1219,7 +1237,10 @@
         toast = nil
       }
       .onAppear { detailVisible = true }
-      .onChange(of: section) { _, value in session.section = value }
+      .onChange(of: section) { _, value in
+        session.section = value
+        showResources = true
+      }
       .onDisappear {
         detailVisible = false
         loginAttempt = UUID()
@@ -1266,11 +1287,14 @@
         Text("Jenkins 服务").font(.headline)
         ForEach(servers) { s in
           VStack(alignment: .leading) {
-            HStack {
+            AdaptiveStack {
               Text(s.viewURL.isEmpty ? s.baseURL : s.viewURL).textSelection(.enabled)
-              Spacer()
-              Button("打开") { m.open(s.viewURL.isEmpty ? s.baseURL : s.viewURL, override: s.browser) }.workspaceSecondaryAction()
-              Button("登录") { m.visit(s, onFailure: loginFailureHandler()) }.workspaceSecondaryAction()
+                .lineLimit(2).truncationMode(.middle)
+              WideSpacer()
+              HStack {
+              AdaptiveButton("打开", "arrow.up.right.square") { m.open(s.viewURL.isEmpty ? s.baseURL : s.viewURL, override: s.browser) }.workspaceSecondaryAction()
+              AdaptiveButton("登录", "key") { m.visit(s, onFailure: loginFailureHandler()) }.workspaceSecondaryAction()
+              }
             }
             field("账号", s.username)
             field("密码", s.password)
@@ -1312,12 +1336,14 @@
     }
     private func endpointRow(_ e: Endpoint) -> some View {
       VStack(alignment: .leading, spacing: 6) {
-        HStack {
+        AdaptiveStack {
           Text(e.name).font(.headline)
-          Spacer()
-          Button("打开") { m.open(e.url, override: e.browser) }.workspaceSecondaryAction()
+          WideSpacer()
+          HStack {
+          AdaptiveButton("打开", "arrow.up.right.square") { m.open(e.url, override: e.browser) }.workspaceSecondaryAction()
           if BrowserLoginPlan.canAutoLogin(e) {
-            Button("登录") { m.visit(e, onFailure: loginFailureHandler()) }.workspaceSecondaryAction()
+            AdaptiveButton("登录", "key") { m.visit(e, onFailure: loginFailureHandler()) }.workspaceSecondaryAction()
+          }
           }
         }
         field("地址", e.url)
@@ -1359,12 +1385,58 @@
       }
     }
     func field(_ name: String, _ value: String) -> some View {
-      HStack(alignment: .top) {
-        Text(name).foregroundStyle(.secondary).frame(width: 65, alignment: .leading)
-        Text(value.isEmpty ? "—" : value).textSelection(.enabled)
-        Spacer()
-        if !value.isEmpty { CopyButton(value: value) }
+      FieldRow(name: name, value: value)
+    }
+  }
+  private struct CompactActionsKey: EnvironmentKey { static let defaultValue = false }
+  extension EnvironmentValues {
+    var compactActions: Bool {
+      get { self[CompactActionsKey.self] }
+      set { self[CompactActionsKey.self] = newValue }
+    }
+  }
+  /// One row when there is room, stacked lines in a narrow resource pane.
+  struct AdaptiveStack<Content: View>: View {
+    @Environment(\.compactActions) private var compact
+    @ViewBuilder var content: Content
+    var body: some View {
+      let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout())
+      layout { content }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+  /// Pushes trailing items right in a row; takes no space once stacked.
+  struct WideSpacer: View {
+    @Environment(\.compactActions) private var compact
+    var body: some View { if !compact { Spacer() } }
+  }
+  private struct FieldRow: View {
+    @Environment(\.compactActions) private var compact
+    let name: String
+    let value: String
+    var body: some View {
+      AdaptiveStack {
+        Text(name).foregroundStyle(.secondary).frame(width: compact ? nil : 65, alignment: .leading)
+        HStack {
+          Text(value.isEmpty ? "—" : value).textSelection(.enabled)
+            .lineLimit(compact ? 1 : nil).truncationMode(.middle).help(value)
+          Spacer()
+          if !value.isEmpty { CopyButton(value: value) }
+        }
       }.font(.callout)
+    }
+  }
+  private struct AdaptiveButton: View {
+    @Environment(\.compactActions) private var compact
+    let title: String
+    let symbol: String
+    let action: () -> Void
+    init(_ title: String, _ symbol: String, action: @escaping () -> Void) {
+      self.title = title; self.symbol = symbol; self.action = action
+    }
+    var body: some View {
+      Button(action: action) {
+        if compact { Image(systemName: symbol) } else { Text(title) }
+      }.help(title).accessibilityLabel(title)
     }
   }
   /// Kept separate from ProjectDetail's large result builder to reduce type-checking pressure.
@@ -1388,7 +1460,7 @@
         Text("数据库连接").font(.headline)
         Spacer()
         if m.niceDBSyncBusy { ProgressView().controlSize(.small) }
-        Button("一键同步到 NiceDB") {
+        AdaptiveButton("一键同步到 NiceDB", "arrow.triangle.2.circlepath") {
           m.syncNiceDB(draft: draft, environment: environment, onResult: onResult)
         }.workspaceSecondaryAction().disabled(databases.isEmpty || m.niceDBSyncBusy)
           .workspaceTooltip("同步当前环境全部数据库；不存在则新增，已存在则更新。请先退出 NiceDB。")
@@ -1396,14 +1468,16 @@
     }
     private func databaseRow(_ db: DBResource) -> some View {
       VStack(alignment: .leading, spacing: 8) {
-        HStack {
+        AdaptiveStack {
           Text(db.name.isEmpty ? db.type : db.name).font(.headline)
-          Spacer()
+          WideSpacer()
+          HStack {
           NiceDBConnectionTestButton(database: db, configuredPath: m.niceDBCLIPath, onResult: onTestResult)
-          Button("同步到 NiceDB") {
+          AdaptiveButton("同步到 NiceDB", "arrow.up.circle") {
             m.syncNiceDB(draft: draft, environment: environment, only: db.id, onResult: onResult)
           }.workspaceSecondaryAction().disabled(m.niceDBSyncBusy)
           CopyButton(value: db.copyText, title: "复制信息")
+          }
         }
         Text(db.copyText).font(.system(.body, design: .monospaced)).textSelection(.enabled)
       }.workspaceContentSurface()
@@ -1416,6 +1490,7 @@
     let configuredPath: String
     let onResult: @MainActor (String, Bool) -> Void
     @State private var busy = false
+    @Environment(\.compactActions) private var compact
 
     var body: some View {
       Button {
@@ -1439,7 +1514,7 @@
         HStack(spacing: 6) {
           if busy { ProgressView().controlSize(.small) }
           else { Image(systemName: "network") }
-          Text(busy ? "测试中…" : "测试连接")
+          if !compact { Text(busy ? "测试中…" : "测试连接") }
         }
       }
       .workspaceSecondaryAction()

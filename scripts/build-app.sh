@@ -32,7 +32,7 @@ mkdir -p "$STAGED_ASSETS/AppIcon.appiconset"
 /usr/bin/rsync -a --checksum --delete "$ICON_SOURCE/" "$STAGED_ASSETS/AppIcon.appiconset/"
 printf 'App icon: %s\n' "$ICON_SOURCE"
 LOG="$PWD/build-release.log"
-if ! xcodebuild -project ProjectManager.xcodeproj -scheme ProjectManager -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$PWD/DerivedData" PM_APPICON_ASSETS_DIR="$STAGED_PARENT" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$LOG"; then
+if ! xcodebuild -skipPackagePluginValidation -project ProjectManager.xcodeproj -scheme ProjectManager -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$PWD/DerivedData" PM_APPICON_ASSETS_DIR="$STAGED_PARENT" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$LOG"; then
   printf '\n编译失败，完整日志：%s\n' "$LOG" >&2
   grep -nE 'error:|fatal error:|File name too long|PhaseScriptExecution failed|BUILD FAILED|Build failed|DESERIALIZATION FAILURE|While running pass|While deserializing SIL function|result not found|Cross-reference to module|Please submit a bug report' "$LOG" >&2 || true
   exit 1

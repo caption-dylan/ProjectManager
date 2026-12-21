@@ -973,15 +973,17 @@
         let records = history.records.filter { $0.projectID == projectID }
         if records.isEmpty { WorkspaceEmptySection(title: "还没有构建记录", detail: "从项目首页或测试环境发起第一次构建，日志和结果会显示在这里。", symbol: "clock.arrow.circlepath").workspaceContentSurface() }
         ForEach(records) { r in
-          HStack {
+          AdaptiveStack {
             VStack(alignment: .leading) {
               Text("\(r.type.title)  #\(r.number.map(String.init) ?? "—") · \(r.branch.isEmpty ? "无分支参数" : r.branch)").font(
                 .callout.weight(.medium))
               Text(r.time).font(.caption).foregroundStyle(.secondary)
             }
-            Spacer()
-            Text(r.status == "UNKNOWN" && !r.active ? "已解除本地锁定" : buildStatus(r.status)).foregroundStyle(buildColor(r.status))
-            Button("日志") { selected = r }.workspaceSecondaryAction()
+            WideSpacer()
+            HStack {
+              Text(r.status == "UNKNOWN" && !r.active ? "已解除本地锁定" : buildStatus(r.status)).foregroundStyle(buildColor(r.status))
+              Button("日志") { selected = r }.workspaceSecondaryAction()
+            }
           }
           Divider()
         }

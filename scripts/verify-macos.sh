@@ -10,7 +10,7 @@ for script in scripts/*.sh Sources/PMCore/Resources/*.sh; do /bin/bash -n "$scri
 /usr/bin/plutil -lint ProjectManager.xcodeproj/project.pbxproj
 swift test
 for configuration in Debug Release; do
-  xcodebuild -project ProjectManager.xcodeproj -scheme ProjectManager \
+  xcodebuild -skipPackagePluginValidation -project ProjectManager.xcodeproj -scheme ProjectManager \
     -configuration "$configuration" -destination 'platform=macOS' \
     -derivedDataPath "$PWD/DerivedData" CODE_SIGNING_ALLOWED=NO build
   app="$PWD/DerivedData/Build/Products/$configuration/ProjectManager.app"
