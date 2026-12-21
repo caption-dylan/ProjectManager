@@ -802,10 +802,15 @@
           .allowsHitTesting(selectedSession == nil)
           .accessibilityHidden(selectedSession != nil)
 
-        if let session = selectedSession {
-          ProjectDetail(session: session, onClose: { tabs.close(session.projectID) })
+        ForEach(tabs.items) { session in
+          let isActive = selectedSession?.id == session.id
+          ProjectDetail(session: session, isActive: isActive,
+                        onClose: { tabs.close(session.projectID) })
             .id(session.id)
-            .zIndex(1)
+            .opacity(isActive ? 1 : 0)
+            .allowsHitTesting(isActive)
+            .accessibilityHidden(!isActive)
+            .zIndex(isActive ? 1 : 0)
         }
       }
       .environmentObject(model)
@@ -866,22 +871,16 @@
                         Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
                           .frame(width: 22, height: 26).contentShape(Rectangle())
                       }.buttonStyle(.plain).accessibilityLabel("关闭 " + tab.title)
-                      Menu {
-                        Button("关闭标签页") { tabs.close(tab.projectID) }
-                        Button("关闭其它") { tabs.closeOthers(keeping: tab.projectID) }
-                          .disabled(tabs.items.count < 2)
-                        Button("关闭全部") { tabs.closeAll() }
-                      } label: {
-                        Image(systemName: "ellipsis").font(.system(size: 10, weight: .semibold))
-                          .frame(width: 20, height: 26).contentShape(Rectangle())
-                      }
-                      .menuStyle(.borderlessButton)
-                      .menuIndicator(.hidden)
-                      .accessibilityLabel("标签页操作")
                     }.padding(.horizontal, 7).frame(width: tabWidth(tab), height: 28)
                       .background(tabs.selectedID == tab.projectID ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
                                   in: tabShape(last: tab.id == tabs.items.last?.id))
                       .workspaceTooltip(tab.title).id(tab.projectID)
+                      .contextMenu {
+                        Button("关闭标签页") { tabs.close(tab.projectID) }
+                        Button("关闭其它") { tabs.closeOthers(keeping: tab.projectID) }
+                          .disabled(tabs.items.count < 2)
+                        Button("关闭全部") { tabs.closeAll() }
+                      }
                   }
                 }
               }.scrollIndicators(.hidden)
