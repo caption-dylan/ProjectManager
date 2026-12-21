@@ -1125,8 +1125,7 @@
       .init(id: "TEST", title: "测试环境", symbol: "testtube.2"),
       .init(id: "PROD", title: "生产环境", symbol: "server.rack"),
       .init(id: "REPO", title: "代码仓库", symbol: "chevron.left.forwardslash.chevron.right"),
-      .init(id: "HISTORY", title: "构建历史", symbol: "clock.arrow.circlepath"),
-      .init(id: "I18N", title: "国际化", symbol: "globe")
+      .init(id: "HISTORY", title: "构建历史", symbol: "clock.arrow.circlepath")
     ]
     private var currentSnapshot: ProjectDetailSnapshot? {
       snapshot
@@ -1171,8 +1170,30 @@
         HStack(spacing: 0) {
         // Narrow windows show either the resources or the terminal.
         if !showResources || workspaceSize.width >= 800 {
-          TerminalPanel(tab: session, project: p)
-            .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+          if showResources, section == "TEST", let project = p {
+            let rootPath = !project.root.isEmpty
+              ? URL(fileURLWithPath: project.root).appendingPathComponent(project.relativePath).standardizedFileURL.path
+              : (project.repositories.first?.effectivePath ?? "")
+            if !rootPath.isEmpty {
+              InternationalizationWorkspace(
+                projectID: projectID,
+                projectName: project.name,
+                projectRoot: URL(fileURLWithPath: rootPath),
+                store: m.store
+              )
+              .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+              WorkspaceEmptySection(
+                title: "未找到项目本地目录",
+                detail: "国际化功能需要项目已关联本地代码目录。",
+                symbol: "globe"
+              )
+              .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+            }
+          } else {
+            TerminalPanel(tab: session, project: p)
+              .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+          }
         }
         if showResources {
         if workspaceSize.width >= 800 {
@@ -1188,19 +1209,7 @@
         if let d = currentSnapshot?.draft {
           ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-              if section == "I18N" {
-                if let p {
-                  let rootPath = !p.root.isEmpty ? URL(fileURLWithPath: p.root).appendingPathComponent(p.relativePath).standardizedFileURL.path : (p.repositories.first?.effectivePath ?? "")
-                  if !rootPath.isEmpty {
-                    InternationalizationWorkspace(projectID: projectID, projectName: p.name, projectRoot: URL(fileURLWithPath: rootPath), store: m.store)
-                      .frame(minHeight: 520)
-                  } else {
-                    WorkspaceEmptySection(title: "项目目录不可用", detail: "无法确定当前项目的本地目录。", symbol: "folder.badge.questionmark")
-                  }
-                } else {
-                  WorkspaceEmptySection(title: "项目目录不可用", detail: "无法确定当前项目的本地目录。", symbol: "folder.badge.questionmark")
-                }
-              } else if section == "REPO" {
+              if section == "REPO" {
                 if p?.repositories.isEmpty != false {
                   WorkspaceEmptySection(title: "尚无代码仓库", detail: "请在项目编辑中配置 Git 地址，或刷新本地目录。", symbol: "folder").workspaceContentSurface()
                 }
