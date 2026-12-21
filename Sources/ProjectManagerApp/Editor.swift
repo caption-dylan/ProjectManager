@@ -1432,10 +1432,29 @@
           onConfigure: { showJobConfiguration = true },
           onOpenInternationalization: { row in
             guard let project = p else { return }
-            let repositoryPath = row.repository?.effectivePath ?? ""
-            let projectPath = !project.root.isEmpty
-              ? URL(fileURLWithPath: project.root).appendingPathComponent(project.relativePath).standardizedFileURL.path
-              : ""
+            let repositoryPath: String = {
+              guard let repository = row.repository else { return "" }
+              // Auto-discovered repository.path is relative to project.root;
+              // only manualPath is already an absolute local filesystem path.
+              if !repository.manualPath.isEmpty {
+                return URL(fileURLWithPath: repository.manualPath, isDirectory: true)
+                  .standardizedFileURL.path
+              }
+              guard !project.root.isEmpty, !repository.path.isEmpty,
+                    let resolved = try? ProjectPaths.inside(
+                      root: URL(fileURLWithPath: project.root, isDirectory: true),
+                      relative: repository.path
+                    ) else { return "" }
+              return resolved.standardizedFileURL.path
+            }()
+            let projectPath: String = {
+              guard !project.root.isEmpty, !project.relativePath.isEmpty,
+                    let resolved = try? ProjectPaths.inside(
+                      root: URL(fileURLWithPath: project.root, isDirectory: true),
+                      relative: project.relativePath
+                    ) else { return "" }
+              return resolved.standardizedFileURL.path
+            }()
             internationalizationRootPath = !repositoryPath.isEmpty ? repositoryPath : projectPath
             internationalizationProjectName = row.repository?.displayName ?? row.type.title
             section = "TEST"
