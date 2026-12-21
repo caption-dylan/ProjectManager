@@ -883,9 +883,6 @@
                     .padding(.horizontal, 7).frame(width: tabWidth(tab), height: 28)
                       .background(tabs.selectedID == tab.projectID ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
                                   in: tabShape(last: tab.id == tabs.items.last?.id))
-                      .workspaceTooltip(tab.title).id(tab.projectID).frame(width: tabWidth(tab), height: 28)
-                      .background(tabs.selectedID == tab.projectID ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
-                                  in: tabShape(last: tab.id == tabs.items.last?.id))
                       .workspaceTooltip(tab.title).id(tab.projectID)
                   }
                 }
