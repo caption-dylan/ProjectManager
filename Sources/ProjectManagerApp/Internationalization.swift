@@ -216,13 +216,29 @@ import PMCore
     } catch { status = "保存目录绑定失败：" + error.localizedDescription }
   }
 
+  private func readBaseFileContents() throws -> String {
+    let url = directoryURL.appendingPathComponent(config.baseLanguageFile).standardizedFileURL
+    guard I18nResourceDiscovery.isInside(url, root: projectRoot) else {
+      throw PMError("基础语言文件超出当前项目目录范围。")
+    }
+    let data = try Data(contentsOf: url)
+    // Java .properties files may be ASCII/ISO-8859-1 with \\uXXXX escapes;
+    // modern projects may instead store Chinese directly as UTF-8.
+    let decoded = String(data: data, encoding: .utf8)
+      ?? String(data: data, encoding: .isoLatin1)
+    guard let decoded else { throw PMError("基础语言文件编码无法识别。") }
+    return I18nProperties.decodeUnicodeEscapes(from: decoded)
+  }
+
   private func loadBaseIfAvailable() async {
     guard !config.baseLanguageFile.isEmpty else { return }
-    base = (try? String(contentsOf: directoryURL.appendingPathComponent(config.baseLanguageFile), encoding: .utf8)) ?? ""
+    do { base = try readBaseFileContents() }
+    catch { logs.append("读取基础文件失败：" + error.localizedDescription) }
   }
+
   private func loadBaseFile() {
     guard !config.baseLanguageFile.isEmpty else { logs.append("尚未识别基础语言文件。"); return }
-    do { base = try String(contentsOf: directoryURL.appendingPathComponent(config.baseLanguageFile), encoding: .utf8) }
+    do { base = try readBaseFileContents() }
     catch { logs.append("读取失败：" + error.localizedDescription) }
   }
   private func generatePrompt() {

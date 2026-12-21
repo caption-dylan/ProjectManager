@@ -55,8 +55,44 @@ public enum I18nResourceDiscovery {
 }
 
 public enum I18nProperties {
+  /// Decode Java-style Unicode escapes so source files such as \\u4F60\\u597D
+  /// are shown and extracted as readable Chinese. Work on UTF-16 units so
+  /// supplementary-plane characters represented by surrogate pairs are kept.
+  public static func decodeUnicodeEscapes(from content: String) -> String {
+    let input = Array(content.utf16)
+    var output: [UInt16] = []
+    output.reserveCapacity(input.count)
+    var index = 0
+    while index < input.count {
+      guard input[index] == 0x5C else {
+        output.append(input[index]); index += 1; continue
+      }
+      var slashEnd = index
+      while slashEnd < input.count && input[slashEnd] == 0x5C { slashEnd += 1 }
+      let slashCount = slashEnd - index
+      // An odd number of backslashes means the final slash introduces an escape.
+      if slashCount % 2 == 1, slashEnd < input.count, input[slashEnd] == 0x75 {
+        var cursor = slashEnd
+        while cursor < input.count && input[cursor] == 0x75 { cursor += 1 }
+        if cursor + 4 <= input.count {
+          let digits = input[cursor..<(cursor + 4)]
+          let hex = String(decoding: digits, as: UTF16.self)
+          if let value = UInt16(hex, radix: 16) {
+            output.append(contentsOf: repeatElement(0x5C, count: slashCount - 1))
+            output.append(value)
+            index = cursor + 4
+            continue
+          }
+        }
+      }
+      output.append(contentsOf: repeatElement(0x5C, count: slashCount))
+      index = slashEnd
+    }
+    return String(decoding: output, as: UTF16.self)
+  }
+
   public static func extractValues(from content: String) -> [String] {
-    content.components(separatedBy: .newlines).map { line in
+    decodeUnicodeEscapes(from: content).components(separatedBy: .newlines).map { line in
       let value = line.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !value.isEmpty, !value.hasPrefix("#"), !value.hasPrefix("!"),
         let separator = value.firstIndex(where: { $0 == "=" || $0 == ":" }) else { return value }

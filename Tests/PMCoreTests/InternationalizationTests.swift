@@ -34,6 +34,21 @@ final class InternationalizationTests: XCTestCase {
     XCTAssertEqual(result, "# header\nhello=Hello\n\nbye=Goodbye")
   }
 
+  func testDecodesJavaUnicodeEscapesToReadableChinese() {
+    XCTAssertEqual(
+      I18nProperties.decodeUnicodeEscapes(from: #"greeting=\u4F60\u597D\uD83D\uDE00"#),
+      "greeting=你好😀"
+    )
+    XCTAssertEqual(
+      I18nProperties.decodeUnicodeEscapes(from: #"literal=\\u4F60"#),
+      #"literal=\\u4F60"#
+    )
+    XCTAssertEqual(
+      I18nProperties.extractValues(from: #"greeting=\u4F60\u597D"#).first,
+      "你好"
+    )
+  }
+
   func testAssemblyRejectsDifferentLineCount() {
     XCTAssertThrowsError(try I18nProperties.assemble(base: "a=1\nb=2", translatedLines: "one"))
   }
