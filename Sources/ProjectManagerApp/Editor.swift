@@ -1140,14 +1140,25 @@
             .frame(maxWidth: workspaceSize.width < 800 ? 100 : 160, alignment: .leading)
             .help(p?.name ?? "项目详情")
           ViewThatFits(in: .horizontal) {
-            detailNavigation(iconOnly: false).fixedSize()
-            detailNavigation(iconOnly: true).fixedSize()
+            detailNavigation(iconOnly: false)
+            detailNavigation(iconOnly: true)
             Menu {
-              Button("终端", systemImage: "terminal") { showResources = false }
+              Button("终端", systemImage: "terminal") {
+                showInternationalization = false
+                showResources = false
+              }
               ForEach(menuItems) { item in
                 Button(item.title, systemImage: item.symbol) {
                   section = item.id
+                  showInternationalization = false
                   showResources = true
+                }
+                if item.id == "TEST" {
+                  Button("国际化", systemImage: "globe") {
+                    section = "TEST"
+                    showInternationalization = true
+                    showResources = workspaceSize.width >= 800
+                  }
                 }
               }
             } label: {
@@ -1297,7 +1308,7 @@
       .onChange(of: section) { _, value in
         session.section = value
         showResources = true
-        showInternationalization = false
+        if value != "TEST" { showInternationalization = false }
       }
       .onDisappear {
         detailVisible = false
