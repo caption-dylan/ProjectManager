@@ -261,7 +261,6 @@ import PMCore
       for entry in entries where !seen.insert(entry.key).inserted { throw PMError("JSON 存在重复 Key：\(entry.key)") }
       let languageMap = try JSONDecoder().decode([String: [String]].self, from: Data(targetLanguages.utf8))
       let files = try FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil).filter { $0.pathExtension == "properties" }
-      let byName = Dictionary(uniqueKeysWithValues: files.map { ($0.lastPathComponent, $0) })
       var writes: [String: String] = [:]
       var skipped = 0
       for entry in entries {
