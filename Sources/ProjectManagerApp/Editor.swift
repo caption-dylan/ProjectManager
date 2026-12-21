@@ -1107,6 +1107,7 @@
     @Environment(\.workspaceSize) private var workspaceSize
     @State private var section: String
     @State private var showResources = true
+    @State private var showInternationalization = false
     @State private var resourceWidth: CGFloat = 320
     @State private var dragStartWidth: CGFloat?
     init(session: ProjectDetailSession, isActive: Bool, onClose: @escaping () -> Void) {
@@ -1170,7 +1171,7 @@
         HStack(spacing: 0) {
         // Narrow windows show either the resources or the terminal.
         if !showResources || workspaceSize.width >= 800 {
-          if showResources, section == "TEST", let project = p {
+          if showInternationalization, section == "TEST", let project = p {
             let rootPath = !project.root.isEmpty
               ? URL(fileURLWithPath: project.root).appendingPathComponent(project.relativePath).standardizedFileURL.path
               : (project.repositories.first?.effectivePath ?? "")
@@ -1296,6 +1297,7 @@
       .onChange(of: section) { _, value in
         session.section = value
         showResources = true
+        showInternationalization = false
       }
       .onDisappear {
         detailVisible = false
@@ -1379,8 +1381,23 @@
       } catch { m.error = error.localizedDescription }
     }
     @ViewBuilder private func environmentResources(_ draft: ProjectDraft) -> some View {
-      if section == "TEST", !draft.servers.isEmpty {
-        jenkinsSection(draft.servers)
+      if section == "TEST" {
+        HStack(spacing: 12) {
+          VStack(alignment: .leading, spacing: 3) {
+            Text("测试构建").font(.headline)
+            Text(p?.name ?? "当前项目").font(.caption).foregroundStyle(.secondary)
+          }
+          Spacer()
+          Button {
+            showInternationalization.toggle()
+            if workspaceSize.width < 800 { showResources = false }
+          } label: {
+            Label(showInternationalization ? "返回终端" : "国际化", systemImage: showInternationalization ? "terminal" : "globe")
+          }.workspaceSecondaryAction()
+        }.workspaceContentSurface()
+        if !draft.servers.isEmpty {
+          jenkinsSection(draft.servers)
+        }
       }
       endpointSection(draft: draft, isXXLJob: true)
       if draft.databases.contains(where: { $0.environment == section }) {
