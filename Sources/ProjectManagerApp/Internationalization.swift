@@ -34,33 +34,6 @@ import PMCore
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 12) {
-        ZStack {
-          RoundedRectangle(cornerRadius: 11).fill(Color.accentColor.opacity(0.13))
-          Image(systemName: "character.bubble.fill")
-            .font(.system(size: 18, weight: .semibold))
-            .foregroundStyle(Color.accentColor)
-        }
-        .frame(width: 40, height: 40)
-        VStack(alignment: .leading, spacing: 3) {
-          Text("国际化工作区").font(.title3.weight(.semibold))
-          Text(projectName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        }
-        Spacer(minLength: 8)
-        if loading || applying { ProgressView().controlSize(.small) }
-        WorkspaceIconButton(symbol: "arrow.clockwise", title: "重新扫描国际化目录") {
-          Task { await identify(force: true) }
-        }
-        .disabled(loading || applying)
-        WorkspaceIconButton(symbol: "folder.badge.gearshape", title: "绑定国际化目录") {
-          chooseDirectory()
-        }
-        .disabled(applying)
-      }
-      .padding(.horizontal, WorkspaceDesign.page)
-      .padding(.vertical, WorkspaceDesign.group)
-      .background(.bar)
-      Divider()
       ScrollView {
         VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
           if loading {
@@ -136,11 +109,21 @@ import PMCore
 
   private var directoryOverview: some View {
     HStack(spacing: 14) {
-      Image(systemName: "folder.badge.checkmark")
-        .font(.system(size: 22, weight: .medium))
-        .foregroundStyle(.green)
-        .frame(width: 44, height: 44)
-        .background(Color.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+      ZStack(alignment: .bottomTrailing) {
+        RoundedRectangle(cornerRadius: 12)
+          .fill(Color.green.opacity(0.10))
+          .frame(width: 48, height: 48)
+        Image(systemName: "folder.fill")
+          .font(.system(size: 21, weight: .medium))
+          .foregroundStyle(.green)
+          .frame(width: 48, height: 48)
+        Image(systemName: "character.bubble.fill")
+          .font(.system(size: 11, weight: .bold))
+          .foregroundStyle(Color.accentColor)
+          .padding(4)
+          .background(Color(nsColor: .windowBackgroundColor), in: Circle())
+          .offset(x: 3, y: 3)
+      }
       VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 7) {
           Text("资源目录").font(.caption).foregroundStyle(.secondary)
@@ -153,7 +136,15 @@ import PMCore
           .font(.caption).foregroundStyle(.secondary)
       }
       Spacer(minLength: 4)
-      WorkspaceIconButton(symbol: "folder", title: "更换资源目录") { chooseDirectory() }
+      HStack(spacing: 6) {
+        if loading || applying { ProgressView().controlSize(.small) }
+        WorkspaceIconButton(symbol: "arrow.clockwise", title: "重新扫描国际化目录") {
+          Task { await identify(force: true) }
+        }
+        .disabled(loading || applying)
+        WorkspaceIconButton(symbol: "folder", title: "更换资源目录") { chooseDirectory() }
+          .disabled(applying)
+      }
     }
     .workspaceContentSurface(padding: WorkspaceDesign.row)
   }
