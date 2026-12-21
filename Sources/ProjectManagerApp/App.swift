@@ -484,692 +484,11 @@
     @EnvironmentObject var m: AppModel
     var project: Project? = nil
     var iconOnly = true
-    var body: some View {
-      ConfigurationExportControl(m: m, project: project, iconOnly: iconOnly,
-        enabled: m.store != nil && (project != nil || !m.projects.isEmpty))
-    }
-  }
-
-  // The card variant receives explicit inputs rather than observing AppModel.
-  @MainActor struct ConfigurationExportControl: View {
-    let m: AppModel
-    var project: Project? = nil
-    var iconOnly = true
-    let enabled: Bool
-    @State private var busy = false
-    @State private var failure: String?
-    var body: some View {
-      Menu {
-        ForEach(ConfigurationExportScope.allCases) { scope in
-          Button(scope.title) { export(scope) }
-        }
-      } label: {
-        if iconOnly {
-          Image(systemName: "square.and.arrow.up").workspaceIconGlyph()
-        } else {
-          Label("导出配置", systemImage: "square.and.arrow.up")
-        }
-      }
-      .menuStyle(.borderlessButton)
-      .menuIndicator(iconOnly ? .hidden : .visible)
-      .fixedSize()
-      .workspaceBorderedControl(iconOnly: iconOnly, showsBorder: false)
-      .disabled(busy || !enabled)
-      .workspaceTooltip(project == nil ? "导出所有项目配置" : "导出当前项目配置")
-      .accessibilityLabel(project == nil ? "导出所有项目配置" : "导出当前项目配置")
-      .alert("导出失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-        Button("确定") { failure = nil }
-      } message: { Text(failure ?? "") }
-    }
-    private func export(_ scope: ConfigurationExportScope) {
-      guard !busy, let store = m.store else { return }
-      // Explain credential exposure before fetching or writing the snapshot.
-      let panel = NSSavePanel()
-      panel.title = scope.title
-      panel.message = "导出文件包含明文账号、密码及连接配置，请妥善保管。不会导出本机绑定路径。"
-      panel.allowedContentTypes = [.json]
-      panel.canCreateDirectories = true
-      panel.nameFieldStringValue = ConfigurationExport.filename(projectName: project?.name, scope: scope)
-      guard panel.runModal() == .OK, let url = panel.url else { return }
-      busy = true
-      let id = project?.id
-      Task {
-        defer { busy = false }
-        do {
-          let data = try await store.exportConfiguration(projectID: id, scope: scope)
-          try await Task.detached(priority: .utility) { try ConfigurationExport.write(data, to: url) }.value
-        } catch { failure = (error as? PMError)?.message ?? "无法导出配置，请检查项目和目标目录权限。" }
-      }
-    }
-  }
-
-  /// A global import entry: preview matching before writing any configuration.
-  @MainActor struct ConfigurationImportButton: View {
-    @EnvironmentObject var m: AppModel
-    @State private var session: ImportSession?
-    @State private var reading = false
-    @State private var failure: String?
-    private struct ImportSession: Identifiable {
-      let id = UUID()
-      let file: ConfigurationImport
-      let preview: ConfigurationImportPreview
-    }
-    var body: some View {
-      Button { chooseFile() } label: {
-        Label("导入配置", systemImage: "square.and.arrow.down").labelStyle(.iconOnly).workspaceIconGlyph()
-      }
-      .workspaceIconAction()
-      .workspaceTooltip("导入配置（按 Git 地址覆盖）")
-      .accessibilityLabel("导入配置")
-      // Ordinary refresh must not change the import button's appearance.
-      // ProjectStore serializes scanning and preview/commit; commit revalidates the preview.
-      .disabled(reading || session != nil || m.store == nil)
-      .sheet(item: $session) { selected in
-        WorkspaceSheet(width: 680, height: 480) {
-          ConfigurationImportSheet(file: selected.file, preview: selected.preview).environmentObject(m)
-        }
-      }
-      .alert("无法读取导入配置", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-        Button("确定") { failure = nil }
-      } message: { Text(failure ?? "") }
-    }
-    private func chooseFile() {
-      guard let store = m.store, !reading, session == nil else { return }
-      let panel = NSOpenPanel()
-      panel.title = "导入项目配置"
-      panel.message = "请选择 ProjectManager 导出的 JSON 文件。导入前将预览匹配结果。"
-      panel.allowedContentTypes = [.json]
-      panel.canChooseFiles = true; panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
-      guard panel.runModal() == .OK, let url = panel.url else { return }
-      reading = true
-      Task {
-        defer { reading = false }
-        do {
-          let file = try await Task.detached(priority: .utility) { try ConfigurationImport.read(from: url) }.value
-          let preview = try await store.previewConfigurationImport(file)
-          session = ImportSession(file: file, preview: preview)
-        } catch { failure = (error as? PMError)?.message ?? "读取配置文件失败，请检查文件权限。" }
-      }
-    }
-  }
-
-  @MainActor private struct ConfigurationImportSheet: View {
-    @EnvironmentObject var m: AppModel
-    @Environment(\.dismiss) private var dismiss
-    let file: ConfigurationImport
-    let preview: ConfigurationImportPreview
-    @State private var resolvedPreview: ConfigurationImportPreview
-    init(file: ConfigurationImport, preview: ConfigurationImportPreview) {
-      self.file = file; self.preview = preview
-      _resolvedPreview = State(initialValue: preview)
-    }
-    @State private var saving = false
-    @State private var completed = false
-    @State private var message: String?
-    @State private var warning = false
-    private var scopeTitle: String {
-      switch preview.scope { case .all: return "全部环境"; case .test: return "测试环境"; case .production: return "生产环境" }
-    }
-    var body: some View {
-      VStack(spacing: 0) {
-        HStack(alignment: .top) {
-          VStack(alignment: .leading, spacing: 5) {
-            Text(completed ? "配置导入完成" : "导入项目配置").font(.title3.weight(.semibold))
-            Text("\(scopeTitle) · 覆盖 \(resolvedPreview.overwriteCount) 个 · 新增 \(resolvedPreview.createCount) 个").foregroundStyle(.secondary)
-          }
-          Spacer()
-          WorkspaceCloseButton { if !saving { dismiss() } }.disabled(saving)
-        }.padding(16)
-        Divider()
-        VStack(alignment: .leading, spacing: 8) {
-          Text("按 Git 地址自动匹配；未匹配时可新增或手动绑定已有项目。名称不参与自动匹配。导入范围内的旧配置将被替换（包括空列表），共用项目名称、备注及 Git 远程地址也会更新。本地目录、其他环境及构建历史保留。")
-            .font(.callout).fixedSize(horizontal: false, vertical: true)
-          if preview.noGitCount > 0 {
-            Label("\(preview.noGitCount) 个项目没有远程 Git 地址；未手动绑定时将新增，重复导入可能产生重复项目。", systemImage: "exclamationmark.triangle")
-              .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-          }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
-        Divider()
-        ScrollView {
-          LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(resolvedPreview.rows) { row in
-              HStack(alignment: .top, spacing: 12) {
-                Image(systemName: row.existingID == nil ? "plus.circle" : "arrow.triangle.2.circlepath")
-                  .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(row.importedName).font(.callout.weight(.medium))
-                  Text(row.existingName.map { "覆盖现有项目：\($0)" } ?? "未匹配到相同 Git 地址 · 新建项目").font(.caption).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                if preview.rows[row.id].existingID == nil {
-                  Menu {
-                    Button("新增项目（不绑定）") { chooseTarget(nil, for: row.id) }
-                    Divider()
-                    if preview.candidates.isEmpty { Text("没有可绑定的本地项目") }
-                    ForEach(preview.candidates) { candidate in
-                      Button("\(candidate.name) · \(candidate.folder)") { chooseTarget(candidate.id, for: row.id) }
-                        .disabled(resolvedPreview.rows.contains { $0.id != row.id && $0.existingID == candidate.id })
-                    }
-                  } label: {
-                    Label(resolvedPreview.manualBindings[row.id] == nil ? "手动绑定" : "更换绑定", systemImage: "link")
-                      .font(.callout)
-                  }
-                  .menuStyle(.borderlessButton).fixedSize().disabled(saving || completed)
-                }
-                Text(resolvedPreview.manualBindings[row.id] != nil ? "手动覆盖" : (row.existingID == nil ? "新增" : "覆盖"))
-                  .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-              }.padding(.vertical, 10).padding(.horizontal, 16)
-              Divider().padding(.leading, 16)
-            }
-          }
-        }.frame(maxHeight: .infinity)
-        Divider()
-        if let message {
-          Label(message, systemImage: warning ? "exclamationmark.triangle" : "checkmark.circle")
-            .font(.callout).foregroundStyle(warning ? Color.orange : Color.green)
-            .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(12)
-        }
-        HStack(spacing: 12) {
-          Text("仅写入本地配置，不执行 Git Clone 或 Jenkins 请求。")
-            .font(.caption).foregroundStyle(.secondary)
-          Spacer()
-          if saving { ProgressView().controlSize(.small) }
-          if !completed {
-            Button("确认导入") { commit() }.workspacePrimaryAction().disabled(saving)
-          }
-        }.padding(16)
-      }.interactiveDismissDisabled(saving)
-    }
-    private func chooseTarget(_ target: Int64?, for rowID: Int) {
-      guard !saving, !completed else { return }
-      var choices = resolvedPreview.manualBindings
-      choices[rowID] = target
-      do {
-        resolvedPreview = try preview.applyingManualBindings(choices)
-        message = nil
-      } catch {
-        warning = true; message = (error as? PMError)?.message ?? "无法绑定该项目"
-      }
-    }
-    private func commit() {
-      guard !saving, !completed, let store = m.store else { return }
-      saving = true; message = nil
-      Task {
-        defer { saving = false }
-        do {
-          let result = try await store.importConfiguration(file, confirmed: resolvedPreview)
-          completed = true
-          do {
-            try await m.reload()
-            warning = false; message = "导入成功：覆盖 \(result.overwriteCount) 个，新增 \(result.createCount) 个项目。"
-          } catch {
-            warning = true; message = "配置已导入，但刷新失败，请重新打开软件查看。"
-          }
-        } catch {
-          warning = true; message = (error as? PMError)?.message ?? "导入失败，配置未写入，请检查文件内容。"
-        }
-      }
-    }
-  }
-
-  // Sessions retain data and terminals; the workspace separately bounds its
-  // detached view cache and mounts only the visible page.
-  @MainActor final class ProjectDetailSession: Identifiable, ObservableObject {
-    let id = UUID()
-    let projectID: Int64
-    var title: String
-    var section = "TEST"
-    var snapshot: ProjectDetailSnapshot?
-    var revision: UUID?
-    @Published var terminals: [ProjectTerminalSession] = []
-    @Published var activeTerminal: ProjectTerminalSession?
-    init(_ project: Project) { projectID = project.id; title = project.name }
-  }
-
-  @MainActor final class ProjectDetailTabs: ObservableObject {
-    @Published private(set) var items: [ProjectDetailSession] = []
-    @Published var selectedID: Int64?
-    var active: ProjectDetailSession? { items.first { $0.projectID == selectedID } }
-    func open(_ project: Project) {
-      if !items.contains(where: { $0.projectID == project.id }) { items.append(ProjectDetailSession(project)) }
-      selectedID = project.id
-    }
-    func close(_ id: Int64) {
-      guard let index = items.firstIndex(where: { $0.projectID == id }) else { return }
-      if selectedID == id { selectedID = index > 0 ? items[index - 1].projectID : nil }
-      items.remove(at: index).terminals.forEach { $0.stop() }
-    }
-    func closeOthers(keeping projectID: Int64) {
-      guard items.contains(where: { $0.projectID == projectID }) else { return }
-      for id in items.map(\.projectID) where id != projectID { close(id) }
-      selectedID = projectID
-    }
-    func closeAll() {
-      for id in items.map(\.projectID) { close(id) }
-      selectedID = nil
-    }
-    func reconcile(_ projects: [Int64: Project]) {
-      for tab in items.filter({ projects[$0.projectID] == nil }) { close(tab.projectID) }
-      var renamed = false
-      for tab in items {
-        if let name = projects[tab.projectID]?.name, name != tab.title { tab.title = name; renamed = true }
-      }
-      if renamed { objectWillChange.send() }
-    }
-  }
-
-  @MainActor private struct ProjectDetailWorkspace<Home: View>: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.workspaceSize) private var size
-    @Environment(\.colorScheme) private var colorScheme
-    @ObservedObject var tabs: ProjectDetailTabs
-    let homeRevision: UUID
-    let home: Home
-    init(tabs: ProjectDetailTabs, homeRevision: UUID, @ViewBuilder home: () -> Home) {
-      self.tabs = tabs
-      self.homeRevision = homeRevision
-      self.home = home()
-    }
-    var body: some View {
-      CachedProjectPages(tabs: tabs, selectedSession: tabs.active, openSessionIDs: Set(tabs.items.map(\.id)),
-        model: model, size: size, colorScheme: colorScheme,
-        homeRevision: homeRevision, home: home)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .transaction { $0.animation = nil }
-    }
-  }
-
-  /// Independent hosting roots keep the large dashboard out of a detail's
-  /// layout/visibility transaction. Detached pages preserve scroll and form
-  /// state without participating in hit testing, accessibility or window layout.
-  /// Keep page selection in SwiftUI so appearance and async loading tasks
-  /// have a reliable lifecycle when switching between dashboard and project tabs.
-  /// Keep the dashboard mounted while project pages are selected. Rebuilding
-  /// the large project grid on every return to "All Projects" caused the tab lag.
-  @MainActor private struct CachedProjectPages<Home: View>: View {
-    @ObservedObject var tabs: ProjectDetailTabs
-    let selectedSession: ProjectDetailSession?
-    let openSessionIDs: Set<UUID>
-    let model: AppModel
-    let size: CGSize
-    let colorScheme: ColorScheme
-    let homeRevision: UUID
-    let home: Home
-
-    var body: some View {
-      ZStack(alignment: .topLeading) {
-        home.id(homeRevision)
-          .opacity(selectedSession == nil ? 1 : 0)
-          .allowsHitTesting(selectedSession == nil)
-          .accessibilityHidden(selectedSession != nil)
-
-        ForEach(tabs.items) { session in
-          let isActive = selectedSession?.id == session.id
-          ProjectDetail(session: session, isActive: isActive,
-                        onClose: { tabs.close(session.projectID) })
-            .id(session.id)
-            .opacity(isActive ? 1 : 0)
-            .allowsHitTesting(isActive)
-            .accessibilityHidden(!isActive)
-            .zIndex(isActive ? 1 : 0)
-        }
-      }
-      .environmentObject(model)
-      .environmentObject(model.buildHistory)
-      .environmentObject(model.cloneHistory)
-      .environment(\.workspaceSize, size)
-      .environment(\.colorScheme, colorScheme)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-  }
-
-  @MainActor private struct ProjectTabsBar: View {
-    @ObservedObject var tabs: ProjectDetailTabs
-    let availableWidth: CGFloat
-    private let homeWidth: CGFloat = 122
-    private func tabWidth(_ tab: ProjectDetailSession) -> CGFloat {
-      let textWidth = ceil((tab.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width)
-      return min(220, max(126, textWidth + 88))
-    }
-    private var barWidth: CGFloat {
-      let desired = tabs.items.isEmpty ? homeWidth : homeWidth + 9 + tabs.items.reduce(CGFloat(0)) { $0 + tabWidth($1) } + CGFloat(max(0, tabs.items.count - 1)) * 4
-      return min(desired, min(640, max(180, availableWidth - 270)))
-    }
-    private func tabShape(first: Bool = false, last: Bool = false) -> UnevenRoundedRectangle {
-      UnevenRoundedRectangle(topLeadingRadius: first ? 14 : 7,
-        bottomLeadingRadius: first ? 14 : 7,
-        bottomTrailingRadius: last ? 14 : 7,
-        topTrailingRadius: last ? 14 : 7)
-    }
-    var body: some View {
-        Group {
-          HStack(spacing: 4) {
-            Button { tabs.selectedID = nil } label: {
-              Label("全部项目", systemImage: "square.grid.2x2")
-                .font(.callout.weight(tabs.selectedID == nil ? .semibold : .regular))
-                .padding(.horizontal, 10).frame(width: homeWidth, height: 28)
-                .background(tabs.selectedID == nil ? Color.accentColor.opacity(0.15) : Color.clear,
-                            in: tabShape(first: true, last: tabs.items.isEmpty))
-                .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityAddTraits(tabs.selectedID == nil ? .isSelected : [])
-              .contextMenu {
-                Button("关闭全部") { tabs.closeAll() }.disabled(tabs.items.isEmpty)
-              }
-            if !tabs.items.isEmpty {
-            WorkspaceActionDivider()
-            ScrollViewReader { reader in
-              ScrollView(.horizontal) {
-                HStack(spacing: 4) {
-                  ForEach(tabs.items) { tab in
-                    HStack(spacing: 3) {
-                      Button { tabs.selectedID = tab.projectID } label: {
-                        Label(tab.title, systemImage: "folder")
-                          .font(.callout.weight(tabs.selectedID == tab.projectID ? .semibold : .regular))
-                          .lineLimit(1).frame(maxWidth: 160).contentShape(Rectangle())
-                      }.buttonStyle(.plain)
-                        .accessibilityAddTraits(tabs.selectedID == tab.projectID ? .isSelected : [])
-                      Button { tabs.close(tab.projectID) } label: {
-                        Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
-                          .frame(width: 22, height: 26).contentShape(Rectangle())
-                      }.buttonStyle(.plain).accessibilityLabel("关闭 " + tab.title)
-                    }.padding(.horizontal, 7).frame(width: tabWidth(tab), height: 28)
-                      .background(tabs.selectedID == tab.projectID ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
-                                  in: tabShape(last: tab.id == tabs.items.last?.id))
-                      .workspaceTooltip(tab.title).id(tab.projectID)
-                      .contextMenu {
-                        Button("关闭标签页") { tabs.close(tab.projectID) }
-                        Button("关闭其它") { tabs.closeOthers(keeping: tab.projectID) }
-                          .disabled(tabs.items.count < 2)
-                        Button("关闭全部") { tabs.closeAll() }
-                      }
-                  }
-                }
-              }.scrollIndicators(.hidden)
-                .onChange(of: tabs.selectedID) { _, id in if let id { reader.scrollTo(id, anchor: .center) } }
-                .onAppear { if let id = tabs.selectedID { reader.scrollTo(id, anchor: .center) } }
-            }
-            }
-          }.frame(height: 30)
-        }
-        .labelStyle(.titleAndIcon)
-        .frame(width: barWidth)
-    }
-  }
-
-  struct EditorSession: Identifiable {
-    let id = UUID()
-    let projectID: Int64?
-    let draft: ProjectDraft?
-    let root: String
-    let projectName: String
-  }
-  @MainActor final class ProjectAppDelegate: NSObject, NSApplicationDelegate {
-    weak var model: AppModel?
-    func applicationWillTerminate(_ notification: Notification) {
-      model?.detailTabs.items.flatMap(\.terminals).forEach { $0.stop() }
-      model?.stopMonitoring()
-    }
-  }
-  @main @MainActor struct ProjectManagerApp: App {
-    @NSApplicationDelegateAdaptor(ProjectAppDelegate.self) private var delegate
-    @StateObject private var model = AppModel()
-    var body: some Scene {
-      if #available(macOS 15.0, *) {
-        mainWindow.windowIdealSize(.maximum)
-      }
-      // SceneBuilder supports availability branches, but not if/else.
-      if #available(macOS 14.0, *), ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 15 {
-        mainWindow
-      }
-    }
-    private var mainWindow: some Scene {
-      WindowGroup {
-        GeometryReader { geometry in
-          Dashboard().environment(\.workspaceSize, geometry.size)
-        }.frame(minWidth: CGFloat(WorkspaceWindowLayout.minimumWidth), minHeight: 520)
-          .environmentObject(model).environmentObject(model.buildHistory).environmentObject(model.cloneHistory)
-          .preferredColorScheme(model.colorScheme).task {
-          delegate.model = model
-          await model.start()
-          NSApp.appearance =
-            model.appearance == "system"
-            ? nil : NSAppearance(named: model.appearance == "dark" ? .darkAqua : .aqua)
-        }
-      }.defaultSize(width: 1050, height: 760)
-        .windowToolbarStyle(.unified(showsTitle: false))
-        .commands { WorkspaceSettingsCommands(tabs: model.detailTabs) }
-    }
-  }
-  // Route the application menu and Command-comma to the active dashboard,
-  // rather than letting SwiftUI create a separate Settings window.
-  private struct WorkspaceSettingsPresentationKey: FocusedValueKey {
-    typealias Value = Binding<Bool>
-  }
-  private extension FocusedValues {
-    var workspaceSettingsPresentation: Binding<Bool>? {
-      get { self[WorkspaceSettingsPresentationKey.self] }
-      set { self[WorkspaceSettingsPresentationKey.self] = newValue }
-    }
-  }
-  @MainActor private struct WorkspaceSettingsCommands: Commands {
-    @FocusedValue(\.workspaceSettingsPresentation) private var presentation
-    @ObservedObject var tabs: ProjectDetailTabs
-    var body: some Commands {
-      // A terminal view can only live in one window.
-      CommandGroup(replacing: .newItem) {}
-      CommandGroup(replacing: .appSettings) {
-        Button("设置…") { presentation?.wrappedValue = true }
-          .keyboardShortcut(",", modifiers: .command)
-          .disabled(presentation == nil || presentation?.wrappedValue == true)
-      }
-      // Replace the system Close Window command, rather than competing for Cmd-W.
-      // The permanent dashboard is not a closable tab.
-      CommandGroup(replacing: .saveItem) {
-        Button("关闭当前标签页") {
-          guard let id = tabs.selectedID, let window = NSApp.keyWindow,
-                window.attachedSheet == nil, window.sheetParent == nil,
-                NSApp.modalWindow == nil else { return }
-          tabs.close(id)
-        }
-        .keyboardShortcut("w", modifiers: .command)
-        .disabled(presentation == nil || tabs.selectedID == nil)
-      }
-    }
-  }
-  // Sheets use the presenting window's content size, not their form's ideal size.
-  private struct WorkspaceSizeKey: EnvironmentKey {
-    static let defaultValue = CGSize(width: 1050, height: 760)
-  }
-  extension EnvironmentValues {
-    var workspaceSize: CGSize {
-      get { self[WorkspaceSizeKey.self] }
-      set { self[WorkspaceSizeKey.self] = newValue }
-    }
-  }
-  @MainActor struct WorkspaceSheet<Content: View>: View {
-    @Environment(\.workspaceSize) private var parentSize
-    let preferredWidth: CGFloat
-    let preferredHeight: CGFloat
-    let content: Content
-    init(width: CGFloat, height: CGFloat, @ViewBuilder content: () -> Content) {
-      preferredWidth = width; preferredHeight = height; self.content = content()
-    }
-    var body: some View {
-      let bounds = WorkspaceSheetLayout.size(parentWidth: Double(parentSize.width), parentHeight: Double(parentSize.height), preferredWidth: Double(preferredWidth), preferredHeight: Double(preferredHeight))
-      let size = CGSize(width: CGFloat(bounds.width), height: CGFloat(bounds.height))
-      content.frame(width: size.width, height: size.height)
-        .environment(\.workspaceSize, size)
-    }
-  }
-  @MainActor struct CopyButton: View {
-    let value: String
-    var title = "复制"
-    @State private var copied = false
-    @State private var reset: Task<Void, Never>?
-    var body: some View {
-      Button {
-        let paste = NSPasteboard.general
-        paste.clearContents()
-        guard paste.setString(value, forType: .string) else { return }
-        copied = true
-        reset?.cancel()
-        reset = Task {
-          try? await Task.sleep(for: .seconds(2))
-          if !Task.isCancelled { copied = false }
-        }
-      } label: {
-        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-          .workspaceIconGlyph()
-          .accessibilityLabel(copied ? "已复制" : title)
-          .foregroundStyle(copied ? Color.green : Color.primary)
-      }.workspaceIconAction().workspaceTooltip(copied ? "已复制" : title)
-    }
-  }
-  func statusName(_ s: String) -> String {
-    switch s {
-    case "SUCCESS": return "已拉取"
-    case "NOT_GIT": return "非 Git 仓库"
-    case "MISSING": return "目录缺失"
-    case "CONFLICT": return "目录冲突"
-    case "CLONING": return "拉取中"
-    case "FAILURE": return "拉取失败"
-    case "PRESENT": return "本地目录已关联"
-    case "UNLINKED": return "仅配置"
-    default: return "未拉取"
-    }
-  }
-  // Keystrokes update only the small search field. The dashboard receives a
-  // trimmed, debounced query, and clearing applies immediately.
-  @MainActor private struct DashboardSearchField: View {
-    @Binding var appliedQuery: String
-    let width: CGFloat
-    @State private var search = ""
-    @FocusState private var searchFocused: Bool
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    private func clearSearch() {
-      search = ""
-      appliedQuery = ""
-    }
-    // Reserve the clear-button slot even when the search is empty. Its 28 pt
-    // hit target must not increase the header height when typing starts.
-    var body: some View {
-      HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
-        Image(systemName: "magnifyingglass")
-          .font(.system(size: WorkspaceDesign.iconSize))
-          .foregroundStyle(.secondary)
-          .workspaceTooltip("搜索项目")
-        TextField("搜索项目", text: $search)
-          .textFieldStyle(.plain)
-          .focused($searchFocused)
-          .accessibilityLabel("搜索项目")
-          .frame(maxWidth: .infinity)
-        ZStack {
-          Color.clear.allowsHitTesting(false).accessibilityHidden(true)
-          if !search.isEmpty {
-            WorkspaceIconButton(symbol: "xmark.circle.fill", title: "清空搜索") { clearSearch() }
-          }
-        }
-        .frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.logControlHeight, alignment: .trailing)
-      }
-      .padding(.leading, WorkspaceDesign.compact)
-      .frame(width: width, height: 32)
-      .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius))
-      .overlay {
-        RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius)
-          .strokeBorder(searchFocused ? Color.accentColor : Color.primary.opacity(contrast == .increased ? 0.48 : 0.18), lineWidth: searchFocused ? 2 : 1)
-          .allowsHitTesting(false).accessibilityHidden(true)
-      }
-      .task(id: search) {
-        let raw = search
-        let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !query.isEmpty {
-          do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-        }
-        guard !Task.isCancelled, raw == search else { return }
-        if appliedQuery != query { appliedQuery = query }
-      }
-    }
-  }
-
-  @MainActor struct Dashboard: View {
-    @EnvironmentObject var m: AppModel
-    @Environment(\.workspaceSize) private var workspaceSize
-    @State private var appliedQuery = ""
-    // Keep the cached dashboard hosting root stable across tab selection updates.
-    @State private var dashboardRevision = UUID()
-    @State private var searchReset = 0
-    @State private var remove: Project?
-    @State private var configuringProject: Project?
-    @State private var buildLog: DashboardLogSession?
-    @State private var showSettings = false
-    @State private var detailPopup: ProjectDetailSession?
-    // The editor belongs to the presenting detail sheet when one is open.
-    private var dashboardEditor: Binding<EditorSession?> {
-      Binding(get: { detailPopup == nil ? m.editing : nil },
-              set: { if detailPopup == nil { m.editing = $0 } })
-    }
-    private var settingsPresentation: Binding<Bool> {
-      Binding(get: { showSettings }, set: { value in
-        if !value || (m.editing == nil && configuringProject == nil && buildLog == nil && detailPopup == nil) {
-          showSettings = value
-        }
-      })
-    }
-    private func clearSearch() {
-      appliedQuery = ""
-      searchReset += 1
-    }
-    @ViewBuilder private func projectContent(_ filtered: [Project]) -> some View {
-      switch ProjectDashboardState.resolve(loading: m.initializing || m.scanning, ready: m.store != nil,
-        root: m.root, total: m.projects.count, matches: filtered.count, searching: !appliedQuery.isEmpty) {
-      case .loading:
-        VStack(spacing: 12) {
-          ProgressView().controlSize(.large)
-          Text(m.scanning ? "正在扫描项目" : "正在加载项目").font(.headline)
-          Text("读取本地目录和项目配置").font(.callout).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-      case .setup:
-        WorkspaceEmptyPage(title: "开始管理你的项目", detail: "选择代码根目录，自动发现 API 和 Admin API 仓库；也可以手动创建仅配置项目。", symbol: "folder.badge.plus") {
-          Button("选择根目录") { m.chooseRoot() }.workspacePrimaryAction()
-          Button("手动新增") { m.edit() }.workspaceSecondaryAction()
-        }
-      case .empty:
-        WorkspaceEmptyPage(title: "还没有项目", detail: "当前目录未发现符合规则的仓库。可以刷新扫描、选择其他目录或手动新增项目。", symbol: "folder") {
-          Button("新增项目") { m.edit() }.workspacePrimaryAction()
-          Button("重新扫描") { Task { await m.scan() } }.workspaceSecondaryAction()
-          Button("更换目录") { m.chooseRoot() }.buttonStyle(.link)
-        }
-      case .noMatches:
-        WorkspaceEmptyPage(title: "没有匹配的项目", detail: "请尝试其他项目名称，或清除当前搜索条件。", symbol: "magnifyingglass") {
-          Button("清除搜索") { clearSearch() }.workspacePrimaryAction()
-        }
-      case .unavailable:
-        WorkspaceEmptyPage(title: "无法加载项目", detail: "项目配置尚未初始化。请查看错误信息，关闭并重新启动应用。", symbol: "exclamationmark.triangle") {
-          Button("关闭应用") { NSApp.terminate(nil) }.workspaceSecondaryAction()
-        }
-      case .projects:
-        projectGrid(filtered)
-      }
-    }
-    private func projectGrid(_ filtered: [Project]) -> some View {
-      DashboardGrid(m: m, projects: filtered, mode: m.gridMode,
-        availability: m.directoryAvailability, tools: m.repositoryTools,
-        bindingsRevision: m.bindingsRevision, buildRevision: m.buildRevision,
-        launching: m.launching, failed: m.failedLaunchIDs, exportEnabled: m.store != nil,
-        onOpenDetailPopup: { project in
-          m.recordSearchSelection(project.id)
-          detailPopup = ProjectDetailSession(project)
-        },
-        onConfigure: { m.recordSearchSelection($0.id); configuringProject = $0 }, onRemove: { remove = $0 },
-        onOpenLog: { projectID, route in buildLog = DashboardLogSession(projectID: projectID, route: route) })
-        .equatable()
-    }
-    var body: some View {
+    private var dashboardHome: some View {
       let filtered = m.filteredProjects(appliedQuery)
       let archivedCount = m.searchIndex.archivedCount
       let margin = CGFloat(WorkspaceWindowLayout.dashboardMargin)
-      ProjectDetailWorkspace(tabs: m.detailTabs, homeRevision: dashboardRevision) {
-      VStack(spacing: 0) {
+      return VStack(spacing: 0) {
         HStack(spacing: workspaceSize.width < 680 ? WorkspaceDesign.compact : WorkspaceDesign.row) {
           VStack(alignment: .leading, spacing: 4) {
             Text("全部项目").font(.title.weight(.semibold))
@@ -1213,88 +532,112 @@
           Text(m.buildNotice).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
         }
       }
-      }.frame(minWidth: CGFloat(WorkspaceWindowLayout.minimumWidth), minHeight: 520)
-        .onChange(of: appliedQuery) { _, query in m.updateSearchSession(query) }
-        .toolbar {
-        ToolbarItem(placement: .principal) {
-          ProjectTabsBar(tabs: m.detailTabs, availableWidth: workspaceSize.width)
+    }
+
+    @ToolbarContentBuilder private var dashboardToolbar: some ToolbarContent {
+      ToolbarItem(placement: .principal) {
+        ProjectTabsBar(tabs: m.detailTabs, availableWidth: workspaceSize.width)
+      }
+      ToolbarItemGroup(placement: .primaryAction) {
+        Button {
+          m.update("project_grid_mode", m.gridMode == .adaptive ? "single" : "adaptive")
+        } label: {
+          Image(systemName: m.gridMode == .adaptive ? "rectangle.grid.1x2" : "square.grid.2x2")
         }
-        ToolbarItemGroup(placement: .primaryAction) {
-          Button {
-            m.update("project_grid_mode", m.gridMode == .adaptive ? "single" : "adaptive")
-          } label: {
-            Image(systemName: m.gridMode == .adaptive ? "rectangle.grid.1x2" : "square.grid.2x2")
-          }
-          .disabled(m.store == nil)
-          .workspaceTooltip(m.gridMode == .adaptive ? "切换为单列网格" : "切换为自适应网格")
-          .accessibilityLabel(m.gridMode == .adaptive ? "切换为单列网格" : "切换为自适应网格")
-          Menu {
-            ForEach([("system", "跟随系统"), ("light", "浅色模式"), ("dark", "暗黑模式")], id: \.0) { v in
-              Button {
-                m.update("appearance_mode", v.0)
-              } label: {
-                if m.appearance == v.0 { Label(v.1, systemImage: "checkmark") } else { Text(v.1) }
-              }
+        .disabled(m.store == nil)
+        .workspaceTooltip(m.gridMode == .adaptive ? "切换为单列网格" : "切换为自适应网格")
+        .accessibilityLabel(m.gridMode == .adaptive ? "切换为单列网格" : "切换为自适应网格")
+        Menu {
+          ForEach([("system", "跟随系统"), ("light", "浅色模式"), ("dark", "暗黑模式")], id: \.0) { v in
+            Button {
+              m.update("appearance_mode", v.0)
+            } label: {
+              if m.appearance == v.0 { Label(v.1, systemImage: "checkmark") } else { Text(v.1) }
             }
-          } label: {
-            Image(
-              systemName: m.appearance == "dark"
-                ? "moon" : m.appearance == "light" ? "sun.max" : "circle.lefthalf.filled")
-          }.workspaceTooltip("切换外观").accessibilityLabel("切换外观")
-          Button { settingsPresentation.wrappedValue = true } label: { Image(systemName: "gearshape") }
-            .workspaceTooltip("系统设置").accessibilityLabel("系统设置")
+          }
+        } label: {
+          Image(systemName: m.appearance == "dark"
+            ? "moon" : m.appearance == "light" ? "sun.max" : "circle.lefthalf.filled")
+        }.workspaceTooltip("切换外观").accessibilityLabel("切换外观")
+        Button { settingsPresentation.wrappedValue = true } label: { Image(systemName: "gearshape") }
+          .workspaceTooltip("系统设置").accessibilityLabel("系统设置")
+      }
+    }
+
+    private var dashboardPresentations: some View {
+      Color.clear
+        .sheet(isPresented: $showSettings) {
+          WorkspaceSheet(width: 760, height: 580) { SettingsView().environmentObject(m) }
         }
-      }.onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        .sheet(item: dashboardEditor, onDismiss: { m.editorDidDismiss() }) { session in
+          WorkspaceSheet(width: 960, height: 680) { ProjectEditorLoader(session: session, m: m) }
+        }
+        .sheet(item: $detailPopup) { session in
+          WorkspaceSheet(width: 960, height: 680) {
+            ProjectDetail(session: session, isActive: true, onClose: { detailPopup = nil })
+              .sheet(item: $m.editing, onDismiss: { m.editorDidDismiss() }) { editorSession in
+                WorkspaceSheet(width: 960, height: 680) { ProjectEditorLoader(session: editorSession, m: m) }
+              }
+              .alert("操作失败", isPresented: Binding(
+                get: { m.error != nil && m.editing == nil },
+                set: { if !$0 && m.editing == nil { m.error = nil } }
+              )) {
+                Button("确定") { m.error = nil }
+              } message: {
+                Text(m.error ?? "")
+              }
+          }
+        }
+        .sheet(item: $configuringProject) { project in
+          JobConfigurationSheet(projectID: project.id).environmentObject(m)
+        }
+        .sheet(item: $buildLog) { session in
+          WorkspaceSheet(width: 920, height: 640) {
+            BuildLogRouteView(projectID: session.projectID, route: session.route).environmentObject(m)
+          }
+        }
+        .alert(
+          "操作失败",
+          isPresented: Binding(
+            get: { m.error != nil && m.editing == nil && configuringProject == nil && buildLog == nil && detailPopup == nil && !showSettings },
+            set: { if !$0 && m.editing == nil && configuringProject == nil && buildLog == nil && detailPopup == nil && !showSettings { m.error = nil } }
+          )
+        ) {
+          Button("确定") { m.error = nil }
+        } message: {
+          Text(m.error ?? "")
+        }
+        .confirmationDialog(
+          "移除项目管理记录？",
+          isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }),
+          titleVisibility: .visible
+        ) {
+          Button("移除", role: .destructive) {
+            if let project = remove { m.remove(project) }
+            remove = nil
+          }
+          Button("取消", role: .cancel) { remove = nil }
+        } message: {
+          Text("不会删除本地源码。")
+        }
+    }
+
+    var body: some View {
+      ProjectDetailWorkspace(tabs: m.detailTabs, homeRevision: dashboardRevision) {
+        dashboardHome
+      }
+      .frame(minWidth: CGFloat(WorkspaceWindowLayout.minimumWidth), minHeight: 520)
+      .onChange(of: appliedQuery) { _, query in m.updateSearchSession(query) }
+      .toolbar { dashboardToolbar }
+      .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
         Task {
           await m.refreshRepositoryTools()
           await m.refreshDirectoryAvailability()
         }
-      }.focusedSceneValue(\.workspaceSettingsPresentation, settingsPresentation)
-      .sheet(isPresented: $showSettings) {
-        WorkspaceSheet(width: 760, height: 580) { SettingsView().environmentObject(m) }
-      }.sheet(item: dashboardEditor, onDismiss: { m.editorDidDismiss() }) { s in
-        WorkspaceSheet(width: 960, height: 680) { ProjectEditorLoader(session: s, m: m) }
-      }.sheet(item: $detailPopup) { session in
-        WorkspaceSheet(width: 960, height: 680) {
-          ProjectDetail(session: session, onClose: { detailPopup = nil })
-            .sheet(item: $m.editing, onDismiss: { m.editorDidDismiss() }) { s in
-              WorkspaceSheet(width: 960, height: 680) { ProjectEditorLoader(session: s, m: m) }
-            }
-            .alert("操作失败", isPresented: Binding(
-              get: { m.error != nil && m.editing == nil },
-              set: { if !$0 && m.editing == nil { m.error = nil } }
-            )) {
-              Button("确定") { m.error = nil }
-            } message: {
-              Text(m.error ?? "")
-            }
-        }
-      }.sheet(item: $configuringProject) { p in
-        JobConfigurationSheet(projectID: p.id).environmentObject(m)
-      }.sheet(item: $buildLog) { session in
-        WorkspaceSheet(width: 920, height: 640) {
-          BuildLogRouteView(projectID: session.projectID, route: session.route).environmentObject(m)
-        }
-      }.alert(
-        "操作失败", isPresented: Binding(get: { m.error != nil && m.editing == nil && configuringProject == nil && buildLog == nil && detailPopup == nil && !showSettings }, set: { if !$0 && m.editing == nil && configuringProject == nil && buildLog == nil && detailPopup == nil && !showSettings { m.error = nil } })
-      ) {
-        Button("确定") { m.error = nil }
-      } message: {
-        Text(m.error ?? "")
-      }.confirmationDialog(
-        "移除项目管理记录？", isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }),
-        titleVisibility: .visible
-      ) {
-        Button("移除", role: .destructive) {
-          if let p = remove { m.remove(p) }
-          remove = nil
-        }
-        Button("取消", role: .cancel) { remove = nil }
-      } message: {
-        Text("不会删除本地源码。")
       }
+      .focusedSceneValue(\.workspaceSettingsPresentation, settingsPresentation)
+      .background { dashboardPresentations.frame(width: 0, height: 0) }
     }
-  }
 
   private struct DashboardLogSession: Identifiable {
     let id = UUID()
