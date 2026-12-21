@@ -1382,19 +1382,34 @@
     }
     @ViewBuilder private func environmentResources(_ draft: ProjectDraft) -> some View {
       if section == "TEST" {
-        HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
           VStack(alignment: .leading, spacing: 3) {
             Text("测试构建").font(.headline)
             Text(p?.name ?? "当前项目").font(.caption).foregroundStyle(.secondary)
           }
-          Spacer()
-          Button {
-            showInternationalization.toggle()
-            if workspaceSize.width < 800 { showResources = false }
-          } label: {
-            Label(showInternationalization ? "返回终端" : "国际化", systemImage: showInternationalization ? "terminal" : "globe")
-          }.workspaceSecondaryAction()
-        }.workspaceContentSurface()
+          // Adaptive columns let project actions wrap onto additional rows
+          // instead of compressing or disappearing in a narrow resource pane.
+          LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 112), alignment: .leading)],
+            alignment: .leading,
+            spacing: 8
+          ) {
+            Button {
+              showInternationalization.toggle()
+              if workspaceSize.width < 800 { showResources = false }
+            } label: {
+              Label(
+                showInternationalization ? "返回终端" : "国际化",
+                systemImage: showInternationalization ? "terminal" : "globe"
+              )
+              .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .workspaceSecondaryAction()
+            .help("打开当前项目的国际化工作区")
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .workspaceContentSurface()
         if !draft.servers.isEmpty {
           jenkinsSection(draft.servers)
         }
