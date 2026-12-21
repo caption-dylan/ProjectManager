@@ -1152,6 +1152,8 @@
     @EnvironmentObject var m: AppModel
     @Environment(\.workspaceSize) private var workspaceSize
     @State private var appliedQuery = ""
+    // Keep the cached dashboard hosting root stable across tab selection updates.
+    @State private var dashboardRevision = UUID()
     @State private var searchReset = 0
     @State private var remove: Project?
     @State private var configuringProject: Project?
@@ -1223,7 +1225,7 @@
       let filtered = m.filteredProjects(appliedQuery)
       let archivedCount = m.searchIndex.archivedCount
       let margin = CGFloat(WorkspaceWindowLayout.dashboardMargin)
-      ProjectDetailWorkspace(tabs: m.detailTabs, homeRevision: UUID()) {
+      ProjectDetailWorkspace(tabs: m.detailTabs, homeRevision: dashboardRevision) {
       VStack(spacing: 0) {
         HStack(spacing: workspaceSize.width < 680 ? WorkspaceDesign.compact : WorkspaceDesign.row) {
           VStack(alignment: .leading, spacing: 4) {
