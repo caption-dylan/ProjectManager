@@ -783,6 +783,8 @@
   /// state without participating in hit testing, accessibility or window layout.
   /// Keep page selection in SwiftUI so appearance and async loading tasks
   /// have a reliable lifecycle when switching between dashboard and project tabs.
+  /// Keep the dashboard mounted while project pages are selected. Rebuilding
+  /// the large project grid on every return to "All Projects" caused the tab lag.
   @MainActor private struct CachedProjectPages<Home: View>: View {
     @ObservedObject var tabs: ProjectDetailTabs
     let selectedSession: ProjectDetailSession?
@@ -794,12 +796,16 @@
     let home: Home
 
     var body: some View {
-      Group {
+      ZStack(alignment: .topLeading) {
+        home.id(homeRevision)
+          .opacity(selectedSession == nil ? 1 : 0)
+          .allowsHitTesting(selectedSession == nil)
+          .accessibilityHidden(selectedSession != nil)
+
         if let session = selectedSession {
           ProjectDetail(session: session, onClose: { tabs.close(session.projectID) })
             .id(session.id)
-        } else {
-          home.id(homeRevision)
+            .zIndex(1)
         }
       }
       .environmentObject(model)
@@ -817,7 +823,7 @@
     private let homeWidth: CGFloat = 122
     private func tabWidth(_ tab: ProjectDetailSession) -> CGFloat {
       let textWidth = ceil((tab.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width)
-      return min(199, max(100, textWidth + 63))
+      return min(220, max(126, textWidth + 88))
     }
     private var barWidth: CGFloat {
       let desired = tabs.items.isEmpty ? homeWidth : homeWidth + 9 + tabs.items.reduce(CGFloat(0)) { $0 + tabWidth($1) } + CGFloat(max(0, tabs.items.count - 1)) * 4
@@ -860,16 +866,22 @@
                         Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
                           .frame(width: 22, height: 26).contentShape(Rectangle())
                       }.buttonStyle(.plain).accessibilityLabel("关闭 " + tab.title)
-                    }.padding(.horizontal, 7).frame(width: tabWidth(tab), height: 28)
-                      .background(tabs.selectedID == tab.projectID ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
-                                  in: tabShape(last: tab.id == tabs.items.last?.id))
-                      .workspaceTooltip(tab.title).id(tab.projectID)
-                      .contextMenu {
+                      Menu {
                         Button("关闭标签页") { tabs.close(tab.projectID) }
                         Button("关闭其它") { tabs.closeOthers(keeping: tab.projectID) }
                           .disabled(tabs.items.count < 2)
                         Button("关闭全部") { tabs.closeAll() }
+                      } label: {
+                        Image(systemName: "ellipsis").font(.system(size: 10, weight: .semibold))
+                          .frame(width: 20, height: 26).contentShape(Rectangle())
                       }
+                      .menuStyle(.borderlessButton)
+                      .menuIndicator(.hidden)
+                      .accessibilityLabel("标签页操作")
+                    }.padding(.horizontal, 7).frame(width: tabWidth(tab), height: 28)
+                      .background(tabs.selectedID == tab.projectID ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
+                                  in: tabShape(last: tab.id == tabs.items.last?.id))
+                      .workspaceTooltip(tab.title).id(tab.projectID)
                   }
                 }
               }.scrollIndicators(.hidden)
