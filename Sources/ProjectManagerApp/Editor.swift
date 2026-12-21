@@ -1129,14 +1129,6 @@
       snapshot
     }
     var p: Project? { currentSnapshot?.project }
-    private struct LoadKey: Equatable {
-      let projectID: Int64
-      let revision: UUID
-      let retry: UUID
-    }
-    private var loadKey: LoadKey {
-      .init(projectID: projectID, revision: m.detailRevision, retry: retryID)
-    }
     var body: some View {
       VStack(spacing: 0) {
         HStack(spacing: 12) {
@@ -1266,6 +1258,10 @@
         toast = nil
       }
       .onAppear { detailVisible = true }
+      .onChange(of: m.detailRevision) { _, revision in
+        guard snapshot != nil, loadedRevision != revision else { return }
+        retryID = UUID()
+      }
       .onChange(of: section) { _, value in
         session.section = value
         showResources = true
