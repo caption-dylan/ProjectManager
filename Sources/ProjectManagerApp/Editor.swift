@@ -1095,6 +1095,7 @@
   }
   @MainActor struct ProjectDetail: View {
     let session: ProjectDetailSession
+    let isActive: Bool
     let onClose: () -> Void
     var projectID: Int64 { session.projectID }
     @EnvironmentObject var m: AppModel
@@ -1108,8 +1109,9 @@
     @State private var showResources = true
     @State private var resourceWidth: CGFloat = 320
     @State private var dragStartWidth: CGFloat?
-    init(session: ProjectDetailSession, onClose: @escaping () -> Void) {
+    init(session: ProjectDetailSession, isActive: Bool, onClose: @escaping () -> Void) {
       self.session = session
+      self.isActive = isActive
       self.onClose = onClose
       _section = State(initialValue: session.section)
       _snapshot = State(initialValue: session.snapshot)
@@ -1257,7 +1259,14 @@
         guard !Task.isCancelled, toast?.id == id else { return }
         toast = nil
       }
-      .onAppear { detailVisible = true }
+      .onAppear { detailVisible = isActive }
+      .onChange(of: isActive) { _, active in
+        detailVisible = active
+        if !active {
+          loginAttempt = UUID()
+          toast = nil
+        }
+      }
       .onChange(of: m.detailRevision) { _, revision in
         guard snapshot != nil, loadedRevision != revision else { return }
         retryID = UUID()
