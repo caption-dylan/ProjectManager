@@ -1266,8 +1266,7 @@
         guard !Task.isCancelled, toast?.id == id else { return }
         toast = nil
       }
-      .onAppear { detailVisible = true; loadProjectSnapshot() }
-      .onChange(of: m.detailRevision) { _, _ in loadProjectSnapshot() }
+      .onAppear { detailVisible = true }
       .onChange(of: section) { _, value in
         session.section = value
         showResources = true
@@ -1279,6 +1278,25 @@
       }
       .sheet(isPresented: $showJobConfiguration) {
         JobConfigurationSheet(projectID: projectID).environmentObject(m)
+      }
+      .task(id: loadKey) {
+        let key = loadKey
+        if loadedRevision == key.revision && snapshot != nil && loadError == nil { return }
+        snapshot = nil
+        loadError = nil
+        do {
+          guard let store = m.store else { throw PMError("数据库未初始化") }
+          let fresh = try await store.detailSnapshot(projectID: projectID)
+          guard !Task.isCancelled, key == loadKey else { return }
+          snapshot = fresh
+          loadedRevision = key.revision
+          session.snapshot = fresh
+          session.revision = key.revision
+        } catch {
+          guard !Task.isCancelled, key == loadKey else { return }
+          loadError = (error as? PMError)?.message ?? "读取项目配置失败，请重新加载。"
+          loadedRevision = key.revision
+        }
       }
     }
     private func detailNavigation(iconOnly: Bool) -> some View {
