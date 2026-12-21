@@ -1247,7 +1247,7 @@
           VStack(spacing: 12) {
             Text("无法加载最新项目详情").font(.headline)
             Text(loadError).font(.callout).foregroundStyle(.secondary)
-            Button("重新加载") { retryID = UUID(); loadProjectSnapshot() }.workspaceSecondaryAction()
+            Button("重新加载") { retryID = UUID() }.workspaceSecondaryAction()
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
           ProgressView("正在加载项目详情").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1281,36 +1281,6 @@
         JobConfigurationSheet(projectID: projectID).environmentObject(m)
       }
     }
-    /// Use an unstructured main-actor task so detaching a cached NSHostingView
-    /// during a tab switch cannot silently cancel the only snapshot load.
-    private func loadProjectSnapshot() {
-      let key = loadKey
-      if loadedRevision == key.revision && snapshot != nil && loadError == nil { return }
-      let generation = UUID()
-      loadGeneration = generation
-      snapshot = nil
-      loadError = nil
-      Task { @MainActor in
-        do {
-          guard let store = m.store else { throw PMError("数据库未初始化") }
-          let fresh = try await store.detailSnapshot(projectID: projectID)
-          guard loadGeneration == generation,
-                key.projectID == projectID,
-                key.revision == m.detailRevision else { return }
-          snapshot = fresh
-          loadedRevision = key.revision
-          session.snapshot = fresh
-          session.revision = key.revision
-        } catch {
-          guard loadGeneration == generation,
-                key.projectID == projectID,
-                key.revision == m.detailRevision else { return }
-          loadError = (error as? PMError)?.message ?? "读取项目配置失败，请重新加载。"
-          loadedRevision = key.revision
-        }
-      }
-    }
-
     private func detailNavigation(iconOnly: Bool) -> some View {
       HStack(spacing: 4) {
         detailNavigationButton("终端", symbol: "terminal", selected: !showResources, iconOnly: iconOnly) {
