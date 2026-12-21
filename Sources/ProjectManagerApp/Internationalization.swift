@@ -540,33 +540,188 @@ import PMCore
   @State private var languages = ""
   @State private var loaded = false
   @State private var saveTask: Task<Void, Never>?
-  var body: some View {
-    Form {
-      Section("提示词模板") {
-        TextEditor(text: $template).font(.system(.body, design: .monospaced)).frame(minHeight: 150)
-        Text("使用两个 %s 占位符，分别代表待翻译内容和目标语言。").font(.caption).foregroundStyle(.secondary)
-      }
-      Section("目标语言") {
-        TextEditor(text: $languages).font(.system(.body, design: .monospaced)).frame(minHeight: 180)
-        Text("JSON 格式：语言名称映射到语言代码数组。").font(.caption).foregroundStyle(.secondary)
-      }
-    }.formStyle(.grouped).textFieldStyle(.roundedBorder)
-      .task {
-        guard let store else { return }
-        template = (try? await store.setting("i18n.prompt_template")) ?? ""
-        languages = (try? await store.setting("i18n.target_languages")) ?? ""
-        loaded = true
-      }
-      .onChange(of: template) { _, value in save("i18n.prompt_template", value) }
-      .onChange(of: languages) { _, value in save("i18n.target_languages", value) }
+  @State private var saveStatus = "正在加载设置…"
+  @State private var showingFormatError = false
+  @State private var formatError = ""
+
+  private var languageMap: [String: [String]]? {
+    guard let data = languages.data(using: .utf8) else { return nil }
+    return try? JSONDecoder().decode([String: [String]].self, from: data)
   }
+  private var languageCount: Int { languageMap?.count ?? 0 }
+  private var languageCodeCount: Int { languageMap?.values.reduce(0) { $0 + $1.count } ?? 0 }
+  private var templatePlaceholderCount: Int { template.components(separatedBy: "%s").count - 1 }
+  private var isLanguageJSONValid: Bool { languageMap != nil }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 12) {
+        Image(systemName: "character.bubble.fill")
+          .font(.system(size: 19, weight: .semibold))
+          .foregroundStyle(Color.accentColor)
+          .frame(width: 42, height: 42)
+          .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        VStack(alignment: .leading, spacing: 3) {
+          Text("国际化设置").font(.title2.weight(.semibold))
+          Text("配置翻译提示词与目标语言，供所有项目的国际化工作区共用。")
+            .font(.callout).foregroundStyle(.secondary)
+        }
+        Spacer()
+        HStack(spacing: 6) {
+          Circle()
+            .fill(saveStatus == "设置已保存" ? Color.green : Color.secondary)
+            .frame(width: 7, height: 7)
+          Text(saveStatus).font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      .padding(WorkspaceDesign.page)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(.bar)
+      Divider()
+      ScrollView {
+        VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
+          HStack(spacing: 10) {
+            settingsMetric("目标语言", value: "\(languageCount)", detail: "种语言", symbol: "globe")
+            settingsMetric("语言代码", value: "\(languageCodeCount)", detail: "个映射", symbol: "character.textbox")
+            settingsMetric("提示词变量", value: "\(templatePlaceholderCount) / 2", detail: "个 %s 占位符", symbol: "curlybraces")
+          }
+          VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 9) {
+              Image(systemName: "text.quote").foregroundStyle(Color.accentColor)
+              VStack(alignment: .leading, spacing: 3) {
+                Text("翻译提示词模板").font(.headline)
+                Text("生成翻译提示词时，会将两个 %s 依次替换为待翻译内容和目标语言。")
+                  .font(.caption).foregroundStyle(.secondary)
+              }
+            }
+            TextEditor(text: $template)
+              .font(.system(.body, design: .monospaced))
+              .scrollContentBackground(.hidden)
+              .padding(9)
+              .frame(minHeight: 170)
+              .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
+              .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.quaternary) }
+            HStack {
+              Label(templatePlaceholderCount == 2 ? "占位符配置正确" : "需要两个 %s 占位符",
+                    systemImage: templatePlaceholderCount == 2 ? "checkmark.circle" : "exclamationmark.triangle")
+                .font(.caption)
+                .foregroundStyle(templatePlaceholderCount == 2 ? Color.green : Color.orange)
+              Spacer()
+              Text("自动保存").font(.caption).foregroundStyle(.tertiary)
+            }
+          }
+          .workspaceContentSurface(padding: WorkspaceDesign.page)
+          VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 9) {
+              Image(systemName: "globe.americas.fill").foregroundStyle(Color.accentColor)
+              VStack(alignment: .leading, spacing: 3) {
+                Text("目标语言映射").font(.headline)
+                Text("左侧为提示词中显示的语言名称，右侧为对应资源文件名使用的语言代码。")
+                  .font(.caption).foregroundStyle(.secondary)
+              }
+            }
+            TextEditor(text: $languages)
+              .font(.system(.body, design: .monospaced))
+              .scrollContentBackground(.hidden)
+              .padding(9)
+              .frame(minHeight: 220)
+              .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
+              .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.quaternary) }
+            HStack(spacing: 8) {
+              Label(
+                isLanguageJSONValid ? "JSON 格式有效 · \(languageCount) 种语言" : "JSON 格式无效，请检查语言映射",
+                systemImage: isLanguageJSONValid ? "checkmark.circle" : "exclamationmark.triangle"
+              )
+              .font(.caption)
+              .foregroundStyle(isLanguageJSONValid ? Color.green : Color.orange)
+              Spacer()
+              Button {
+                formatLanguages()
+              } label: {
+                Label("格式化 JSON", systemImage: "text.alignleft")
+              }
+              .workspaceSecondaryAction()
+              .disabled(!isLanguageJSONValid)
+            }
+          }
+          .workspaceContentSurface(padding: WorkspaceDesign.page)
+          HStack(alignment: .top, spacing: 9) {
+            Image(systemName: "info.circle").foregroundStyle(.secondary)
+            Text("这些设置在当前 ProjectManager 中全局生效。修改后会自动保存；项目各自的国际化目录绑定仍独立保存，不受此处设置影响。")
+              .font(.caption).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          .padding(.horizontal, 4)
+        }
+        .padding(WorkspaceDesign.page)
+        .frame(maxWidth: 920, alignment: .leading)
+        .frame(maxWidth: .infinity)
+      }
+      .background(Color(nsColor: .windowBackgroundColor))
+    }
+    .task {
+      guard let store else { saveStatus = "项目存储尚未就绪"; return }
+      do {
+        template = try await store.setting("i18n.prompt_template")
+        languages = try await store.setting("i18n.target_languages")
+        loaded = true
+        saveStatus = "设置已加载"
+      } catch {
+        saveStatus = "读取设置失败"
+      }
+    }
+    .onChange(of: template) { _, value in save("i18n.prompt_template", value) }
+    .onChange(of: languages) { _, value in save("i18n.target_languages", value) }
+    .alert("JSON 格式化失败", isPresented: $showingFormatError) {
+      Button("确定", role: .cancel) {}
+    } message: {
+      Text(formatError)
+    }
+  }
+
+  private func settingsMetric(_ title: String, value: String, detail: String, symbol: String) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Image(systemName: symbol).font(.callout).foregroundStyle(Color.accentColor)
+      Text(value).font(.title2.weight(.semibold).monospacedDigit())
+      Text(title).font(.callout.weight(.medium))
+      Text(detail).font(.caption).foregroundStyle(.secondary)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .workspaceContentSurface(padding: WorkspaceDesign.row)
+  }
+
+  private func formatLanguages() {
+    do {
+      let data = try JSONSerialization.data(
+        withJSONObject: languageMap ?? [:],
+        options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+      )
+      guard let formatted = String(data: data, encoding: .utf8) else {
+        throw PMError("无法将 JSON 转换为 UTF-8 文本。")
+      }
+      languages = formatted
+    } catch {
+      formatError = error.localizedDescription
+      showingFormatError = true
+    }
+  }
+
   private func save(_ key: String, _ value: String) {
     guard loaded, let store else { return }
     saveTask?.cancel()
+    saveStatus = "等待保存…"
     saveTask = Task {
-      do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
-      try? await store.setSetting(key, value)
+      do {
+        try await Task.sleep(for: .milliseconds(450))
+        try await store.setSetting(key, value)
+        saveStatus = "设置已保存"
+      } catch is CancellationError {
+        return
+      } catch {
+        saveStatus = "保存失败"
+      }
     }
   }
 }
+
 #endif
