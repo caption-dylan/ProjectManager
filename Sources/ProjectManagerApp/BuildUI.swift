@@ -379,10 +379,12 @@
     @EnvironmentObject var m: AppModel
     let projectID: Int64
     let onConfigure: () -> Void
+    var onOpenInternationalization: (() -> Void)? = nil
     var body: some View {
       BuildControlsContent(m: m, projectID: projectID, project: m.projectsByID[projectID],
         rows: m.dashboardRows(projectID: projectID), availability: m.directoryAvailability[projectID],
-        tools: m.repositoryTools, inGrid: false, compactActions: false, onConfigure: onConfigure)
+        tools: m.repositoryTools, inGrid: false, compactActions: false, onConfigure: onConfigure,
+        onOpenInternationalization: onOpenInternationalization)
     }
   }
 
@@ -397,6 +399,7 @@
     let inGrid: Bool
     let compactActions: Bool
     let onConfigure: () -> Void
+    var onOpenInternationalization: (() -> Void)? = nil
     var onOpenLog: ((BuildLogRoute) -> Void)? = nil
     @State private var branches: [RepoType: String] = [:]
     @State private var log: BuildLogRoute?
@@ -436,6 +439,9 @@
     private var header: some View {
       HStack(spacing: 8) {
         Text("测试构建").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        if let onOpenInternationalization {
+          WorkspaceIconButton(symbol: "globe", title: "当前项目国际化", action: onOpenInternationalization)
+        }
         Spacer(minLength: 4)
         if rows.contains(where: { $0.binding != nil }) {
           Button {
@@ -501,10 +507,11 @@
           }
           VStack(alignment: .leading, spacing: WorkspaceDesign.shortcutHitSpacing) {
             Text(repository?.displayName ?? t.title).font(.subheadline).foregroundStyle(.secondary)
-            ScrollView(.horizontal) {
-              actions
-            }.scrollIndicators(.automatic)
-              .frame(maxWidth: .infinity, alignment: .trailing)
+            VStack(alignment: .leading, spacing: WorkspaceDesign.shortcutHitSpacing) {
+              controls
+              HStack { shortcuts }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
           }
         }
       }

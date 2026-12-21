@@ -1153,13 +1153,6 @@
                   showInternationalization = false
                   showResources = true
                 }
-                if item.id == "TEST" {
-                  Button("国际化", systemImage: "globe") {
-                    section = "TEST"
-                    showInternationalization = true
-                    showResources = workspaceSize.width >= 800
-                  }
-                }
               }
             } label: {
               Label(showResources ? (menuItems.first { $0.id == section }?.title ?? "项目详情") : "终端",
@@ -1338,11 +1331,7 @@
       }
     }
     private func detailNavigation(iconOnly: Bool) -> some View {
-      LazyVGrid(
-        columns: [GridItem(.adaptive(minimum: iconOnly ? 38 : 104), alignment: .leading)],
-        alignment: .leading,
-        spacing: 4
-      ) {
+      HStack(spacing: 4) {
         detailNavigationButton("终端", symbol: "terminal", selected: !showResources, iconOnly: iconOnly) {
           showInternationalization = false
           showResources = false
@@ -1353,19 +1342,6 @@
             section = item.id
             showInternationalization = false
             showResources = true
-          }
-          if item.id == "TEST" {
-            detailNavigationButton(
-              "国际化",
-              symbol: "globe",
-              selected: section == "TEST" && showInternationalization,
-              iconOnly: iconOnly
-            ) {
-              section = "TEST"
-              showInternationalization.toggle()
-              showResources = true
-              if workspaceSize.width < 800 { showResources = false }
-            }
           }
         }
       }
@@ -1440,7 +1416,15 @@
             field("密码", s.password)
           }.workspaceContentSurface()
         }
-        BuildControls(projectID: projectID) { showJobConfiguration = true }.workspaceContentSurface()
+        BuildControls(
+          projectID: projectID,
+          onConfigure: { showJobConfiguration = true },
+          onOpenInternationalization: {
+            section = "TEST"
+            showInternationalization = true
+            showResources = workspaceSize.width >= 800
+          }
+        ).workspaceContentSurface()
         if !m.buildNotice.isEmpty {
           Text(m.buildNotice).font(.caption).foregroundStyle(.secondary)
         }
