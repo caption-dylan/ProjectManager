@@ -1563,7 +1563,8 @@
       .init(id: "cli", title: "终端与 CLI", symbol: "terminal"),
       .init(id: "browser", title: "浏览器", symbol: "globe"),
       .init(id: "jenkins", title: "Jenkins", symbol: "hammer"),
-      .init(id: "nicedb", title: "NiceDB", symbol: "cylinder")
+      .init(id: "nicedb", title: "NiceDB", symbol: "cylinder"),
+      .init(id: "i18n", title: "国际化", symbol: "globe")
     ]
     private func testBrowser() {
       let selected = m.browser
@@ -1732,6 +1733,7 @@
         }
         }
         if section == "nicedb" { niceDBSettings }
+        if section == "i18n" { InternationalizationSettingsSection(store: m.store) }
         if section == "jenkins" {
         Section("Jenkins") {
           LabeledContent("默认分支", value: "test")

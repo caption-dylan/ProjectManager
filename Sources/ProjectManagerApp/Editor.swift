@@ -1125,7 +1125,8 @@
       .init(id: "TEST", title: "测试环境", symbol: "testtube.2"),
       .init(id: "PROD", title: "生产环境", symbol: "server.rack"),
       .init(id: "REPO", title: "代码仓库", symbol: "chevron.left.forwardslash.chevron.right"),
-      .init(id: "HISTORY", title: "构建历史", symbol: "clock.arrow.circlepath")
+      .init(id: "HISTORY", title: "构建历史", symbol: "clock.arrow.circlepath"),
+      .init(id: "I18N", title: "国际化", symbol: "globe")
     ]
     private var currentSnapshot: ProjectDetailSnapshot? {
       snapshot
@@ -1187,7 +1188,19 @@
         if let d = currentSnapshot?.draft {
           ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-              if section == "REPO" {
+              if section == "I18N" {
+                if let p {
+                  let rootPath = !p.root.isEmpty ? URL(fileURLWithPath: p.root).appendingPathComponent(p.relativePath).standardizedFileURL.path : (p.repositories.first?.effectivePath ?? "")
+                  if !rootPath.isEmpty {
+                    InternationalizationWorkspace(projectID: projectID, projectName: p.name, projectRoot: URL(fileURLWithPath: rootPath), store: m.store)
+                      .frame(minHeight: 520)
+                  } else {
+                    WorkspaceEmptySection(title: "项目目录不可用", detail: "无法确定当前项目的本地目录。", symbol: "folder.badge.questionmark")
+                  }
+                } else {
+                  WorkspaceEmptySection(title: "项目目录不可用", detail: "无法确定当前项目的本地目录。", symbol: "folder.badge.questionmark")
+                }
+              } else if section == "REPO" {
                 if p?.repositories.isEmpty != false {
                   WorkspaceEmptySection(title: "尚无代码仓库", detail: "请在项目编辑中配置 Git 地址，或刷新本地目录。", symbol: "folder").workspaceContentSurface()
                 }
