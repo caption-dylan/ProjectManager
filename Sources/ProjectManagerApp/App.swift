@@ -1243,7 +1243,7 @@
           }.workspaceTooltip("切换外观").accessibilityLabel("切换外观")
           Button { settingsPresentation.wrappedValue = true } label: { Image(systemName: "gearshape") }
             .workspaceTooltip("系统设置").accessibilityLabel("系统设置")
-  
+        }
     }
 
     private var dashboardPresentations: some View {
@@ -1254,7 +1254,7 @@
           WorkspaceSheet(width: 960, height: 680) { ProjectEditorLoader(session: s, m: m) }
         }.sheet(item: $detailPopup) { session in
           WorkspaceSheet(width: 960, height: 680) {
-            ProjectDetail(session: session, onClose: { detailPopup = nil })
+            ProjectDetail(session: session, isActive: true, onClose: { detailPopup = nil })
               .sheet(item: $m.editing, onDismiss: { m.editorDidDismiss() }) { s in
                 WorkspaceSheet(width: 960, height: 680) { ProjectEditorLoader(session: s, m: m) }
               }
@@ -1309,6 +1309,7 @@
       .focusedSceneValue(\.workspaceSettingsPresentation, settingsPresentation)
       .background { dashboardPresentations.frame(width: 0, height: 0) }
     }
+  }
 
   private struct DashboardLogSession: Identifiable {
     let id = UUID()
