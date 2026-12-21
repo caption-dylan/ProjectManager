@@ -120,6 +120,8 @@ public struct Project: Identifiable, Sendable, Equatable {
   public let repositories: [Repository]
   /// Local management status; independent of directory and Jenkins build state.
   public let isArchived: Bool
+  /// 用户移除的仓库类型，列表同步隐藏对应的非运行中构建行。
+  public var hiddenRepositoryTypes: Set<RepoType> = []
 }
 public struct LoginConfig: Sendable, Equatable {
   public var enabled = false
@@ -250,10 +252,12 @@ public struct ProjectDraft: Sendable {
   /// Names of scanned repositories with or without a configured remote.
   /// This is local editor context, not part of portable configuration.
   public var repositoryNames: [RepoType: String] = [:]
+  /// 本次编辑明确移除的仓库，保存后阻止扫描自动恢复。
+  public var removedRepositoryTypes: Set<RepoType> = []
   public var repositoryIdentity: [RepoType: String] {
     repositoryNames.merging(git.filter { !$0.value.isEmpty }) { _, remote in remote }
   }
-  public var repositoryTypes: [RepoType] { RepoType.ordered(RepoType.allCases + Array(git.keys) + Array(manualGitPaths.keys) + Array(repositoryNames.keys)) }
+  public var repositoryTypes: [RepoType] { RepoType.ordered(RepoType.allCases + Array(git.keys) + Array(manualGitPaths.keys) + Array(repositoryNames.keys)).filter { !removedRepositoryTypes.contains($0) } }
   public func repositoryTitle(_ slot: RepoType) -> String {
     RepoType.name(from: git[slot] ?? "") ?? RepoType.name(from: manualGitPaths[slot] ?? "") ?? repositoryNames[slot] ?? slot.title
   }
@@ -268,6 +272,7 @@ public struct ProjectDraft: Sendable {
     let slot = saved ?? ((git[category]?.isEmpty != false && previous[category] == nil && manualGitPaths[category] == nil) ? category : named)
     guard git[slot]?.isEmpty != false else { return false }
     git[slot] = value
+    removedRepositoryTypes.remove(slot)
     return true
   }
   public var endpoints: [Endpoint] = []

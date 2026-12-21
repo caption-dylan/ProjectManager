@@ -10,12 +10,13 @@
     let view = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
     @Published private(set) var exited = false
 
-    init(title: String, directory: URL) {
+    init(title: String, directory: URL, command: String? = nil) {
       self.title = title
       super.init()
       view.processDelegate = self
       let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
-      view.startProcess(executable: shell, args: ["-l"], currentDirectory: directory.path)
+      let args = command.map { ["-l", "-c", $0 + "\nexec " + CLILaunchPlan.shellQuote(shell) + " -l"] } ?? ["-l"]
+      view.startProcess(executable: shell, args: args, currentDirectory: directory.path)
       exited = !view.process.running
     }
 
@@ -67,19 +68,38 @@
     }
   }
 
-  @MainActor struct TerminalPanel: View {
-    let tab: ProjectDetailSession
-    let project: Project?
-    @State private var sessions: [ProjectTerminalSession]
-    @State private var active: ProjectTerminalSession?
-    @State private var failure: String?
-
-    init(tab: ProjectDetailSession, project: Project?) {
-      self.tab = tab
-      self.project = project
-      _sessions = State(initialValue: tab.terminals)
-      _active = State(initialValue: tab.activeTerminal)
+  extension ProjectDetailSession {
+    func openTerminal(project: Project, repository: Repository?, mode: CLILaunchMode = .current,
+                      codex: Bool = false, gitExecutable: String?) throws {
+        let directory = try CLILaunchPlan.directory(project: project, repository: repository)
+        if mode.branch != nil {
+          guard repository?.status == "SUCCESS", let gitExecutable,
+            FileManager.default.isExecutableFile(atPath: gitExecutable) else {
+            throw PMError("切换分支需要有效的 Git 仓库及可用 Git")
+          }
+        }
+        let command = mode == .current ? nil : try CLILaunchPlan.command(directory: directory,
+          client: codex ? .codex : .shell, mode: mode, gitExecutable: gitExecutable)
+        let base = (repository?.displayName ?? project.name) + " · " + (mode.branch ?? "Shell") + (codex ? " · Codex" : "")
+        var title = base
+        var number = 2
+        while terminals.contains(where: { $0.title == title }) {
+          title = base + " \(number)"
+          number += 1
+        }
+        let session = ProjectTerminalSession(title: title, directory: directory, command: command)
+        terminals.append(session)
+        activeTerminal = session
     }
+  }
+
+  @MainActor struct TerminalPanel: View {
+    @EnvironmentObject var m: AppModel
+    @ObservedObject var tab: ProjectDetailSession
+    let project: Project?
+    private var sessions: [ProjectTerminalSession] { tab.terminals }
+    private var active: ProjectTerminalSession? { tab.activeTerminal }
+    @State private var failure: String?
 
     var body: some View {
       VStack(spacing: 0) {
@@ -96,7 +116,13 @@
             Menu {
               Button("项目目录") { open(project, nil) }
               ForEach(project.repositories) { repository in
-                Button(repository.displayName) { open(project, repository) }
+                Menu(repository.displayName) {
+                  Button("打开 Shell") { open(project, repository) }
+                  Button("测试 · test → 拉取 → Codex") { open(project, repository, mode: .test, codex: true) }
+                    .disabled(repository.status != "SUCCESS")
+                  Button("生产 · master → 拉取 → Codex") { open(project, repository, mode: .master, codex: true) }
+                    .disabled(repository.status != "SUCCESS")
+                }
               }
             } label: { Image(systemName: "plus") }
               .fixedSize().help("新建终端").accessibilityLabel("新建终端")
@@ -107,35 +133,40 @@
         if let active {
           TerminalHost(terminal: active.view).id(ObjectIdentifier(active))
         } else {
-          Text("点 + 新建终端").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+          VStack(spacing: 16) {
+            Image(systemName: "terminal").font(.system(size: 32)).foregroundStyle(.secondary)
+            Text("项目终端").font(.title3.weight(.semibold))
+            Text("选择工作目录，或切换分支后启动 Codex")
+              .font(.callout).foregroundStyle(.secondary)
+            if let project {
+              Button("打开项目 Shell") { open(project, nil) }.workspaceSecondaryAction()
+              ForEach(project.repositories) { repository in
+                VStack(spacing: 8) {
+                  Text(repository.displayName).font(.callout.weight(.medium)).lineLimit(1)
+                  HStack {
+                    Button("测试 Codex") { open(project, repository, mode: .test, codex: true) }
+                    Button("生产 Codex") { open(project, repository, mode: .master, codex: true) }
+                  }.workspaceSecondaryAction().disabled(repository.status != "SUCCESS")
+                }
+              }
+            }
+          }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       }
     }
 
     private func show(_ session: ProjectTerminalSession?) {
-      active = session
       tab.activeTerminal = session
     }
     private func close(_ session: ProjectTerminalSession) {
       session.stop()
-      sessions.removeAll { $0 === session }
-      tab.terminals = sessions
+      tab.terminals.removeAll { $0 === session }
       if session === active { show(sessions.last) }
     }
-    private func open(_ project: Project, _ repository: Repository?) {
+    private func open(_ project: Project, _ repository: Repository?, mode: CLILaunchMode = .current, codex: Bool = false) {
       do {
-        let directory = try CLILaunchPlan.directory(project: project, repository: repository)
-        let base = project.name + " · " + (repository?.displayName ?? "Shell")
-        var title = base
-        var number = 2
-        while sessions.contains(where: { $0.title == title }) {
-          title = base + " \(number)"
-          number += 1
-        }
-        let session = ProjectTerminalSession(title: title, directory: directory)
-        sessions.append(session)
-        tab.terminals = sessions
-        show(session)
+        try tab.openTerminal(project: project, repository: repository, mode: mode, codex: codex,
+          gitExecutable: m.repositoryTools.gitExecutable)
         failure = nil
       } catch { failure = error.localizedDescription }
     }

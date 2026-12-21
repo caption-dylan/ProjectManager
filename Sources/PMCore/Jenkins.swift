@@ -222,7 +222,8 @@ public struct DashboardBuildRow: Identifiable, Equatable, Sendable {
   }
 
   public static func make(projectID: Int64, repositories: [Repository], bindings: [JenkinsBinding],
-                          index: BuildRecordIndex, launching: Set<Int64>, failed: Set<Int64>) -> [Self] {
+                          index: BuildRecordIndex, launching: Set<Int64>, failed: Set<Int64>,
+                          hiddenRepositoryTypes: Set<RepoType> = []) -> [Self] {
     let repoByType = Dictionary(repositories.map { ($0.type, $0) }, uniquingKeysWith: { first, _ in first })
     let bindingByType = Dictionary(bindings.map { ($0.type, $0) }, uniquingKeysWith: { first, _ in first })
     let slots = RepoType.ordered(Array(repoByType.keys) + Array(bindingByType.keys) + Array(index.activeTypes(projectID: projectID)))
@@ -234,7 +235,7 @@ public struct DashboardBuildRow: Identifiable, Equatable, Sendable {
         currentStatus: binding.map { index.currentStatus(for: $0) } ?? "",
         launching: binding.map { launching.contains($0.id) } ?? false,
         launchFailed: binding.map { failed.contains($0.id) } ?? false)
-    }
+    }.filter { !hiddenRepositoryTypes.contains($0.type) || $0.busy }
   }
 }
 

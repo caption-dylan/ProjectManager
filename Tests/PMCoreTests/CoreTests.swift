@@ -22,7 +22,7 @@ final class CoreTests: XCTestCase {
     let count = try c.rows(
       "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
     ).first?.n("n")
-    XCTAssertEqual(count, 13)
+    XCTAssertEqual(count, 14)
     XCTAssertTrue(try c.rows("PRAGMA foreign_key_check").isEmpty)
   }
   func testScanMultipleRepositoriesExcludeAndPreserve() async throws {

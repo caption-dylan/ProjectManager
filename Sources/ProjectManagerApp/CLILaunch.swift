@@ -151,7 +151,13 @@
     var repository: Repository? = nil
     let tools: RepositoryToolAvailability
     let available: Bool
+    var directPull = false
     var body: some View {
+      HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
+      if directPull, let repository {
+        RepositoryPullControl(state: m.repositoryPulls, project: project, repository: repository,
+          gitExecutable: tools.gitExecutable, available: available)
+      }
       RepositoryShortcutStrip(
         shortcuts: tools.shortcuts(isRepository: repository != nil),
         context: repository?.displayName ?? "项目根目录",
@@ -166,6 +172,66 @@
           if let repository { m.openRepositoryTool(shortcut, project: project, repository: repository) }
         }
       }
+      }
+    }
+  }
+
+  @MainActor final class RepositoryPullState: ObservableObject {
+    @Published private(set) var progress = GitPullProgress()
+
+    func pull(project: Project, repository: Repository, mode: CLILaunchMode, gitExecutable: String) {
+      guard progress.begin(repositoryID: repository.id, mode: mode) else { return }
+      Task {
+        do {
+          try await Task.detached(priority: .userInitiated) {
+            try GitPull.run(project: project, repository: repository, mode: mode, executable: gitExecutable)
+          }.value
+          progress.finish(repositoryID: repository.id, mode: mode, succeeded: true)
+        } catch {
+          progress.finish(repositoryID: repository.id, mode: mode, succeeded: false)
+        }
+      }
+    }
+  }
+
+  @MainActor private struct RepositoryPullControl: View {
+    @ObservedObject var state: RepositoryPullState
+    let project: Project
+    let repository: Repository
+    let gitExecutable: String?
+    let available: Bool
+    var body: some View {
+      HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
+        pullButton(.test)
+        pullButton(.master)
+      }
+    }
+    private func pullButton(_ mode: CLILaunchMode) -> some View {
+      let title = "直接拉取 " + mode.rawValue + " · " + repository.displayName
+      let status = state.progress.status(repositoryID: repository.id, mode: mode)
+      let symbol = status == .success ? "checkmark.circle.fill" : status == .failure ? "xmark.circle.fill" : "arrow.down.to.line"
+      let statusText = status == .success ? "拉取成功" : status == .failure ? "拉取失败" : status == .running ? "正在拉取" : "待拉取"
+      return Button {
+        guard let gitExecutable else { return }
+        state.pull(project: project, repository: repository, mode: mode, gitExecutable: gitExecutable)
+      } label: {
+        Group {
+          if status == .running {
+            ProgressView().controlSize(.mini).frame(width: WorkspaceDesign.iconSize, height: WorkspaceDesign.iconSize)
+          } else {
+            Image(systemName: symbol)
+              .foregroundStyle(status == .success ? Color.green : status == .failure ? Color.red : Color.primary)
+          }
+        }
+        .workspaceIconGlyph()
+        .overlay(alignment: .bottomTrailing) {
+          Text(mode == .test ? "T" : "M").font(.system(size: 8, weight: .bold))
+            .padding(1).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 2))
+            .offset(x: 5, y: 3)
+        }
+      }.workspaceIconAction()
+        .disabled(!available || repository.status != "SUCCESS" || gitExecutable == nil || state.progress.isRunning(repositoryID: repository.id))
+        .accessibilityLabel(title).accessibilityValue(statusText)
     }
   }
 

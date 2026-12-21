@@ -93,7 +93,8 @@
     }
     func startAll(projectID: Int64, branches: [RepoType: String]) {
       let jobs = bindingsByProject[projectID] ?? []
-      let eligible = jobs.filter { !active($0) }
+      let hidden = projectsByID[projectID]?.hiddenRepositoryTypes ?? []
+      let eligible = jobs.filter { !active($0) && !hidden.contains($0.type) }
       let slots = RepoType.ordered((projectsByID[projectID]?.repositories.map(\.type) ?? []) + jobs.map(\.type))
       let skipped = slots.filter { t in !eligible.contains { $0.type == t } }
       buildNotice =
@@ -401,12 +402,9 @@
     @State private var log: BuildLogRoute?
 
     private func canOpen(_ project: Project, repository: Repository? = nil) -> Bool {
-      if inGrid {
-        guard let availability else { return false }
-        if let repository { return availability.repositoryIDs.contains(repository.id) }
-        return availability.root
-      }
-      return (try? CLILaunchPlan.directory(project: project, repository: repository)) != nil
+      guard let availability else { return false }
+      if let repository { return availability.repositoryIDs.contains(repository.id) }
+      return availability.root
     }
     @ViewBuilder var body: some View {
       if inGrid {
@@ -473,7 +471,7 @@
       }.fixedSize(horizontal: true, vertical: false)
       let shortcuts = Group {
         if let p = project, let repository, canOpen(p, repository: repository) {
-          RepositoryShortcutControl(m: m, project: p, repository: repository, tools: tools, available: true)
+          RepositoryShortcutControl(m: m, project: p, repository: repository, tools: tools, available: true, directPull: true)
         } else {
           Image(systemName: "folder.badge.questionmark").workspaceIconGlyph().foregroundStyle(.secondary)
             .workspaceTooltip("本地仓库不可用").accessibilityLabel("本地仓库不可用")

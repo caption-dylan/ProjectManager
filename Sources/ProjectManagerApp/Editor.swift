@@ -411,11 +411,12 @@
               ForEach(draft.repositoryTypes) { t in
                 HStack(alignment: .center, spacing: 8) {
                   EditorTextField(t.title, text: Binding(get: { draft.git[t] ?? "" }, set: { draft.git[t] = $0 }))
-                  if t.repositoryName != nil {
+                  if draft.repositoryNames[t] != nil || draft.git[t]?.isEmpty == false || draft.manualGitPaths[t] != nil {
                     Button {
                       draft.git.removeValue(forKey: t)
                       draft.manualGitPaths.removeValue(forKey: t)
                       draft.repositoryNames.removeValue(forKey: t)
+                      draft.removedRepositoryTypes.insert(t)
                     } label: { Image(systemName: "minus.circle").workspaceIconGlyph() }
                       .workspaceIconAction().workspaceTooltip("移除 Git 配置（不会删除本地文件）")
                       .accessibilityLabel("移除 " + t.title)
@@ -1105,7 +1106,8 @@
     @Environment(\.workspaceSize) private var workspaceSize
     @State private var section: String
     @State private var showResources = true
-    @State private var compact = false
+    @State private var resourceWidth: CGFloat = 320
+    @State private var dragStartWidth: CGFloat?
     init(session: ProjectDetailSession, onClose: @escaping () -> Void) {
       self.session = session
       self.onClose = onClose
@@ -1137,31 +1139,56 @@
     }
     var body: some View {
       VStack(spacing: 0) {
-        HStack {
-          Text(p?.name ?? m.projectsByID[projectID]?.name ?? "项目详情").font(.title2.weight(.semibold)).lineLimit(1)
-          if let p, p.repositories.isEmpty { CLIOpenButton(project: p) }
-          Spacer()
-          if let p {
-            ConfigurationExportMenu(project: p)
-            WorkspaceIconButton(symbol: "square.and.pencil", title: "编辑项目") { m.edit(p) }
-          }
-          WorkspaceIconButton(symbol: "sidebar.right", title: showResources ? "收起资源栏" : "展开资源栏") { showResources.toggle() }
-            .keyboardShortcut("i", modifiers: [.command, .option])
-          WorkspaceCloseButton(action: onClose)
-        }.padding(.horizontal, WorkspaceDesign.page).padding(.vertical, WorkspaceDesign.group)
+        HStack(spacing: 12) {
+          Text(p?.name ?? m.projectsByID[projectID]?.name ?? "项目详情")
+            .font(.headline).lineLimit(1)
+            .frame(maxWidth: workspaceSize.width < 800 ? 100 : 160, alignment: .leading)
+            .help(p?.name ?? "项目详情")
+          ViewThatFits(in: .horizontal) {
+            detailNavigation(iconOnly: false).fixedSize()
+            detailNavigation(iconOnly: true).fixedSize()
+            Menu {
+              Button("终端", systemImage: "terminal") { showResources = false }
+              ForEach(menuItems) { item in
+                Button(item.title, systemImage: item.symbol) {
+                  section = item.id
+                  showResources = true
+                }
+              }
+            } label: {
+              Label(showResources ? (menuItems.first { $0.id == section }?.title ?? "项目详情") : "终端",
+                    systemImage: showResources ? (menuItems.first { $0.id == section }?.symbol ?? "folder") : "terminal")
+                .lineLimit(1)
+            }.fixedSize()
+          }.frame(maxWidth: .infinity, alignment: .leading)
+          HStack(spacing: 8) {
+            if let p {
+              ConfigurationExportMenu(project: p)
+              WorkspaceIconButton(symbol: "square.and.pencil", title: "编辑项目") { m.edit(p) }
+            }
+            WorkspaceIconButton(symbol: "sidebar.right", title: showResources ? "收起资源栏" : "展开资源栏") { showResources.toggle() }
+              .keyboardShortcut("i", modifiers: [.command, .option])
+            WorkspaceCloseButton(action: onClose)
+          }.fixedSize()
+        }.padding(.horizontal, WorkspaceDesign.group).padding(.vertical, 10)
           .background(.bar)
-        Divider()
+        Rectangle().fill(WorkspaceDesign.separator).frame(height: 1)
         HStack(spacing: 0) {
-          WorkspaceSidebar(title: "项目详情", items: menuItems, selection: $section,
-                           width: CGFloat(WorkspaceWindowLayout.sidebarWidth(contentWidth: Double(workspaceSize.width))))
-          Divider()
-        HSplitView {
         // Narrow windows show either the resources or the terminal.
         if !showResources || workspaceSize.width >= 800 {
           TerminalPanel(tab: session, project: p)
-            .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
         }
         if showResources {
+        if workspaceSize.width >= 800 {
+          Rectangle().fill(WorkspaceDesign.separator).frame(width: 1)
+            .overlay { Color.clear.frame(width: 10).contentShape(Rectangle())
+              .gesture(DragGesture().onChanged { value in
+                if dragStartWidth == nil { dragStartWidth = resourceWidth }
+                resourceWidth = min(460, max(260, (dragStartWidth ?? resourceWidth) - value.translation.width))
+              }.onEnded { _ in dragStartWidth = nil })
+            }
+        }
         Group {
         if let d = currentSnapshot?.draft {
           ScrollView {
@@ -1173,11 +1200,14 @@
                 if let p {
                   ForEach(p.repositories) { r in
                     VStack(alignment: .leading, spacing: 8) {
-                      AdaptiveStack {
+                      VStack(alignment: .leading, spacing: 10) {
                         Text(r.displayName).font(.headline)
-                        CLIOpenButton(project: p, repository: r)
-                        WideSpacer()
-                        Text(statusName(r.status)).foregroundStyle(.secondary)
+                        Label(statusName(r.status), systemImage: r.status == "SUCCESS" ? "checkmark.circle.fill" : "circle.dashed")
+                          .font(.caption).foregroundStyle(.secondary)
+                        ScrollView(.horizontal) {
+                          CLIOpenButton(project: p, repository: r, directoryAvailable: m.directoryAvailability[p.id]?.repositoryIDs.contains(r.id) ?? false)
+                        }.scrollIndicators(.hidden)
+                        repositoryBranchActions(p, r)
                       }
                       field("Git 地址", r.gitURL)
                       field(r.manualPath.isEmpty ? "本地目录（自动识别）" : "本地目录（手动绑定）", r.effectivePath)
@@ -1221,13 +1251,12 @@
         } else {
           ProgressView("正在加载项目详情").frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        }.frame(minWidth: 260, idealWidth: 320, maxWidth: workspaceSize.width >= 800 ? 460 : .infinity)
-          .environment(\.compactActions, compact)
-          // Fires only when the threshold is crossed, not on every drag step.
-          .onGeometryChange(for: Bool.self, of: { $0.size.width < 420 }) { compact = $0 }
+        }.frame(width: workspaceSize.width >= 800 ? resourceWidth : nil)
+          .frame(maxWidth: workspaceSize.width >= 800 ? nil : .infinity)
+          .background(Color(nsColor: .windowBackgroundColor))
+          .environment(\.compactActions, (workspaceSize.width >= 800 ? resourceWidth : workspaceSize.width) < 420)
         }
-        }.frame(maxWidth: .infinity)
-        }.frame(maxHeight: .infinity)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
           .overlay(alignment: .topTrailing) { toastOverlay }
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
       .task(id: toast?.id) {
@@ -1269,7 +1298,60 @@
         }
       }
     }
+    private func detailNavigation(iconOnly: Bool) -> some View {
+      HStack(spacing: 4) {
+        detailNavigationButton("终端", symbol: "terminal", selected: !showResources, iconOnly: iconOnly) {
+          showResources = false
+        }
+        ForEach(menuItems) { item in
+          detailNavigationButton(item.title, symbol: item.symbol,
+            selected: showResources && section == item.id, iconOnly: iconOnly) {
+            section = item.id
+            showResources = true
+          }
+        }
+      }
+    }
+    private func detailNavigationButton(_ title: String, symbol: String, selected: Bool,
+                                        iconOnly: Bool, action: @escaping () -> Void) -> some View {
+      Button(action: action) {
+        Group {
+          if iconOnly { Image(systemName: symbol).frame(width: 20) }
+          else { Label(title, systemImage: symbol) }
+        }
+        .font(.callout.weight(selected ? .semibold : .medium))
+        .padding(.horizontal, 10).frame(height: 32)
+        .background(selected ? Color.accentColor.opacity(0.12) : .clear,
+                    in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(RoundedRectangle(cornerRadius: 8))
+      }.buttonStyle(.plain).help(title).accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
     // Only configured sections participate in the environment layout.
+    private func repositoryBranchActions(_ project: Project, _ repository: Repository) -> some View {
+      HStack(spacing: 8) {
+        branchButton(project, repository, .test)
+        branchButton(project, repository, .master)
+      }.disabled(repository.status != "SUCCESS" || m.repositoryTools.gitExecutable == nil)
+    }
+    private func branchButton(_ project: Project, _ repository: Repository, _ mode: CLILaunchMode) -> some View {
+      Menu {
+        Button("切换并拉取最新代码") { launchBranch(project, repository, mode, codex: false) }
+        Button("切换、拉取并打开 Codex") { launchBranch(project, repository, mode, codex: true) }
+      } label: {
+        Label(mode == .test ? "测试代码" : "生产代码", systemImage: "arrow.down.circle")
+          .font(.callout).frame(maxWidth: .infinity)
+      }.menuStyle(.borderlessButton).padding(8)
+        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .help("切换到 \(mode.rawValue) 并拉取代码，可选择继续打开 Codex")
+    }
+    private func launchBranch(_ project: Project, _ repository: Repository, _ mode: CLILaunchMode, codex: Bool) {
+      do {
+        try session.openTerminal(project: project, repository: repository, mode: mode, codex: codex,
+          gitExecutable: m.repositoryTools.gitExecutable)
+        if workspaceSize.width < 800 { showResources = false }
+      } catch { m.error = error.localizedDescription }
+    }
     @ViewBuilder private func environmentResources(_ draft: ProjectDraft) -> some View {
       if section == "TEST", !draft.servers.isEmpty {
         jenkinsSection(draft.servers)
@@ -1322,12 +1404,12 @@
         VStack(alignment: .leading, spacing: 12) {
           Text("自定义资源").font(.headline)
           ForEach(resources) { r in
-            HStack {
+            AdaptiveStack {
               VStack(alignment: .leading) {
                 Text(r.name).font(.headline)
                 Text(r.content).textSelection(.enabled)
               }
-              Spacer()
+              WideSpacer()
               CopyButton(value: r.content)
             }.workspaceContentSurface()
           }
@@ -1418,7 +1500,8 @@
         Text(name).foregroundStyle(.secondary).frame(width: compact ? nil : 65, alignment: .leading)
         HStack {
           Text(value.isEmpty ? "—" : value).textSelection(.enabled)
-            .lineLimit(compact ? 1 : nil).truncationMode(.middle).help(value)
+            .lineLimit(compact ? 3 : nil).truncationMode(.middle).help(value)
+            .frame(maxWidth: .infinity, alignment: .leading)
           Spacer()
           if !value.isEmpty { CopyButton(value: value) }
         }
@@ -1479,7 +1562,18 @@
           CopyButton(value: db.copyText, title: "复制信息")
           }
         }
-        Text(db.copyText).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+        Text(db.type).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        FieldRow(name: "主机", value: db.host)
+        FieldRow(name: "端口", value: String(db.port))
+        if !db.username.isEmpty { FieldRow(name: "账号", value: db.username) }
+        if !db.password.isEmpty { FieldRow(name: "密码", value: db.password) }
+        if let index = db.index { FieldRow(name: "数据库", value: String(index)) }
+        ForEach(db.schemas) { schema in
+          FieldRow(name: schema.label.isEmpty ? "数据库" : schema.label, value: schema.name)
+        }
+        ForEach(db.extra.keys.sorted(), id: \.self) { key in
+          FieldRow(name: key, value: db.extra[key] ?? "")
+        }
       }.workspaceContentSurface()
     }
   }

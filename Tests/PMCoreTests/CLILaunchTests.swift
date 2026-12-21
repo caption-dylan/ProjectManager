@@ -52,7 +52,7 @@ final class CLILaunchTests: XCTestCase {
     XCTAssertEqual(changed.first?.id, p.id)
     XCTAssertEqual(changed.first?.repositories.first?.status, "MISSING")
   }
-  func testMissingConflictAndConfigOnly() async throws {
+  func testMissingMultipleAndConfigOnly() async throws {
     let root = try temp(), data = try temp(), anotherRoot = try temp()
     let store = try ProjectStore(directory: data)
     for name in ["Demo/Demo-api", "Demo/Another-api"] {
@@ -66,7 +66,8 @@ final class CLILaunchTests: XCTestCase {
     XCTAssertThrowsError(try CLILaunchPlan.directory(project: only))
     let demo = try XCTUnwrap(all.first { $0.name == "Demo" })
     let repo = try XCTUnwrap(demo.repositories.first)
-    XCTAssertThrowsError(try CLILaunchPlan.directory(project: demo, repository: repo))
+    XCTAssertEqual(demo.repositories.count, 2)
+    XCTAssertNoThrow(try CLILaunchPlan.directory(project: demo, repository: repo))
     _ = try await store.scan(root: anotherRoot)
     let changed = try await store.projects()
     XCTAssertThrowsError(try CLILaunchPlan.directory(project: XCTUnwrap(changed.first { $0.id == demo.id })))

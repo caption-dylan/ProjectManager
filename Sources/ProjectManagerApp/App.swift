@@ -37,6 +37,7 @@
   }
 
   @MainActor final class AppModel: ObservableObject {
+    let repositoryPulls = RepositoryPullState()
     @Published var projects: [Project] = [] {
       didSet {
         projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
@@ -179,7 +180,8 @@
       let rows = DashboardBuildRow.make(projectID: projectID,
         repositories: projectsByID[projectID]?.repositories ?? [],
         bindings: bindingsByProject[projectID] ?? [], index: buildIndex,
-        launching: launching, failed: failedLaunchIDs)
+        launching: launching, failed: failedLaunchIDs,
+        hiddenRepositoryTypes: projectsByID[projectID]?.hiddenRepositoryTypes ?? [])
       dashboardRowsCache[projectID] = rows
       return rows
     }
@@ -709,16 +711,17 @@
     }
   }
 
-  // Inactive detail tabs retain data and navigation, never a live detail view.
-  @MainActor final class ProjectDetailSession: Identifiable {
+  // Sessions retain data and terminals; the workspace separately bounds its
+  // detached view cache and mounts only the visible page.
+  @MainActor final class ProjectDetailSession: Identifiable, ObservableObject {
     let id = UUID()
     let projectID: Int64
     var title: String
     var section = "TEST"
     var snapshot: ProjectDetailSnapshot?
     var revision: UUID?
-    var terminals: [ProjectTerminalSession] = []
-    var activeTerminal: ProjectTerminalSession?
+    @Published var terminals: [ProjectTerminalSession] = []
+    @Published var activeTerminal: ProjectTerminalSession?
     init(_ project: Project) { projectID = project.id; title = project.name }
   }
 
@@ -735,6 +738,15 @@
       if selectedID == id { selectedID = index > 0 ? items[index - 1].projectID : nil }
       items.remove(at: index).terminals.forEach { $0.stop() }
     }
+    func closeOthers(keeping projectID: Int64) {
+      guard items.contains(where: { $0.projectID == projectID }) else { return }
+      for id in items.map(\.projectID) where id != projectID { close(id) }
+      selectedID = projectID
+    }
+    func closeAll() {
+      for id in items.map(\.projectID) { close(id) }
+      selectedID = nil
+    }
     func reconcile(_ projects: [Int64: Project]) {
       for tab in items.filter({ projects[$0.projectID] == nil }) { close(tab.projectID) }
       var renamed = false
@@ -746,23 +758,160 @@
   }
 
   @MainActor private struct ProjectDetailWorkspace<Home: View>: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.workspaceSize) private var size
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var tabs: ProjectDetailTabs
+    let homeRevision: UUID
     let home: Home
-    init(tabs: ProjectDetailTabs, @ViewBuilder home: () -> Home) {
-      self.tabs = tabs; self.home = home()
+    init(tabs: ProjectDetailTabs, homeRevision: UUID, @ViewBuilder home: () -> Home) {
+      self.tabs = tabs
+      self.homeRevision = homeRevision
+      self.home = home()
     }
     var body: some View {
-      VStack(spacing: 0) {
-        if !tabs.items.isEmpty {
+      CachedProjectPages(tabs: tabs, selectedSession: tabs.active, openSessionIDs: Set(tabs.items.map(\.id)),
+        model: model, size: size, colorScheme: colorScheme,
+        homeRevision: homeRevision, home: home)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .transaction { $0.animation = nil }
+    }
+  }
+
+  /// Independent hosting roots keep the large dashboard out of a detail's
+  /// layout/visibility transaction. Detached pages preserve scroll and form
+  /// state without participating in hit testing, accessibility or window layout.
+  @MainActor private struct CachedProjectPages<Home: View>: NSViewRepresentable {
+    let tabs: ProjectDetailTabs
+    let selectedSession: ProjectDetailSession?
+    let openSessionIDs: Set<UUID>
+    let model: AppModel
+    let size: CGSize
+    let colorScheme: ColorScheme
+    let homeRevision: UUID
+    let home: Home
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ container: NSView, context: Context) {
+      context.coordinator.update(self, in: container)
+    }
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+      coordinator.removeAll()
+    }
+
+    @MainActor final class Coordinator {
+      private var dashboard: NSHostingView<AnyView>?
+      private var dashboardRevision: UUID?
+      private var dashboardSize: CGSize?
+      private var dashboardScheme: ColorScheme?
+      private var details: [UUID: NSHostingView<AnyView>] = [:]
+      private var detailSizes: [UUID: CGSize] = [:]
+      private var detailSchemes: [UUID: ColorScheme] = [:]
+      private var recent: [UUID] = []
+      private weak var mounted: NSView?
+      private let detailCacheLimit = 4
+
+      private func root<Content: View>(_ content: Content, page: CachedProjectPages) -> AnyView {
+        AnyView(content.environmentObject(page.model)
+          .environmentObject(page.model.buildHistory)
+          .environmentObject(page.model.cloneHistory)
+          .environment(\.workspaceSize, page.size)
+          .environment(\.colorScheme, page.colorScheme))
+      }
+      private func host(_ root: AnyView) -> NSHostingView<AnyView> {
+        let view = NSHostingView(rootView: root)
+        // The parent supplies exact bounds; preferred/min/max size probing of
+        // thousands of dashboard controls is unnecessary during a tab switch.
+        view.sizingOptions = []
+        view.autoresizingMask = [.width, .height]
+        return view
+      }
+      func update(_ page: CachedProjectPages, in container: NSView) {
+        for id in Array(details.keys) where !page.openSessionIDs.contains(id) { evict(id) }
+        let target: NSHostingView<AnyView>
+        if let session = page.selectedSession {
+          if details[session.id] == nil || detailSizes[session.id] != page.size || detailSchemes[session.id] != page.colorScheme {
+            let content = root(ProjectDetail(session: session, onClose: { page.tabs.close(session.projectID) }), page: page)
+            if let existing = details[session.id] { existing.rootView = content }
+            else { details[session.id] = host(content) }
+            detailSizes[session.id] = page.size
+            detailSchemes[session.id] = page.colorScheme
+          }
+          guard let detail = details[session.id] else { return }
+          target = detail
+          recent.removeAll { $0 == session.id }
+          recent.append(session.id)
+        } else {
+          if dashboard == nil || dashboardRevision != page.homeRevision || dashboardSize != page.size || dashboardScheme != page.colorScheme {
+            let content = root(page.home, page: page)
+            if let existing = dashboard { existing.rootView = content }
+            else { dashboard = host(content) }
+            dashboardRevision = page.homeRevision
+            dashboardSize = page.size
+            dashboardScheme = page.colorScheme
+          }
+          guard let dashboard else { return }
+          target = dashboard
+        }
+        if mounted !== target {
+          mounted?.removeFromSuperview()
+          target.frame = container.bounds
+          container.addSubview(target)
+          mounted = target
+        }
+        while recent.count > detailCacheLimit {
+          evict(recent[0])
+        }
+      }
+      private func evict(_ id: UUID) {
+        details.removeValue(forKey: id)?.removeFromSuperview()
+        detailSizes[id] = nil
+        detailSchemes[id] = nil
+        recent.removeAll { $0 == id }
+      }
+      func removeAll() {
+        mounted?.removeFromSuperview()
+        dashboard = nil
+        details.removeAll()
+        recent.removeAll()
+      }
+    }
+  }
+
+  @MainActor private struct ProjectTabsBar: View {
+    @ObservedObject var tabs: ProjectDetailTabs
+    let availableWidth: CGFloat
+    private let homeWidth: CGFloat = 122
+    private func tabWidth(_ tab: ProjectDetailSession) -> CGFloat {
+      let textWidth = ceil((tab.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width)
+      return min(199, max(100, textWidth + 63))
+    }
+    private var barWidth: CGFloat {
+      let desired = tabs.items.isEmpty ? homeWidth : homeWidth + 9 + tabs.items.reduce(CGFloat(0)) { $0 + tabWidth($1) } + CGFloat(max(0, tabs.items.count - 1)) * 4
+      return min(desired, min(640, max(180, availableWidth - 270)))
+    }
+    private func tabShape(first: Bool = false, last: Bool = false) -> UnevenRoundedRectangle {
+      UnevenRoundedRectangle(topLeadingRadius: first ? 14 : 7,
+        bottomLeadingRadius: first ? 14 : 7,
+        bottomTrailingRadius: last ? 14 : 7,
+        topTrailingRadius: last ? 14 : 7)
+    }
+    var body: some View {
+        Group {
           HStack(spacing: 4) {
             Button { tabs.selectedID = nil } label: {
               Label("全部项目", systemImage: "square.grid.2x2")
                 .font(.callout.weight(tabs.selectedID == nil ? .semibold : .regular))
-                .padding(.horizontal, 10).frame(height: 28)
+                .padding(.horizontal, 10).frame(width: homeWidth, height: 28)
                 .background(tabs.selectedID == nil ? Color.accentColor.opacity(0.15) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 7))
+                            in: tabShape(first: true, last: tabs.items.isEmpty))
                 .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityAddTraits(tabs.selectedID == nil ? .isSelected : [])
+              .contextMenu {
+                Button("关闭全部") { tabs.closeAll() }.disabled(tabs.items.isEmpty)
+              }
+            if !tabs.items.isEmpty {
             WorkspaceActionDivider()
             ScrollViewReader { reader in
               ScrollView(.horizontal) {
@@ -779,15 +928,15 @@
                         Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
                           .frame(width: 22, height: 26).contentShape(Rectangle())
                       }.buttonStyle(.plain).accessibilityLabel("关闭 " + tab.title)
-                    }.padding(.horizontal, 7).frame(height: 28)
+                    }.padding(.horizontal, 7).frame(width: tabWidth(tab), height: 28)
                       .background(tabs.selectedID == tab.projectID ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
-                                  in: RoundedRectangle(cornerRadius: 7))
+                                  in: tabShape(last: tab.id == tabs.items.last?.id))
                       .workspaceTooltip(tab.title).id(tab.projectID)
                       .contextMenu {
                         Button("关闭标签页") { tabs.close(tab.projectID) }
-                        Button("关闭其他项目标签") {
-                          for other in tabs.items.filter({ $0.projectID != tab.projectID }) { tabs.close(other.projectID) }
-                        }
+                        Button("关闭其它") { tabs.closeOthers(keeping: tab.projectID) }
+                          .disabled(tabs.items.count < 2)
+                        Button("关闭全部") { tabs.closeAll() }
                       }
                   }
                 }
@@ -795,18 +944,11 @@
                 .onChange(of: tabs.selectedID) { _, id in if let id { reader.scrollTo(id, anchor: .center) } }
                 .onAppear { if let id = tabs.selectedID { reader.scrollTo(id, anchor: .center) } }
             }
-          }.padding(.horizontal, 8).frame(height: 34).background(.bar)
-          Divider()
+            }
+          }.frame(height: 30)
         }
-        ZStack {
-          home.opacity(tabs.selectedID == nil ? 1 : 0)
-            .allowsHitTesting(tabs.selectedID == nil)
-            .accessibilityHidden(tabs.selectedID != nil)
-          if let session = tabs.active {
-            ProjectDetail(session: session, onClose: { tabs.close(session.projectID) }).id(session.id)
-          }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-      }
+        .labelStyle(.titleAndIcon)
+        .frame(width: barWidth)
     }
   }
 
@@ -850,6 +992,7 @@
             ? nil : NSAppearance(named: model.appearance == "dark" ? .darkAqua : .aqua)
         }
       }.defaultSize(width: 1050, height: 760)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .commands { WorkspaceSettingsCommands(tabs: model.detailTabs) }
     }
   }
@@ -1080,7 +1223,7 @@
       let filtered = m.filteredProjects(appliedQuery)
       let archivedCount = m.searchIndex.archivedCount
       let margin = CGFloat(WorkspaceWindowLayout.dashboardMargin)
-      ProjectDetailWorkspace(tabs: m.detailTabs) {
+      ProjectDetailWorkspace(tabs: m.detailTabs, homeRevision: UUID()) {
       VStack(spacing: 0) {
         HStack(spacing: workspaceSize.width < 680 ? WorkspaceDesign.compact : WorkspaceDesign.row) {
           VStack(alignment: .leading, spacing: 4) {
@@ -1128,6 +1271,9 @@
       }.frame(minWidth: CGFloat(WorkspaceWindowLayout.minimumWidth), minHeight: 520)
         .onChange(of: appliedQuery) { _, query in m.updateSearchSession(query) }
         .toolbar {
+        ToolbarItem(placement: .principal) {
+          ProjectTabsBar(tabs: m.detailTabs, availableWidth: workspaceSize.width)
+        }
         ToolbarItemGroup(placement: .primaryAction) {
           Button {
             m.update("project_grid_mode", m.gridMode == .adaptive ? "single" : "adaptive")

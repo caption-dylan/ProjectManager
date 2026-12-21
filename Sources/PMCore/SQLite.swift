@@ -40,7 +40,7 @@ final class SQLiteConnection {
           throw PMError("初始化 SQL 不存在")
         }
         try executeScript(String(contentsOf: url, encoding: .utf8))
-      } else if !(1...5).contains(version) {
+      } else if !(1...6).contains(version) {
         throw PMError("不支持的数据库版本 \(version)")
       }
       if version < 2 {
@@ -60,6 +60,12 @@ final class SQLiteConnection {
         }
       }
       if version < 5 { try migrateRepositorySlots() }
+      if version < 6 {
+        guard let url = Bundle.module.url(forResource: "006_repository_visibility", withExtension: "sql") else {
+          throw PMError("仓库显示状态迁移 SQL 不存在")
+        }
+        try executeScript(String(contentsOf: url, encoding: .utf8))
+      }
     } catch {
       sqlite3_close(db)
       db = nil
@@ -83,6 +89,7 @@ final class SQLiteConnection {
         let indexes = try rows("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL", [.text(table)]).map { $0.s("sql") }
         let sequence = try rows("SELECT seq FROM sqlite_sequence WHERE name=?", [.text(table)]).first?.n("seq") ?? 0
         let create = original.replacingOccurrences(of: "CREATE TABLE " + table, with: "CREATE TABLE " + temp)
+          .replacingOccurrences(of: "CREATE TABLE \"" + table + "\"", with: "CREATE TABLE " + temp)
           .replacingOccurrences(of: previous, with: next)
         guard create != original, create.contains("CREATE TABLE " + temp) else { throw PMError("仓库数据迁移建表失败") }
         try executeScript(create)

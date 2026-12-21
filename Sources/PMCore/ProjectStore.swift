@@ -50,6 +50,7 @@ public actor ProjectStore {
   }
   private func makeProject(_ p: [String: SQLValue], repositories: [[String: SQLValue]]) -> Project {
     let repos = repositories.compactMap { r -> Repository? in
+      guard r.n("is_hidden") == 0 else { return nil }
       guard let t = RepoType(rawValue: r.s("type")) else { return nil }
       return Repository(
         id: r.n("id"), type: t, gitURL: r.s("git_url"), path: r.s("relative_path"),
@@ -61,7 +62,8 @@ public actor ProjectStore {
       id: p.n("id"), name: p.s("name"), folder: p.s("folder_name"),
       root: p.s("root_path_snapshot"), relativePath: p.s("relative_path"),
       state: p.s("directory_state"), source: p.s("source_type"), remark: p.s("remark"),
-      repositories: repos, isArchived: p.n("is_archived") == 1)
+      repositories: repos, isArchived: p.n("is_archived") == 1,
+      hiddenRepositoryTypes: Set(repositories.filter { $0.n("is_hidden") == 1 }.compactMap { RepoType(rawValue: $0.s("type")) }))
   }
   /// Reversible local status change; no deletion or remote action.
   public func setArchived(projectID: Int64, archived: Bool) throws {
@@ -153,6 +155,7 @@ public actor ProjectStore {
               old = previous.first { $0.s("type") == type.rawValue }
             }
             guard assigned.insert(type).inserted else { continue }
+            if old?.n("is_hidden") == 1 { continue }
             if old?.s("clone_status") == "CLONING" { continue }
             if let manual = old?.s("manual_path"), !manual.isEmpty {
               if ProjectPaths.manualRepositoryStatus(manual) == "SUCCESS" {
@@ -492,7 +495,7 @@ public actor ProjectStore {
       // Manual bindings are only edited by a Git/full save, not by other sections.
       var paths: [RepoType: String] = [:]
       let slots = RepoType.ordered(d.repositoryTypes + oldRepos.compactMap { RepoType(rawValue: $0.s("type")) })
-      for t in slots {
+      for t in slots where !d.removedRepositoryTypes.contains(t) {
         let old = oldRepos.first { $0.s("type") == t.rawValue }
         let previous = old?.s("manual_path") ?? ""
         let requested = d.manualGitPaths[t] ?? ""
@@ -510,12 +513,18 @@ public actor ProjectStore {
       guard Set(paths.values).count == paths.count else { throw PMError("多个仓库不能绑定同一本地目录") }
       for (t, v) in d.git where !v.isEmpty {
         try db.run(
-          "INSERT INTO project_repository(project_id,type,git_url) VALUES(?,?,?) ON CONFLICT(project_id,type) DO UPDATE SET git_url=excluded.git_url,update_time=CURRENT_TIMESTAMP",
+          "INSERT INTO project_repository(project_id,type,git_url) VALUES(?,?,?) ON CONFLICT(project_id,type) DO UPDATE SET git_url=excluded.git_url,is_hidden=0,update_time=CURRENT_TIMESTAMP",
           [.integer(id), .text(t.rawValue), .text(v)])
       }
-      // Removing a configuration does not remove files or build history. Local
-      // paths remain discoverable; purely empty extra slots can be cleaned up.
-      try db.run("DELETE FROM project_repository WHERE project_id=? AND type NOT IN ('API','ADMIN_API') AND COALESCE(git_url,'')='' AND COALESCE(relative_path,'')='' AND manual_path='' AND clone_status!='CLONING'", a)
+      for (t, path) in paths where !path.isEmpty {
+        try db.run("UPDATE project_repository SET is_hidden=0 WHERE project_id=? AND type=?", [.integer(id), .text(t.rawValue)])
+      }
+      for t in d.removedRepositoryTypes {
+        try db.run("UPDATE project_repository SET is_hidden=1,git_url=NULL,manual_path='',update_time=CURRENT_TIMESTAMP WHERE project_id=? AND type=?", [.integer(id), .text(t.rawValue)])
+      }
+      // Explicit removal stays hidden across scans; retain rows and local paths
+      // for history and later restoration. Clean only unused visible slots.
+      try db.run("DELETE FROM project_repository WHERE project_id=? AND is_hidden=0 AND type NOT IN ('API','ADMIN_API') AND COALESCE(git_url,'')='' AND COALESCE(relative_path,'')='' AND manual_path='' AND clone_status!='CLONING'", a)
     }
     if includes(.endpoints) || includes(.xxlJob) {
       // Preserve endpoint identity (and login overrides) for unchanged environment/type/URL.

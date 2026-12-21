@@ -18,6 +18,7 @@ enum WorkspaceDesign {
   static let logControlHeight: CGFloat = 30
   static let controlRadius: CGFloat = 8
   static let borderWidth: CGFloat = 1
+  static var separator: Color { Color.primary.opacity(0.10) }
   static var shortcutSelected: Color { Color.primary.opacity(0.16) }
   static var shortcutBorder: Color { Color.primary.opacity(0.22) }
   static let iconSize: CGFloat = 14

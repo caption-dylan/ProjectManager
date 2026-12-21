@@ -65,6 +65,7 @@ final class ProjectArchiveTests: XCTestCase {
       let store = try ProjectStore(directory: data)
       let id = try await add("Existing", to: store)
       let db = try SQLiteConnection(path: data.appendingPathComponent("project_manager.sqlite").path)
+      try db.executeScript("ALTER TABLE project_repository DROP COLUMN is_hidden;")
       try db.executeScript("ALTER TABLE project_repository DROP COLUMN manual_path;")
       if version < 3 { try db.executeScript("DROP INDEX idx_project_archive_name; ALTER TABLE project DROP COLUMN is_archived;") }
       if version == 1 { try db.executeScript("ALTER TABLE jenkins_job DROP COLUMN branch_prefix;") }
@@ -74,7 +75,7 @@ final class ProjectArchiveTests: XCTestCase {
       XCTAssertEqual(projects.first?.id, id)
       XCTAssertEqual(projects.first?.isArchived, false)
       XCTAssertEqual(projects.first?.repositories.first?.gitURL, "https://git.example.com/Existing-api.git")
-      XCTAssertEqual(try db.rows("PRAGMA user_version").first?.n("user_version"), 4)
+      XCTAssertEqual(try db.rows("PRAGMA user_version").first?.n("user_version"), 6)
       XCTAssertTrue(try db.rows("PRAGMA foreign_key_check").isEmpty)
     }
   }

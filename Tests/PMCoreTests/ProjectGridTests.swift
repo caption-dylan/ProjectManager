@@ -128,6 +128,12 @@ final class ProjectGridTests: XCTestCase {
     XCTAssertNotEqual(rows(first), rows(first, failed: [10]))
     XCTAssertTrue(rows(first).first?.busy == true)
     XCTAssertFalse(rows(record("SUCCESS", active: false)).first?.busy == true)
+    let hiddenIdle = DashboardBuildRow.make(projectID: 1, repositories: [], bindings: [binding],
+      index: BuildRecordIndex([record("SUCCESS", active: false)]), launching: [], failed: [], hiddenRepositoryTypes: [.api])
+    XCTAssertTrue(hiddenIdle.isEmpty)
+    let hiddenRunning = DashboardBuildRow.make(projectID: 1, repositories: [], bindings: [binding],
+      index: BuildRecordIndex([first]), launching: [], failed: [], hiddenRepositoryTypes: [.api])
+    XCTAssertEqual(hiddenRunning.first?.type, .api)
     let other = DashboardBuildRow.make(projectID: 1, repositories: [], bindings: [],
       index: BuildRecordIndex([first]), launching: [], failed: [])
     XCTAssertEqual(other.first?.latest?.id, first.id)
