@@ -867,6 +867,13 @@
                           .lineLimit(1).frame(maxWidth: 160).contentShape(Rectangle())
                       }.buttonStyle(.plain)
                         .accessibilityAddTraits(tabs.selectedID == tab.projectID ? .isSelected : [])
+                        .contentShape(Rectangle())
+                        .contextMenu {
+                          Button("关闭标签页") { tabs.close(tab.projectID) }
+                          Button("关闭其它") { tabs.closeOthers(keeping: tab.projectID) }
+                            .disabled(tabs.items.count < 2)
+                          Button("关闭全部") { tabs.closeAll() }
+                        }
                       Button { tabs.close(tab.projectID) } label: {
                         Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
                           .frame(width: 22, height: 26).contentShape(Rectangle())
@@ -875,12 +882,6 @@
                       .background(tabs.selectedID == tab.projectID ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
                                   in: tabShape(last: tab.id == tabs.items.last?.id))
                       .workspaceTooltip(tab.title).id(tab.projectID)
-                      .contextMenu {
-                        Button("关闭标签页") { tabs.close(tab.projectID) }
-                        Button("关闭其它") { tabs.closeOthers(keeping: tab.projectID) }
-                          .disabled(tabs.items.count < 2)
-                        Button("关闭全部") { tabs.closeAll() }
-                      }
                   }
                 }
               }.scrollIndicators(.hidden)
