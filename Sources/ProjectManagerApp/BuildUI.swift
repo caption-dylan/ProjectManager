@@ -379,7 +379,7 @@
     @EnvironmentObject var m: AppModel
     let projectID: Int64
     let onConfigure: () -> Void
-    var onOpenInternationalization: (() -> Void)? = nil
+    var onOpenInternationalization: ((DashboardBuildRow) -> Void)? = nil
     var body: some View {
       BuildControlsContent(m: m, projectID: projectID, project: m.projectsByID[projectID],
         rows: m.dashboardRows(projectID: projectID), availability: m.directoryAvailability[projectID],
@@ -399,7 +399,7 @@
     let inGrid: Bool
     let compactActions: Bool
     let onConfigure: () -> Void
-    var onOpenInternationalization: (() -> Void)? = nil
+    var onOpenInternationalization: ((DashboardBuildRow) -> Void)? = nil
     var onOpenLog: ((BuildLogRoute) -> Void)? = nil
     @State private var branches: [RepoType: String] = [:]
     @State private var log: BuildLogRoute?
@@ -439,9 +439,6 @@
     private var header: some View {
       HStack(spacing: 8) {
         Text("测试构建").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-        if let onOpenInternationalization {
-          WorkspaceIconButton(symbol: "globe", title: "当前项目国际化", action: onOpenInternationalization)
-        }
         Spacer(minLength: 4)
         if rows.contains(where: { $0.binding != nil }) {
           Button {
@@ -493,6 +490,11 @@
         // additional tools. Keep its label visible and its actions on one row.
         HStack(alignment: .center, spacing: WorkspaceDesign.shortcutHitSpacing) {
           Text(repository?.displayName ?? t.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+          if let onOpenInternationalization {
+            WorkspaceIconButton(symbol: "globe", title: (repository?.displayName ?? t.title) + " 国际化") {
+              onOpenInternationalization(row)
+            }
+          }
           // The minimum grid width accommodates the bounded action strip.
           // No nested NSScrollView/gesture recognizers in dashboard cards.
           Spacer(minLength: 2)
@@ -501,12 +503,26 @@
       } else {
         ViewThatFits(in: .horizontal) {
           HStack(alignment: .center, spacing: WorkspaceDesign.shortcutHitSpacing) {
-            Text(repository?.displayName ?? t.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            HStack(spacing: 6) {
+              Text(repository?.displayName ?? t.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+              if let onOpenInternationalization {
+                WorkspaceIconButton(symbol: "globe", title: (repository?.displayName ?? t.title) + " 国际化") {
+                  onOpenInternationalization(row)
+                }
+              }
+            }
             Spacer(minLength: WorkspaceDesign.shortcutHitSpacing)
             actions
           }
           VStack(alignment: .leading, spacing: WorkspaceDesign.shortcutHitSpacing) {
-            Text(repository?.displayName ?? t.title).font(.subheadline).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+              Text(repository?.displayName ?? t.title).font(.subheadline).foregroundStyle(.secondary)
+              if let onOpenInternationalization {
+                WorkspaceIconButton(symbol: "globe", title: (repository?.displayName ?? t.title) + " 国际化") {
+                  onOpenInternationalization(row)
+                }
+              }
+            }
             VStack(alignment: .leading, spacing: WorkspaceDesign.shortcutHitSpacing) {
               controls
               HStack { shortcuts }

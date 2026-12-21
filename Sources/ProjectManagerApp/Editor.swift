@@ -1108,6 +1108,8 @@
     @State private var section: String
     @State private var showResources = true
     @State private var showInternationalization = false
+    @State private var internationalizationRootPath: String?
+    @State private var internationalizationProjectName = ""
     @State private var resourceWidth: CGFloat = 320
     @State private var dragStartWidth: CGFloat?
     init(session: ProjectDetailSession, isActive: Bool, onClose: @escaping () -> Void) {
@@ -1176,21 +1178,24 @@
         // Narrow windows show either the resources or the terminal.
         if !showResources || workspaceSize.width >= 800 {
           if showInternationalization, section == "TEST", let project = p {
-            let rootPath = !project.root.isEmpty
-              ? URL(fileURLWithPath: project.root).appendingPathComponent(project.relativePath).standardizedFileURL.path
-              : (project.repositories.first?.effectivePath ?? "")
+            let rootPath = internationalizationRootPath ?? (
+              !project.root.isEmpty
+                ? URL(fileURLWithPath: project.root).appendingPathComponent(project.relativePath).standardizedFileURL.path
+                : (project.repositories.first?.effectivePath ?? "")
+            )
             if !rootPath.isEmpty {
               InternationalizationWorkspace(
                 projectID: projectID,
-                projectName: project.name,
+                projectName: internationalizationProjectName.isEmpty ? project.name : internationalizationProjectName,
                 projectRoot: URL(fileURLWithPath: rootPath),
                 store: m.store
               )
+              .id(rootPath)
               .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
             } else {
               WorkspaceEmptySection(
                 title: "未找到项目本地目录",
-                detail: "国际化功能需要项目已关联本地代码目录。",
+                detail: "国际化功能需要当前仓库已关联本地代码目录。",
                 symbol: "globe"
               )
               .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
@@ -1301,7 +1306,11 @@
       .onChange(of: section) { _, value in
         session.section = value
         showResources = true
-        if value != "TEST" { showInternationalization = false }
+        if value != "TEST" {
+          showInternationalization = false
+          internationalizationRootPath = nil
+          internationalizationProjectName = ""
+        }
       }
       .onDisappear {
         detailVisible = false
@@ -1334,6 +1343,8 @@
       HStack(spacing: 4) {
         detailNavigationButton("终端", symbol: "terminal", selected: !showResources, iconOnly: iconOnly) {
           showInternationalization = false
+          internationalizationRootPath = nil
+          internationalizationProjectName = ""
           showResources = false
         }
         ForEach(menuItems) { item in
@@ -1419,7 +1430,14 @@
         BuildControls(
           projectID: projectID,
           onConfigure: { showJobConfiguration = true },
-          onOpenInternationalization: {
+          onOpenInternationalization: { row in
+            guard let project = p else { return }
+            let repositoryPath = row.repository?.effectivePath ?? ""
+            let projectPath = !project.root.isEmpty
+              ? URL(fileURLWithPath: project.root).appendingPathComponent(project.relativePath).standardizedFileURL.path
+              : ""
+            internationalizationRootPath = !repositoryPath.isEmpty ? repositoryPath : projectPath
+            internationalizationProjectName = row.repository?.displayName ?? row.type.title
             section = "TEST"
             showInternationalization = true
             showResources = workspaceSize.width >= 800
