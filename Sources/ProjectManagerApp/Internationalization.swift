@@ -27,6 +27,7 @@ import PMCore
   @State private var previewSummary: [String] = []
   @State private var promptTemplate = ""
   @State private var targetLanguages = ""
+  @State private var copiedTarget: String?
 
   private var directoryURL: URL { projectRoot.appendingPathComponent(config.directory).standardizedFileURL }
   private var isBound: Bool { !config.directory.isEmpty && I18nResourceDiscovery.isInside(directoryURL, root: projectRoot) && FileManager.default.fileExists(atPath: directoryURL.path) }
@@ -229,9 +230,13 @@ import PMCore
         Button { generatePrompt() } label: {
           Label("生成提示词", systemImage: "wand.and.stars")
         }.workspacePrimaryAction().disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        Button { copy(prompt) } label: {
-          Label("复制提示词", systemImage: "doc.on.doc")
-        }.workspaceSecondaryAction().disabled(prompt.isEmpty)
+        Button { copy(prompt, target: "prompt") } label: {
+          Label(copiedTarget == "prompt" ? "已复制" : "复制提示词",
+                systemImage: copiedTarget == "prompt" ? "checkmark" : "doc.on.doc")
+        }
+        .workspaceSecondaryAction()
+        .tint(copiedTarget == "prompt" ? .green : nil)
+        .disabled(prompt.isEmpty)
       }
       if !prompt.isEmpty {
         editorCard(
@@ -317,9 +322,12 @@ import PMCore
           Label("提取配置值", systemImage: "arrow.down.doc")
         }.workspacePrimaryAction().disabled(base.isEmpty)
         if !extracted.isEmpty {
-          Button { copy(extracted) } label: {
-            Label("复制提取结果", systemImage: "doc.on.doc")
-          }.workspaceSecondaryAction()
+          Button { copy(extracted, target: "extracted") } label: {
+            Label(copiedTarget == "extracted" ? "已复制" : "复制提取结果",
+                  systemImage: copiedTarget == "extracted" ? "checkmark" : "doc.on.doc")
+          }
+          .workspaceSecondaryAction()
+          .tint(copiedTarget == "extracted" ? .green : nil)
         }
       }
       if !extracted.isEmpty {
@@ -366,9 +374,12 @@ import PMCore
           maxHeight: 200
         )
         HStack {
-          Button { copy(assembled) } label: {
-            Label("复制结果", systemImage: "doc.on.doc")
-          }.workspaceSecondaryAction()
+          Button { copy(assembled, target: "assembled") } label: {
+            Label(copiedTarget == "assembled" ? "已复制" : "复制结果",
+                  systemImage: copiedTarget == "assembled" ? "checkmark" : "doc.on.doc")
+          }
+          .workspaceSecondaryAction()
+          .tint(copiedTarget == "assembled" ? .green : nil)
           Spacer()
           Button { saveAssembly() } label: {
             Label("保存到文件", systemImage: "square.and.arrow.down")
@@ -531,7 +542,19 @@ import PMCore
       Task { await bind(relative, baseFile: "") }
     }
   }
-  private func copy(_ value: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(value, forType: .string) }
+  private func copy(_ value: String, target: String) {
+    NSPasteboard.general.clearContents()
+    guard NSPasteboard.general.setString(value, forType: .string) else {
+      logs.append("复制失败，请检查系统剪贴板权限。")
+      return
+    }
+    copiedTarget = target
+    logs.append("内容已复制到剪贴板。")
+    Task {
+      try? await Task.sleep(for: .seconds(1.6))
+      if copiedTarget == target { copiedTarget = nil }
+    }
+  }
 }
 
 @MainActor struct InternationalizationSettingsSection: View {
