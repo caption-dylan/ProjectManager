@@ -1192,7 +1192,7 @@
         Group {
         if let d = currentSnapshot?.draft {
           ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            LazyVStack(alignment: .leading, spacing: 20) {
               if section == "REPO" {
                 if p?.repositories.isEmpty != false {
                   WorkspaceEmptySection(title: "尚无代码仓库", detail: "请在项目编辑中配置 Git 地址，或刷新本地目录。", symbol: "folder").workspaceContentSurface()
