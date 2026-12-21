@@ -187,7 +187,8 @@ import PMCore
     detail: String,
     text: Binding<String>,
     minHeight: CGFloat,
-    symbol: String
+    symbol: String,
+    maxHeight: CGFloat? = nil
   ) -> some View {
     VStack(alignment: .leading, spacing: 9) {
       HStack(spacing: 8) {
@@ -199,7 +200,7 @@ import PMCore
         .font(.system(.body, design: .monospaced))
         .scrollContentBackground(.hidden)
         .padding(8)
-        .frame(minHeight: minHeight)
+        .frame(minHeight: minHeight, maxHeight: maxHeight ?? .infinity)
         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
         .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.quaternary) }
     }
@@ -307,8 +308,9 @@ import PMCore
         title: "基础文件内容",
         detail: "原始语言文件内容，中文 Unicode 转义会自动转换为可读文本。",
         text: $base,
-        minHeight: 190,
-        symbol: "doc.text"
+        minHeight: 180,
+        symbol: "doc.text",
+        maxHeight: 180
       )
       HStack {
         Button { extracted = I18nProperties.extractValues(from: base).joined(separator: "\n") } label: {
@@ -326,15 +328,17 @@ import PMCore
           detail: "仅包含配置值，顺序与基础文件一致。",
           text: $extracted,
           minHeight: 140,
-          symbol: "list.bullet.rectangle"
+          symbol: "list.bullet.rectangle",
+          maxHeight: 140
         )
       }
       editorCard(
         title: "翻译后的文本",
         detail: "将翻译结果粘贴到这里。请保持行数与基础文件一致。",
         text: $translated,
-        minHeight: 150,
-        symbol: "character.bubble"
+        minHeight: 160,
+        symbol: "character.bubble",
+        maxHeight: 160
       )
       HStack {
         Spacer()
@@ -357,8 +361,9 @@ import PMCore
           title: "合成结果",
           detail: "确认结果无误后保存为新的语言文件。",
           text: $assembled,
-          minHeight: 190,
-          symbol: "doc.badge.gearshape"
+          minHeight: 200,
+          symbol: "doc.badge.gearshape",
+          maxHeight: 200
         )
         HStack {
           Button { copy(assembled) } label: {
