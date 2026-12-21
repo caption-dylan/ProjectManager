@@ -1671,7 +1671,7 @@
         }
       }
     }
-    private var settingsForm: some View {
+    @ViewBuilder private var settingsForm: some View {
       if section == "i18n" {
         InternationalizationSettingsSection(store: m.store)
       } else {
