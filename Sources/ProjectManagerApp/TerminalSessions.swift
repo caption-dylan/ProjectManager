@@ -99,12 +99,27 @@
     let rootPath: String
   }
 
+  struct ProjectGitTab: Identifiable, Hashable {
+    let id: String
+    let repositoryID: Int64
+    let repositoryName: String
+    let directoryPath: String
+
+    init(repository: Repository, directory: URL) {
+      id = "git:\(repository.id)"
+      repositoryID = repository.id
+      repositoryName = repository.displayName
+      directoryPath = directory.path
+    }
+  }
+
   @MainActor struct TerminalPanel: View {
     @EnvironmentObject var m: AppModel
     @ObservedObject var tab: ProjectDetailSession
     let project: Project?
     @Binding var internationalizationTabs: [ProjectInternationalizationTab]
     @Binding var selectedWorkspaceTabID: String
+    @Binding var gitTabs: [ProjectGitTab]
     let projectID: Int64
     let store: ProjectStore?
     private var sessions: [ProjectTerminalSession] { tab.terminals }
@@ -119,6 +134,30 @@
               ForEach(sessions, id: \.self) { session in
                 TerminalChip(session: session, selected: selectedWorkspaceTabID == terminalTabID(session),
                   select: { show(session) }, close: { close(session) })
+              }
+              ForEach(gitTabs) { gitTab in
+                HStack(spacing: 3) {
+                  Button {
+                    selectedWorkspaceTabID = gitTab.id
+                  } label: {
+                    Label("Git · \(gitTab.repositoryName)", systemImage: "point.3.connected.trianglepath.dotted")
+                      .lineLimit(1)
+                  }
+                  .buttonStyle(.plain)
+                  Button {
+                    gitTabs.removeAll { $0.id == gitTab.id }
+                    if selectedWorkspaceTabID == gitTab.id {
+                      selectedWorkspaceTabID = active.map(terminalTabID) ?? "terminal-home"
+                    }
+                  } label: {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                  }
+                  .buttonStyle(.plain)
+                  .accessibilityLabel("关闭 \(gitTab.repositoryName) Git 标签")
+                }
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(selectedWorkspaceTabID == gitTab.id ? Color.accentColor.opacity(0.18) : .clear,
+                            in: RoundedRectangle(cornerRadius: 6))
               }
               ForEach(internationalizationTabs) { i18nTab in
                 HStack(spacing: 3) {
@@ -151,6 +190,10 @@
               Button("项目目录") { open(project, nil) }
               ForEach(project.repositories) { repository in
                 Menu(repository.displayName) {
+                  Button("Git 管理", systemImage: "point.3.connected.trianglepath.dotted") {
+                    openGit(project, repository)
+                  }
+                  .disabled(repository.status != "SUCCESS" || m.repositoryTools.gitExecutable == nil)
                   Button("打开 Shell") { open(project, repository) }
                   Button("测试 · test → 拉取 → Codex") { open(project, repository, mode: .test, codex: true) }
                     .disabled(repository.status != "SUCCESS")
@@ -163,7 +206,24 @@
           }
         }.padding(WorkspaceDesign.compact)
         if let failure { Text(failure).font(.callout).foregroundStyle(.orange) }
-        if let selectedI18nTab = internationalizationTabs.first(where: { $0.id == selectedWorkspaceTabID }) {
+        if let selectedGitTab = gitTabs.first(where: { $0.id == selectedWorkspaceTabID }),
+           let project,
+           let repository = project.repositories.first(where: { $0.id == selectedGitTab.repositoryID }),
+           let gitExecutable = m.repositoryTools.gitExecutable {
+          GitWorkspace(
+            projectName: project.name,
+            repository: repository,
+            directory: URL(fileURLWithPath: selectedGitTab.directoryPath, isDirectory: true),
+            gitExecutable: gitExecutable
+          )
+          .id(selectedGitTab.id)
+        } else if gitTabs.contains(where: { $0.id == selectedWorkspaceTabID }) {
+          WorkspaceEmptySection(
+            title: "Git 仓库不可用",
+            detail: "当前项目中已找不到对应仓库，或 Git 可执行文件不可用。",
+            symbol: "point.3.connected.trianglepath.dotted"
+          )
+        } else if let selectedI18nTab = internationalizationTabs.first(where: { $0.id == selectedWorkspaceTabID }) {
           if selectedI18nTab.rootPath.isEmpty {
             WorkspaceEmptySection(
               title: "未找到项目本地目录",
@@ -223,6 +283,22 @@
       if session === active { show(sessions.last) }
       else if selectedWorkspaceTabID == terminalTabID(session) { selectedWorkspaceTabID = active.map(terminalTabID) ?? "terminal-home" }
     }
+    private func openGit(_ project: Project, _ repository: Repository) {
+      do {
+        let directory = try CLILaunchPlan.directory(project: project, repository: repository)
+        let newTab = ProjectGitTab(repository: repository, directory: directory)
+        if let index = gitTabs.firstIndex(where: { $0.id == newTab.id }) {
+          gitTabs[index] = newTab
+        } else {
+          gitTabs.append(newTab)
+        }
+        selectedWorkspaceTabID = newTab.id
+        failure = nil
+      } catch {
+        failure = error.localizedDescription
+      }
+    }
+
     private func open(_ project: Project, _ repository: Repository?, mode: CLILaunchMode = .current, codex: Bool = false) {
       do {
         try tab.openTerminal(project: project, repository: repository, mode: mode, codex: codex,

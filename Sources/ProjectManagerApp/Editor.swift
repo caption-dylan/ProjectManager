@@ -1109,6 +1109,7 @@
     @State private var showResources = true
     @State private var selectedWorkspaceTabID = "terminal-home"
     @State private var internationalizationTabs: [ProjectInternationalizationTab] = []
+    @State private var gitTabs: [ProjectGitTab] = []
     @State private var resourceWidth: CGFloat = 320
     @State private var dragStartWidth: CGFloat?
     init(session: ProjectDetailSession, isActive: Bool, onClose: @escaping () -> Void) {
@@ -1182,6 +1183,7 @@
             project: p,
             internationalizationTabs: $internationalizationTabs,
             selectedWorkspaceTabID: $selectedWorkspaceTabID,
+            gitTabs: $gitTabs,
             projectID: projectID,
             store: m.store
           )
