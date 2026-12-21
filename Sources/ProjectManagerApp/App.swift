@@ -874,11 +874,13 @@
                       }.buttonStyle(.plain).accessibilityLabel("关闭 " + tab.title)
                     }
                     .contentShape(Rectangle())
-                    .contextMenu {
-                      Button("关闭标签页") { tabs.close(tab.projectID) }
-                      Button("关闭其它") { tabs.closeOthers(keeping: tab.projectID) }
-                        .disabled(tabs.items.count < 2)
-                      Button("关闭全部") { tabs.closeAll() }
+                    .background {
+                      TabRightClickMenuBridge(
+                        canCloseOthers: tabs.items.count > 1,
+                        onClose: { tabs.close(tab.projectID) },
+                        onCloseOthers: { tabs.closeOthers(keeping: tab.projectID) },
+                        onCloseAll: { tabs.closeAll() }
+                      )
                     }
                     .padding(.horizontal, 7).frame(width: tabWidth(tab), height: 28)
                       .background(tabs.selectedID == tab.projectID ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
@@ -895,6 +897,117 @@
         }
         .labelStyle(.titleAndIcon)
         .frame(width: barWidth)
+    }
+  }
+
+  /// AppKit right-click bridge for tabs hosted inside the unified NSToolbar.
+  /// SwiftUI contextMenu is unreliable in this principal toolbar item, so monitor
+  /// right-clicks within each tab's exact bounds and present a native NSMenu.
+  private struct TabRightClickMenuBridge: NSViewRepresentable {
+    let canCloseOthers: Bool
+    let onClose: () -> Void
+    let onCloseOthers: () -> Void
+    let onCloseAll: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+      Coordinator()
+    }
+
+    func makeNSView(context: Context) -> TabRightClickMonitorView {
+      let view = TabRightClickMonitorView()
+      view.onRightClick = { [weak coordinator = context.coordinator] event, sourceView in
+        coordinator?.showMenu(event: event, in: sourceView)
+      }
+      context.coordinator.update(
+        canCloseOthers: canCloseOthers,
+        onClose: onClose,
+        onCloseOthers: onCloseOthers,
+        onCloseAll: onCloseAll
+      )
+      view.coordinator = context.coordinator
+      return view
+    }
+
+    func updateNSView(_ view: TabRightClickMonitorView, context: Context) {
+      context.coordinator.update(
+        canCloseOthers: canCloseOthers,
+        onClose: onClose,
+        onCloseOthers: onCloseOthers,
+        onCloseAll: onCloseAll
+      )
+      view.coordinator = context.coordinator
+    }
+
+    static func dismantleNSView(_ view: TabRightClickMonitorView, coordinator: Coordinator) {
+      view.stopMonitoring()
+    }
+
+    @MainActor final class Coordinator: NSObject {
+      private var canCloseOthers = false
+      private var onClose: () -> Void = {}
+      private var onCloseOthers: () -> Void = {}
+      private var onCloseAll: () -> Void = {}
+
+      func update(canCloseOthers: Bool, onClose: @escaping () -> Void,
+                  onCloseOthers: @escaping () -> Void, onCloseAll: @escaping () -> Void) {
+        self.canCloseOthers = canCloseOthers
+        self.onClose = onClose
+        self.onCloseOthers = onCloseOthers
+        self.onCloseAll = onCloseAll
+      }
+
+      func showMenu(event: NSEvent, in view: NSView) {
+        let menu = NSMenu()
+        let close = NSMenuItem(title: "关闭标签页", action: #selector(closeTab), keyEquivalent: "")
+        close.target = self
+        menu.addItem(close)
+        let others = NSMenuItem(title: "关闭其它", action: #selector(closeOtherTabs), keyEquivalent: "")
+        others.target = self
+        others.isEnabled = canCloseOthers
+        menu.addItem(others)
+        menu.addItem(.separator())
+        let all = NSMenuItem(title: "关闭全部", action: #selector(closeAllTabs), keyEquivalent: "")
+        all.target = self
+        menu.addItem(all)
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+      }
+
+      @objc private func closeTab() { onClose() }
+      @objc private func closeOtherTabs() { onCloseOthers() }
+      @objc private func closeAllTabs() { onCloseAll() }
+    }
+  }
+
+  private final class TabRightClickMonitorView: NSView {
+    weak var coordinator: TabRightClickMenuBridge.Coordinator?
+    var onRightClick: ((NSEvent, NSView) -> Void)?
+    private var eventMonitor: Any?
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      startMonitoringIfNeeded()
+    }
+
+    func stopMonitoring() {
+      if let eventMonitor {
+        NSEvent.removeMonitor(eventMonitor)
+        self.eventMonitor = nil
+      }
+    }
+
+    private func startMonitoringIfNeeded() {
+      guard eventMonitor == nil, window != nil else { return }
+      eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
+        guard let self, let window = self.window, event.window === window else { return event }
+        let point = self.convert(event.locationInWindow, from: nil)
+        guard self.bounds.contains(point) else { return event }
+        self.onRightClick?(event, self)
+        return nil
+      }
+    }
+
+    deinit {
+      if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
     }
   }
 
