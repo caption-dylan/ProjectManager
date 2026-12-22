@@ -377,6 +377,7 @@
 
   @MainActor struct BuildControls: View {
     @EnvironmentObject var m: AppModel
+    @EnvironmentObject var runtime: BuildRuntimeState
     let projectID: Int64
     let onConfigure: () -> Void
     var onOpenInternationalization: ((DashboardBuildRow) -> Void)? = nil
@@ -1050,7 +1051,7 @@
             .background(buildColor(r?.status ?? "").opacity(0.08), in: RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius))
           WorkspaceCloseButton { dismiss() }
         }.fixedSize(horizontal: false, vertical: true)
-        if let message = m.buildActionErrors[recordID] {
+        if let message = runtime.buildActionErrors[recordID] {
           compactMessage(message)
         } else if let r, !r.error.isEmpty {
           compactMessage(r.error)
@@ -1060,7 +1061,7 @@
             Text("关联已有构建 #").font(.callout)
             TextField("构建编号", text: $manualNumber).workspaceLogField().frame(width: 100)
             WorkspaceIconButton(symbol: "link", title: "关联并恢复") { attachConfirm = true }
-              .disabled(selectedNumber == nil || m.processes[r.id] != nil || m.buildActions.contains(r.id))
+              .disabled(selectedNumber == nil || runtime.processes[r.id] != nil || runtime.buildActions.contains(r.id))
             WorkspaceIconButton(symbol: "arrow.up.right", title: "查看 Jenkins Job") {
               if let base = URL(string: r.serverURL) {
                 let job = r.jobName.components(separatedBy: "/").reduce(base) { $0.appendingPathComponent("job").appendingPathComponent($1) }
@@ -1095,11 +1096,11 @@
           if let r, r.active {
             let hasRemoteID = r.queueID != nil || r.number != nil
             WorkspaceIconButton(symbol: "stop.circle", title: "停止远程任务", role: .destructive) { m.stopRemote(r) }
-              .disabled(!hasRemoteID || m.buildActions.contains(r.id))
+              .disabled(!hasRemoteID || runtime.buildActions.contains(r.id))
             WorkspaceIconButton(symbol: "arrow.clockwise", title: "恢复监控") { m.resume(r) }
-              .disabled(!hasRemoteID || m.processes[r.id] != nil || m.buildActions.contains(r.id))
+              .disabled(!hasRemoteID || runtime.processes[r.id] != nil || runtime.buildActions.contains(r.id))
             WorkspaceIconButton(symbol: "lock.open", title: "解除本地锁定", role: .destructive) { confirm = true }
-              .disabled(m.buildActions.contains(r.id))
+              .disabled(runtime.buildActions.contains(r.id))
             if !hasRemoteID {
               Text("尚无远程标识，请先核实 Jenkins").font(.caption).foregroundStyle(.secondary)
             }
