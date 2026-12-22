@@ -321,13 +321,13 @@ public enum GitManager {
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &isDirectory),
           !isDirectory.boolValue else {
-      return "新增文件暂时无法读取：文件不存在或不是普通文件。\\n\\n文件：\\(path)"
+      return "新增文件暂时无法读取：文件不存在或不是普通文件。\n\n文件：\(path)"
     }
 
     let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
     let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
     if size == 0 {
-      return "diff --git a/\\(path) b/\\(path)\\nnew file mode 100644\\n新增空文件（0 bytes），没有文本行可展示。"
+      return "diff --git a/\(path) b/\(path)\nnew file mode 100644\n新增空文件（0 bytes），没有文本行可展示。"
     }
 
     let gitResult = try run(
@@ -342,7 +342,7 @@ public enum GitManager {
     // This also gives a useful result for files whose path contains unusual characters.
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/diff")
-    process.arguments = ["-u", "-L", "/dev/null", "-L", "b/\\(path)", "/dev/null", fileURL.path]
+    process.arguments = ["-u", "-L", "/dev/null", "-L", "b/\(path)", "/dev/null", fileURL.path]
     process.currentDirectoryURL = directory
     let outputPipe = Pipe()
     process.standardOutput = outputPipe
@@ -354,10 +354,10 @@ public enum GitManager {
     process.waitUntilExit()
     let fallback = String(decoding: data, as: UTF8.self)
     if !fallback.isEmpty {
-      return "diff --git a/\\(path) b/\\(path)\\nnew file mode 100644\\n" + fallback
+      return "diff --git a/\(path) b/\(path)\nnew file mode 100644\n" + fallback
     }
 
-    return "新增文件已识别，但 Git 和系统 Diff 均未能生成补丁。\\n\\n文件：\\(path)\\n大小：\\(size) bytes"
+    return "新增文件已识别，但 Git 和系统 Diff 均未能生成补丁。\n\n文件：\(path)\n大小：\(size) bytes"
   }
 
   public static func stage(directory: URL, executable: String, paths: [String]) async throws {

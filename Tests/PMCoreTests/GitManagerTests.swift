@@ -5,7 +5,7 @@ import XCTest
 final class GitManagerTests: XCTestCase {
   func testUntrackedFileDiffIncludesAddedLines() async throws {
     let root = FileManager.default.temporaryDirectory
-      .appendingPathComponent("ProjectManager-GitDiff-\\(UUID().uuidString)", isDirectory: true)
+      .appendingPathComponent("ProjectManager-GitDiff-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
 
@@ -18,7 +18,7 @@ final class GitManagerTests: XCTestCase {
     XCTAssertEqual(initProcess.terminationStatus, 0)
 
     let file = root.appendingPathComponent("New File.txt")
-    try "first line\\nsecond line\\n".write(to: file, atomically: true, encoding: .utf8)
+    try "first line\nsecond line\n".write(to: file, atomically: true, encoding: .utf8)
 
     let patch = try await GitManager.diff(
       directory: root, executable: git.path, path: "New File.txt", staged: false
@@ -31,7 +31,7 @@ final class GitManagerTests: XCTestCase {
 
   func testUntrackedEmptyFileHasExplicitDiffState() async throws {
     let root = FileManager.default.temporaryDirectory
-      .appendingPathComponent("ProjectManager-GitDiff-Empty-\\(UUID().uuidString)", isDirectory: true)
+      .appendingPathComponent("ProjectManager-GitDiff-Empty-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
 
