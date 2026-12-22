@@ -9,23 +9,79 @@ private struct GitRemoteBranchGroup: Identifiable {
   var id: String { remote }
 }
 
+@MainActor final class GitWorkspaceModel: ObservableObject {
+  @Published var snapshot: GitRepositorySnapshot?
+  @Published var selectedPath: String?
+  @Published var selectedDiffIsStaged = false
+  @Published var selectedDiffRowIDs: Set<Int> = []
+  @Published var diff = ""
+  @Published var diffRowsCache: [GitDiffRow] = []
+  @Published var isLoadingDiff = false
+  @Published var isBusy = false
+  @Published var busyTitle = ""
+  @Published var errorMessage: String?
+  var refreshRequestID = 0
+  var diffRequestID = 0
+  var selectionRevision = 0
+  var metadataInvalidated = true
+  var isClosed = false
+
+  func invalidateMetadata() { metadataInvalidated = true }
+  func close() {
+    isClosed = true
+    refreshRequestID += 1
+    diffRequestID += 1
+  }
+}
+
 @MainActor struct GitWorkspace: View {
   let projectName: String
   let repository: Repository
   let directory: URL
   let gitExecutable: String
 
-  @State private var snapshot: GitRepositorySnapshot?
-  @State private var selectedPath: String?
-  @State private var selectedDiffIsStaged = false
-  @State private var selectedDiffRowIDs: Set<Int> = []
-  @State private var diff = ""
-  @State private var diffRowsCache: [GitDiffRow] = []
-  @State private var isLoadingDiff = false
+  @ObservedObject var model: GitWorkspaceModel
+  private var snapshot: GitRepositorySnapshot? {
+    get { model.snapshot }
+    set { model.snapshot = newValue }
+  }
+  private var selectedPath: String? {
+    get { model.selectedPath }
+    set { model.selectedPath = newValue }
+  }
+  private var selectedDiffIsStaged: Bool {
+    get { model.selectedDiffIsStaged }
+    set { model.selectedDiffIsStaged = newValue }
+  }
+  private var selectedDiffRowIDs: Set<Int> {
+    get { model.selectedDiffRowIDs }
+    set { model.selectedDiffRowIDs = newValue }
+  }
+  private var diff: String {
+    get { model.diff }
+    set { model.diff = newValue }
+  }
+  private var diffRowsCache: [GitDiffRow] {
+    get { model.diffRowsCache }
+    set { model.diffRowsCache = newValue }
+  }
+  private var isLoadingDiff: Bool {
+    get { model.isLoadingDiff }
+    set { model.isLoadingDiff = newValue }
+  }
   @State private var commitMessage = ""
-  @State private var isBusy = false
-  @State private var busyTitle = ""
-  @State private var errorMessage: String?
+  private var isBusy: Bool {
+    get { model.isBusy }
+    set { model.isBusy = newValue }
+  }
+  private var busyTitle: String {
+    get { model.busyTitle }
+    set { model.busyTitle = newValue }
+  }
+  private var errorMessage: String? {
+    get { model.errorMessage }
+    set { model.errorMessage = newValue }
+  }
   @State private var showCreateBranch = false
   @State private var newBranchName = ""
   @State private var selectedCommitHash: String?
