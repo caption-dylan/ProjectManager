@@ -1540,7 +1540,11 @@ private struct GitReferenceTreeNode: Identifiable {
         decoration == branch || decoration.hasSuffix("-> \(branch)")
       }
     }
-    return graphColor(matchingRow?.laneColor ?? 0)
+    guard let prefix = matchingRow?.commit.graphLines.first,
+          let nodeColumn = prefix.firstIndex(of: "*") else {
+      return graphColor(matchingRow?.laneColor ?? 0)
+    }
+    return graphColor(prefix.distance(from: prefix.startIndex, to: nodeColumn) / 2)
   }
 
   private func graphColor(_ laneColor: Int) -> Color {
