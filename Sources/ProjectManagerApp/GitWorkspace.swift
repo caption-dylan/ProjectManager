@@ -771,7 +771,10 @@ private struct GitReferenceTreeNode: Identifiable {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .onAppear {
-      if !model.historyHasLoaded && model.historySelectedRef == nil {
+      // History opens in the all-branches scope by default, matching SourceTree.
+      if !model.historyHasLoaded {
+        model.historyShowsAllBranches = true
+        model.historySelectedRef = nil
         loadHistory(ref: nil)
       }
     }
@@ -1462,9 +1465,11 @@ private struct GitReferenceTreeNode: Identifiable {
                              with: .color(Color.accentColor), lineWidth: 1.8)
             }
           case "|":
+            // A vertical lane in Git's graph prefix spans the entire commit row.
+            // Drawing only the upper half creates visible gaps between adjacent rows.
             var path = Path()
             path.move(to: CGPoint(x: pointX, y: 0))
-            path.addLine(to: CGPoint(x: pointX, y: centerY))
+            path.addLine(to: CGPoint(x: pointX, y: size.height))
             context.stroke(path, with: .color(graphColor(column / 2)),
                            style: StrokeStyle(lineWidth: 2, lineCap: .round))
           case "/":
