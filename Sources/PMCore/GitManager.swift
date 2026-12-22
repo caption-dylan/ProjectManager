@@ -167,7 +167,7 @@ public enum GitManager {
     try await Task.detached(priority: .utility) {
       let output = try run(
         directory, executable,
-        ["status", "--porcelain=v1", "-z", "--untracked-files=all"]
+        ["-c", "core.untrackedCache=true", "status", "--porcelain=v1", "-z", "--untracked-files=all"]
       ).output
       return parseStatusOutput(output)
     }.value
