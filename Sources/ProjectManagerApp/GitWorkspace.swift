@@ -1212,7 +1212,7 @@ private struct GitReferenceTreeNode: Identifiable {
     let remainder = commits.count > 10 ? "\n…以及另外 \(commits.count - 10) 个提交" : ""
     let autoCommitOption = NSButton(checkboxWithTitle: "遴选成功后自动创建提交", target: nil, action: nil)
     autoCommitOption.state = .on
-    let includeCommitIDOption = NSButton(checkboxWithTitle: "在提交说明中附加原始 Commit SHA", target: nil, action: nil)
+    let includeCommitIDOption = NSButton(checkboxWithTitle: "自动提交时，在提交说明中附加原始 Commit SHA", target: nil, action: nil)
     includeCommitIDOption.state = .off
 
     let accessory = NSStackView()
