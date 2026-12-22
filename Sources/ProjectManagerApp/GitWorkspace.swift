@@ -1459,7 +1459,7 @@ private struct GitReferenceTreeNode: Identifiable {
           case "|":
             var path = Path()
             path.move(to: CGPoint(x: pointX, y: 0))
-            path.addLine(to: CGPoint(x: pointX, y: size.height))
+            path.addLine(to: CGPoint(x: pointX, y: centerY))
             context.stroke(path, with: .color(graphColor(column / 2)),
                            style: StrokeStyle(lineWidth: 2, lineCap: .round))
           case "/":
