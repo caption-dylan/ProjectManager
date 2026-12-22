@@ -1997,6 +1997,7 @@ private struct GitRemoteBranchGroup: Identifiable {
         if stillPresent {
           loadDiff()
         } else {
+          model.diffRequestID += 1
           diff = "此文件在当前暂存状态下已没有差异。请在左侧选择另一个状态或文件。"
           diffRowsCache = []
           isLoadingDiff = false
