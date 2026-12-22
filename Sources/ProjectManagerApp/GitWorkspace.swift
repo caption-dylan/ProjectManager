@@ -1039,15 +1039,11 @@ private struct GitReferenceTreeNode: Identifiable {
             .font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary).frame(width: 10)
           Label(title, systemImage: symbol)
             .font(.caption.weight(.semibold))
-            .foregroundStyle(title == "工作副本" && model.showingWorkingCopy ? Color.accentColor : Color.secondary)
+            .foregroundStyle(Color.secondary)
           Spacer(minLength: 0)
-          if title == "工作副本" && model.showingWorkingCopy {
-            Circle().fill(Color.accentColor).frame(width: 5, height: 5)
-          }
         }
         .padding(.horizontal, 7).padding(.vertical, 4)
-        .background(title == "工作副本" && model.showingWorkingCopy ? Color.accentColor.opacity(0.09) : .clear,
-                    in: RoundedRectangle(cornerRadius: 5))
+        .background(.clear, in: RoundedRectangle(cornerRadius: 5))
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
