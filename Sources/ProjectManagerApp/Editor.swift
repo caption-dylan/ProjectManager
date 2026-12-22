@@ -1268,9 +1268,11 @@
               let trailing = pendingTrailingRootView,
               let leadingHost, let trailingHost else { return }
         guard contentRevision != revision else { return }
+        let diagnosticsStartedAt = DispatchTime.now().uptimeNanoseconds
         leadingHost.rootView = leading
         trailingHost.rootView = trailing
         contentRevision = revision
+        PerformanceDiagnostics.shared.recordDuration("split_host_root_update", startedAt: diagnosticsStartedAt, fields: ["revision_changed": true])
       }
 
       func splitView(_ splitView: NSSplitView,
