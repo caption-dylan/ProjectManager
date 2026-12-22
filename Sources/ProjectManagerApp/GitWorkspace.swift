@@ -738,7 +738,11 @@ private struct GitReferenceTreeNode: Identifiable {
       ScrollView {
         LazyVStack(spacing: 0) {
           ForEach(Array(model.filteredCommitGraphRows.enumerated()), id: \.element.commit.hash) { index, row in
-            commitGraphItem(row)
+            commitGraphItem(
+              row,
+              isFirstRow: index == 0,
+              isLastRow: index == model.filteredCommitGraphRows.count - 1 && !model.historyCanLoadMore
+            )
               .onAppear {
                 guard model.historySearchText.isEmpty,
                       index >= max(0, model.filteredCommitGraphRows.count - 25) else { return }
@@ -1122,13 +1126,17 @@ private struct GitReferenceTreeNode: Identifiable {
     .onTapGesture(count: 2) { doubleClick?() }
   }
 
-  private func commitGraphItem(_ row: GitCommitGraphRow) -> some View {
+  private func commitGraphItem(
+    _ row: GitCommitGraphRow,
+    isFirstRow: Bool = false,
+    isLastRow: Bool = false
+  ) -> some View {
     let commit = row.commit
     return Button {
       selectCommit(row)
     } label: {
       HStack(spacing: 8) {
-        commitGraph(row)
+        commitGraph(row, isFirstRow: isFirstRow, isLastRow: isLastRow)
           .frame(width: commitGraphColumnWidth, height: 40, alignment: .leading)
         HStack(spacing: 6) {
           Text(commit.message)
@@ -1432,7 +1440,11 @@ private struct GitReferenceTreeNode: Identifiable {
     }
   }
 
-  private func commitGraph(_ row: GitCommitGraphRow) -> some View {
+  private func commitGraph(
+    _ row: GitCommitGraphRow,
+    isFirstRow: Bool = false,
+    isLastRow: Bool = false
+  ) -> some View {
     let isSelected = model.selectedCommitHash == row.commit.hash ||
       model.selectedCommitHashes.contains(row.commit.hash)
     return Canvas { context, size in
@@ -1450,10 +1462,12 @@ private struct GitReferenceTreeNode: Identifiable {
           let pointX = x(column)
           switch glyph {
           case "*":
-            var incoming = Path()
-            incoming.move(to: CGPoint(x: pointX, y: 0))
-            incoming.addLine(to: CGPoint(x: pointX, y: centerY))
-            context.stroke(incoming, with: .color(graphColor(column / 2)), lineWidth: 2)
+            if !isFirstRow {
+              var incoming = Path()
+              incoming.move(to: CGPoint(x: pointX, y: 0))
+              incoming.addLine(to: CGPoint(x: pointX, y: centerY))
+              context.stroke(incoming, with: .color(graphColor(column / 2)), lineWidth: 2)
+            }
             let radius: CGFloat = 4.2
             let node = CGRect(x: pointX - radius, y: centerY - radius,
                               width: radius * 2, height: radius * 2)
@@ -1468,18 +1482,18 @@ private struct GitReferenceTreeNode: Identifiable {
             // A vertical lane in Git's graph prefix spans the entire commit row.
             // Drawing only the upper half creates visible gaps between adjacent rows.
             var path = Path()
-            path.move(to: CGPoint(x: pointX, y: 0))
-            path.addLine(to: CGPoint(x: pointX, y: size.height))
+            path.move(to: CGPoint(x: pointX, y: isFirstRow ? centerY : 0))
+            path.addLine(to: CGPoint(x: pointX, y: isLastRow ? centerY : size.height))
             context.stroke(path, with: .color(graphColor(column / 2)),
                            style: StrokeStyle(lineWidth: 2, lineCap: .round))
           case "/":
             var path = Path()
-            path.move(to: CGPoint(x: pointX + 6, y: 0))
+            path.move(to: CGPoint(x: pointX + 6, y: isFirstRow ? centerY : 0))
             path.addLine(to: CGPoint(x: pointX - 6, y: centerY))
             context.stroke(path, with: .color(graphColor(column / 2)), lineWidth: 2)
           case "\\":
             var path = Path()
-            path.move(to: CGPoint(x: pointX - 6, y: 0))
+            path.move(to: CGPoint(x: pointX - 6, y: isFirstRow ? centerY : 0))
             path.addLine(to: CGPoint(x: pointX + 6, y: centerY))
             context.stroke(path, with: .color(graphColor(column / 2)), lineWidth: 2)
           default:
@@ -1488,7 +1502,7 @@ private struct GitReferenceTreeNode: Identifiable {
         }
 
         let connectorLines = Array(graphLines.dropFirst())
-        if connectorLines.isEmpty,
+        if !isLastRow, connectorLines.isEmpty,
            let nodeColumn = firstLine.firstIndex(of: "*") {
           let pointX = x(nodeColumn)
           var outgoing = Path()
@@ -1496,7 +1510,7 @@ private struct GitReferenceTreeNode: Identifiable {
           outgoing.addLine(to: CGPoint(x: pointX, y: size.height))
           context.stroke(outgoing, with: .color(graphColor(nodeColumn / 2)), lineWidth: 2)
         }
-        if !connectorLines.isEmpty {
+        if !connectorLines.isEmpty && !isLastRow {
           let step = (size.height - centerY) / CGFloat(connectorLines.count)
           for (lineIndex, line) in connectorLines.enumerated() {
             let y1 = centerY + CGFloat(lineIndex) * step
