@@ -577,6 +577,7 @@
     let projectID: Int64
     let route: BuildLogRoute
     @EnvironmentObject var m: AppModel
+    @EnvironmentObject var runtime: BuildRuntimeState
     @EnvironmentObject var history: BuildHistoryState
     @Environment(\.dismiss) var dismiss
     @State private var resolvedID: Int64?
@@ -595,8 +596,8 @@
               Spacer()
               WorkspaceCloseButton { dismiss() }
             }
-            let launching = route.bindingID.map { m.launching.contains($0) } ?? false
-            let message = route.bindingID.flatMap { m.buildLaunchErrors[$0] }
+            let launching = route.bindingID.map { runtime.launching.contains($0) } ?? false
+            let message = route.bindingID.flatMap { runtime.buildLaunchErrors[$0] }
             if launching { ProgressView("正在创建本地构建记录…").controlSize(.small) }
             else { Text(message ?? "尚未找到构建记录，请刷新后核实。") .foregroundStyle(.orange).textSelection(.enabled) }
             if !refreshError.isEmpty { Text(refreshError).foregroundStyle(.orange).textSelection(.enabled) }
