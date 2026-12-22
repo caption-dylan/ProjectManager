@@ -99,6 +99,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   let isActive: Bool
 
   @ObservedObject var model: GitWorkspaceModel
+  @State private var workingCopyDragStartWidth: CGFloat?
   private var snapshot: GitRepositorySnapshot? {
     get { model.snapshot }
     set { model.snapshot = newValue }
@@ -1454,7 +1455,16 @@ private struct GitRemoteBranchGroup: Identifiable {
                         try await GitManager.stage(directory: directory, executable: gitExecutable, paths: [change.path])
                       }
                     }
-                    Button("丢弃更改…", systemImage: "trash", role: .destructive) {
+                    Button(model.selectedDiscardPaths.contains(change.path) ? "取消批量丢弃选择" : "加入批量丢弃选择",
+                           systemImage: "checkmark.circle") {
+                      if model.selectedDiscardPaths.contains(change.path) {
+                        model.selectedDiscardPaths.remove(change.path)
+                      } else {
+                        model.selectedDiscardPaths.insert(change.path)
+                      }
+                    }
+                    .disabled(model.isBusy || change.isConflict)
+                    Button("丢弃此文件…", systemImage: "trash", role: .destructive) {
                       model.pendingDiscardChange = change
                     }
                     .disabled(model.isBusy || change.isConflict)
