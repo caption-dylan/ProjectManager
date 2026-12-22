@@ -1242,6 +1242,7 @@
 
   @MainActor struct Dashboard: View {
     @EnvironmentObject var m: AppModel
+    @EnvironmentObject private var buildLaunch: BuildLaunchState
     @Environment(\.workspaceSize) private var workspaceSize
     @State private var appliedQuery = ""
     // Keep the cached dashboard hosting root stable across tab selection updates.
@@ -1305,13 +1306,15 @@
         layoutWidth: workspaceSize.width,
         availability: m.directoryAvailability, tools: m.repositoryTools,
         bindingsRevision: m.bindingsRevision, buildRevision: m.buildRevision,
-        launchState: m.buildLaunch, exportEnabled: m.store != nil,
+        launching: buildLaunch.launching, failed: buildLaunch.failedLaunchIDs,
+        exportEnabled: m.store != nil,
         onOpenDetailPopup: { project in
           m.recordSearchSelection(project.id)
           detailPopup = ProjectDetailSession(project)
         },
         onConfigure: { m.recordSearchSelection($0.id); configuringProject = $0 }, onRemove: { remove = $0 },
         onOpenLog: { projectID, route in buildLog = DashboardLogSession(projectID: projectID, route: route) })
+        .equatable()
     }
     private var dashboardHome: some View {
       let filtered = m.filteredProjects(appliedQuery)
@@ -1468,7 +1471,7 @@
 
   /// A stable, equatable grid boundary. Presenting a sheet, typing in a form,
   /// changing settings unrelated to the grid, or logging must not rebuild it.
-  @MainActor private struct DashboardGrid: View {
+  @MainActor private struct DashboardGrid: View, Equatable {
     let m: AppModel
     let projects: [Project]
     let mode: ProjectGridMode
@@ -1477,12 +1480,21 @@
     let tools: RepositoryToolAvailability
     let bindingsRevision: Int
     let buildRevision: Int
-    @ObservedObject var launchState: BuildLaunchState
+    let launching: Set<Int64>
+    let failed: Set<Int64>
     let exportEnabled: Bool
     let onOpenDetailPopup: (Project) -> Void
     let onConfigure: (Project) -> Void
     let onRemove: (Project) -> Void
     let onOpenLog: (Int64, BuildLogRoute) -> Void
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+      lhs.m === rhs.m && lhs.projects == rhs.projects && lhs.mode == rhs.mode
+        && lhs.layoutWidth == rhs.layoutWidth
+        && lhs.availability == rhs.availability && lhs.tools == rhs.tools
+        && lhs.bindingsRevision == rhs.bindingsRevision && lhs.buildRevision == rhs.buildRevision
+        && lhs.launching == rhs.launching && lhs.failed == rhs.failed
+        && lhs.exportEnabled == rhs.exportEnabled
+    }
     var body: some View {
       // Reuse the window's measured width instead of nesting another GeometryReader.
       let spacing = CGFloat(ProjectGridMode.spacing)
