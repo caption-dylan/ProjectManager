@@ -1203,7 +1203,7 @@ private struct GitReferenceTreeNode: Identifiable {
   private func selectCommit(_ row: GitCommitGraphRow) {
     let commit = row.commit
     let modifiers = NSEvent.modifierFlags
-    let visibleHashes = model.filteredCommitGraphRows.map(\\.commit.hash)
+    let visibleHashes = model.filteredCommitGraphRows.map(\.commit.hash)
     if modifiers.contains(.shift),
        let anchor = model.commitSelectionAnchorHash,
        let anchorIndex = visibleHashes.firstIndex(of: anchor),
@@ -1233,15 +1233,15 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func exportCommitPatches(for contextCommit: GitCommit) {
     let selected = model.selectedCommitHashes.contains(contextCommit.hash)
-      ? model.historyCommits.filter { model.selectedCommitHashes.contains($0.hash) }.reversed().map(\\.hash)
+      ? model.historyCommits.filter { model.selectedCommitHashes.contains($0.hash) }.reversed().map(\.hash)
       : [contextCommit.hash]
     guard !selected.isEmpty else { return }
     let panel = NSSavePanel()
-    panel.title = selected.count > 1 ? "导出 \\(selected.count) 个提交的补丁" : "导出提交补丁"
-    panel.nameFieldStringValue = selected.count == 1 ? "\\(contextCommit.shortHash).patch" : "selected-commits.patch"
-    panel.allowedContentTypes = [.init(filenameExtension: "patch")!]
+    panel.title = selected.count > 1 ? "导出 \(selected.count) 个提交的补丁" : "导出提交补丁"
+    panel.nameFieldStringValue = selected.count == 1 ? "\(contextCommit.shortHash).patch" : "selected-commits.patch"
+    panel.allowedFileTypes = ["patch"]
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    run("导出 \\(selected.count) 个提交的补丁") {
+    run("导出 \(selected.count) 个提交的补丁") {
       let patch = try await GitManager.commitPatches(
         directory: directory, executable: gitExecutable, commits: selected
       )
