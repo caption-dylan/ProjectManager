@@ -1473,14 +1473,14 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private var commitGraphColumnWidth: CGFloat {
-    let laneCount = model.filteredCommitGraphRows.map(\\.laneCount).max() ?? 5
+    let laneCount = model.filteredCommitGraphRows.map(\.laneCount).max() ?? 5
     return max(92, CGFloat(laneCount) * 16 + 16)
   }
 
   private func branchGraphColor(_ branch: String) -> Color {
     let matchingRow = model.filteredCommitGraphRows.first { row in
       row.commit.decorations.contains { decoration in
-        decoration == branch || decoration.hasSuffix("-> \\(branch)")
+        decoration == branch || decoration.hasSuffix("-> \(branch)")
       }
     }
     return graphColor(matchingRow?.laneColor ?? 0)
