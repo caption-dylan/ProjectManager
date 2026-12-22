@@ -397,7 +397,7 @@ private struct GitRemoteBranchGroup: Identifiable {
       guard active, !model.isClosed else { return }
       if model.snapshot == nil { refresh(forceFull: true) } else { refresh() }
     }
-    .onChange(of: model.historySearchText) { _ in rebuildCommitGraphCache() }
+    .onChange(of: model.historySearchText) { _, _ in rebuildCommitGraphCache() }
     .alert("Git 操作失败", isPresented: Binding(
       get: { model.errorMessage != nil },
       set: { if !$0 { model.errorMessage = nil } }
@@ -675,7 +675,7 @@ private struct GitRemoteBranchGroup: Identifiable {
         Divider().frame(height: 22)
         Toggle("远程分支", isOn: $model.historyShowRemoteBranches)
           .toggleStyle(.checkbox).font(.caption)
-          .onChange(of: model.historyShowRemoteBranches) { _ in
+          .onChange(of: model.historyShowRemoteBranches) { _, _ in
             loadHistory(ref: model.historySelectedRef)
           }
       }
@@ -737,140 +737,199 @@ private struct GitRemoteBranchGroup: Identifiable {
 
   private func referenceSidebar(_ value: GitRepositorySnapshot) -> some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack {
-        Label("仓库", systemImage: "externaldrive")
-          .font(.headline)
-        Spacer()
-        Text("\(value.changeCount) 变更")
-          .font(.caption2).foregroundStyle(.secondary)
-      }
-      .padding(WorkspaceDesign.row)
+      referenceSidebarHeader(value)
       ScrollView {
-        VStack(alignment: .leading, spacing: 12) {
-          referenceSection("工作副本", symbol: "tray.full") {
-            referenceItem("文件状态", symbol: "doc.text.magnifyingglass",
-                          detail: value.changeCount == 0 ? nil : "\(value.changeCount)",
-                          selected: model.showingWorkingCopy) {
-              model.showingWorkingCopy = true
-            }
-          }
-          referenceSection("本地分支", symbol: "arrow.triangle.branch") {
-            referenceItem("所有分支", symbol: "point.3.connected.trianglepath.dotted",
-                          detail: nil, selected: !model.showingWorkingCopy && model.historySelectedRef == nil) {
-              model.showingWorkingCopy = false
-              loadHistory(ref: nil)
-            }
-            ForEach(value.branches, id: \.self) { branch in
-              referenceItem(branch, symbol: branch == value.branch ? "checkmark.circle.fill" : "arrow.branch",
-                            detail: branch == value.branch ? "当前" : nil,
-                            selected: model.historySelectedRef == "refs/heads/\(branch)" || (model.historySelectedRef == nil && branch == value.branch),
-                            treeDepth: branch.split(separator: "/").count > 1 ? branch.split(separator: "/").count - 1 : 0) {
-                model.showingWorkingCopy = false
-                loadHistory(ref: "refs/heads/\(branch)")
-              } doubleClick: {
-                run("切换分支 \(branch)") {
-                  try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
-                }
-              }
-              .contextMenu {
-                Button("切换到此分支", systemImage: "arrow.triangle.branch") {
-                  run("切换分支") {
-                    try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
-                  }
-                }
-                .disabled(model.isBusy || branch == value.branch || model.rebaseInProgress || model.cherryPickInProgress)
-                Button("合并到当前分支", systemImage: "arrow.triangle.merge") {
-                  run("合并分支 \(branch)") {
-                    try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
-                  }
-                }
-                .disabled(model.isBusy || branch == value.branch || model.rebaseInProgress || model.cherryPickInProgress)
-                Divider()
-                Button("复制分支名称", systemImage: "doc.on.doc") { copyToPasteboard(branch) }
-                if branch != value.branch {
-                  Divider()
-                  Button("删除本地分支…", systemImage: "trash", role: .destructive) {
-                    model.pendingDeleteBranch = branch
-                  }
-                  .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-                }
-              }
-            }
-          }
-          ForEach(remoteBranchGroups) { group in
-            referenceSection(group.remote, symbol: "network") {
-              ForEach(group.branches, id: \.self) { branch in
-                referenceItem(
-                  branch.replacingOccurrences(of: "\(group.remote)/", with: ""),
-                  symbol: "arrow.branch", detail: nil,
-                  selected: model.historySelectedRef == "refs/remotes/\(branch)",
-                  treeDepth: 1
-                ) {
-                  model.showingWorkingCopy = false
-                  loadHistory(ref: "refs/remotes/\(branch)")
-                } doubleClick: {
-                  run("检出远程分支 \(branch)") {
-                    try await GitManager.checkoutRemoteBranch(
-                      directory: directory, executable: gitExecutable, remoteBranch: branch
-                    )
-                  }
-                }
-                .contextMenu {
-                  Button("检出远程分支", systemImage: "arrow.down.to.branch") {
-                    run("检出远程分支") {
-                      try await GitManager.checkoutRemoteBranch(
-                        directory: directory, executable: gitExecutable, remoteBranch: branch
-                      )
-                    }
-                  }
-                  .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-                  Button("合并到当前分支", systemImage: "arrow.triangle.merge") {
-                    run("合并分支 \(branch)") {
-                      try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
-                    }
-                  }
-                  .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-                  Divider()
-                  Button("复制远程分支名称", systemImage: "doc.on.doc") { copyToPasteboard(branch) }
-                }
-              }
-            }
-          }
-          referenceSection("标签", symbol: "tag") {
-            if value.tags.isEmpty {
-              Text("暂无标签").font(.caption).foregroundStyle(.tertiary).padding(.leading, 26)
-            } else {
-              ForEach(value.tags, id: \.self) { tag in
-                referenceItem(tag, symbol: "tag", detail: nil,
-                              selected: model.historySelectedRef == "refs/tags/\(tag)",
-                              treeDepth: 1) {
-                model.showingWorkingCopy = false
-                loadHistory(ref: "refs/tags/\(tag)")
-              }
-                .contextMenu {
-                  Button("检出此标签（分离 HEAD）", systemImage: "tag") {
-                    run("检出标签") {
-                      try await GitManager.checkoutTag(directory: directory, executable: gitExecutable, tag: tag)
-                    }
-                  }
-                  .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-                  Button("复制标签名称", systemImage: "doc.on.doc") { copyToPasteboard(tag) }
-                }
-              }
-            }
-          }
-          referenceSection("储藏", symbol: "archivebox") {
-            referenceItem("Stash 管理", symbol: "tray.full", detail: nil, selected: false) {
-              loadStashes()
-              model.showStashPanel = true
-            }
-          }
-        }
-        .padding(.horizontal, 8)
-        .padding(.bottom, WorkspaceDesign.page)
+        referenceSidebarSections(value)
       }
     }
     .background(Color(nsColor: .controlBackgroundColor).opacity(0.35))
+  }
+
+  private func referenceSidebarHeader(_ value: GitRepositorySnapshot) -> some View {
+    HStack {
+      Label("仓库", systemImage: "externaldrive")
+        .font(.headline)
+      Spacer()
+      Text("\(value.changeCount) 变更")
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+    }
+    .padding(WorkspaceDesign.row)
+  }
+
+  private func referenceSidebarSections(_ value: GitRepositorySnapshot) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      workingCopyReferenceSection(value)
+      localBranchReferenceSection(value)
+      remoteBranchReferenceSections
+      tagReferenceSection(value)
+      stashReferenceSection
+    }
+    .padding(.horizontal, 8)
+    .padding(.bottom, WorkspaceDesign.page)
+  }
+
+  private func workingCopyReferenceSection(_ value: GitRepositorySnapshot) -> some View {
+    referenceSection("工作副本", symbol: "tray.full") {
+      referenceItem(
+        "文件状态",
+        symbol: "doc.text.magnifyingglass",
+        detail: value.changeCount == 0 ? nil : "\(value.changeCount)",
+        selected: model.showingWorkingCopy
+      ) {
+        model.showingWorkingCopy = true
+      }
+    }
+  }
+
+  private func localBranchReferenceSection(_ value: GitRepositorySnapshot) -> some View {
+    referenceSection("本地分支", symbol: "arrow.triangle.branch") {
+      referenceItem(
+        "所有分支",
+        symbol: "point.3.connected.trianglepath.dotted",
+        detail: nil,
+        selected: !model.showingWorkingCopy && model.historySelectedRef == nil
+      ) {
+        model.showingWorkingCopy = false
+        loadHistory(ref: nil)
+      }
+      ForEach(value.branches, id: \.self) { branch in
+        localBranchReferenceItem(branch, snapshot: value)
+      }
+    }
+  }
+
+  private func localBranchReferenceItem(_ branch: String, snapshot value: GitRepositorySnapshot) -> some View {
+    referenceItem(
+      branch,
+      symbol: branch == value.branch ? "checkmark.circle.fill" : "arrow.branch",
+      detail: branch == value.branch ? "当前" : nil,
+      selected: model.historySelectedRef == "refs/heads/\(branch)" || (model.historySelectedRef == nil && branch == value.branch),
+      treeDepth: max(0, branch.split(separator: "/").count - 1)
+    ) {
+      model.showingWorkingCopy = false
+      loadHistory(ref: "refs/heads/\(branch)")
+    } doubleClick: {
+      run("切换分支 \(branch)") {
+        try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
+      }
+    }
+    .contextMenu {
+      Button("切换到此分支", systemImage: "arrow.triangle.branch") {
+        run("切换分支") {
+          try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
+        }
+      }
+      .disabled(model.isBusy || branch == value.branch || model.rebaseInProgress || model.cherryPickInProgress)
+      Button("合并到当前分支", systemImage: "arrow.triangle.merge") {
+        run("合并分支 \(branch)") {
+          try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
+        }
+      }
+      .disabled(model.isBusy || branch == value.branch || model.rebaseInProgress || model.cherryPickInProgress)
+      Divider()
+      Button("复制分支名称", systemImage: "doc.on.doc") { copyToPasteboard(branch) }
+      if branch != value.branch {
+        Divider()
+        Button("删除本地分支…", systemImage: "trash", role: .destructive) {
+          model.pendingDeleteBranch = branch
+        }
+        .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
+      }
+    }
+  }
+
+  private var remoteBranchReferenceSections: some View {
+    ForEach(remoteBranchGroups) { group in
+      referenceSection(group.remote, symbol: "network") {
+        ForEach(group.branches, id: \.self) { branch in
+          remoteBranchReferenceItem(branch, remote: group.remote)
+        }
+      }
+    }
+  }
+
+  private func remoteBranchReferenceItem(_ branch: String, remote: String) -> some View {
+    referenceItem(
+      branch.replacingOccurrences(of: "\(remote)/", with: ""),
+      symbol: "arrow.branch",
+      detail: nil,
+      selected: model.historySelectedRef == "refs/remotes/\(branch)",
+      treeDepth: 1
+    ) {
+      model.showingWorkingCopy = false
+      loadHistory(ref: "refs/remotes/\(branch)")
+    } doubleClick: {
+      run("检出远程分支 \(branch)") {
+        try await GitManager.checkoutRemoteBranch(
+          directory: directory, executable: gitExecutable, remoteBranch: branch
+        )
+      }
+    }
+    .contextMenu {
+      Button("检出远程分支", systemImage: "arrow.down.to.branch") {
+        run("检出远程分支") {
+          try await GitManager.checkoutRemoteBranch(
+            directory: directory, executable: gitExecutable, remoteBranch: branch
+          )
+        }
+      }
+      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
+      Button("合并到当前分支", systemImage: "arrow.triangle.merge") {
+        run("合并分支 \(branch)") {
+          try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
+        }
+      }
+      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
+      Divider()
+      Button("复制远程分支名称", systemImage: "doc.on.doc") { copyToPasteboard(branch) }
+    }
+  }
+
+  private func tagReferenceSection(_ value: GitRepositorySnapshot) -> some View {
+    referenceSection("标签", symbol: "tag") {
+      if value.tags.isEmpty {
+        Text("暂无标签")
+          .font(.caption)
+          .foregroundStyle(.tertiary)
+          .padding(.leading, 26)
+      } else {
+        ForEach(value.tags, id: \.self) { tag in
+          tagReferenceItem(tag)
+        }
+      }
+    }
+  }
+
+  private func tagReferenceItem(_ tag: String) -> some View {
+    referenceItem(
+      tag,
+      symbol: "tag",
+      detail: nil,
+      selected: model.historySelectedRef == "refs/tags/\(tag)",
+      treeDepth: 1
+    ) {
+      model.showingWorkingCopy = false
+      loadHistory(ref: "refs/tags/\(tag)")
+    }
+    .contextMenu {
+      Button("检出此标签（分离 HEAD）", systemImage: "tag") {
+        run("检出标签") {
+          try await GitManager.checkoutTag(directory: directory, executable: gitExecutable, tag: tag)
+        }
+      }
+      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
+      Button("复制标签名称", systemImage: "doc.on.doc") { copyToPasteboard(tag) }
+    }
+  }
+
+  private var stashReferenceSection: some View {
+    referenceSection("储藏", symbol: "archivebox") {
+      referenceItem("Stash 管理", symbol: "tray.full", detail: nil, selected: false) {
+        loadStashes()
+        model.showStashPanel = true
+      }
+    }
   }
 
   private func referenceSection<Content: View>(
