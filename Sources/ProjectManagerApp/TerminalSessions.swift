@@ -212,78 +212,76 @@
           }
         }.padding(WorkspaceDesign.compact)
         if let failure { Text(failure).font(.callout).foregroundStyle(.orange) }
-        if !gitTabs.isEmpty, let project,
-           let gitExecutable = m.repositoryTools.gitExecutable {
-          ZStack {
-            ForEach(gitTabs) { gitTab in
-              if let repository = project.repositories.first(where: { $0.id == gitTab.repositoryID }) {
-                GitWorkspace(
-                  projectName: project.name,
-                  repository: repository,
-                  directory: URL(fileURLWithPath: gitTab.directoryPath, isDirectory: true),
-                  gitExecutable: gitExecutable,
-                  model: gitTab.model
-                )
-                .id(gitTab.id)
-                .opacity(selectedWorkspaceTabID == gitTab.id ? 1 : 0)
-                .allowsHitTesting(selectedWorkspaceTabID == gitTab.id)
-                .accessibilityHidden(selectedWorkspaceTabID != gitTab.id)
-              } else {
+        ZStack {
+          ForEach(gitTabs) { gitTab in
+            if let project,
+               let gitExecutable = m.repositoryTools.gitExecutable,
+               let repository = project.repositories.first(where: { $0.id == gitTab.repositoryID }) {
+              GitWorkspace(
+                projectName: project.name,
+                repository: repository,
+                directory: URL(fileURLWithPath: gitTab.directoryPath, isDirectory: true),
+                gitExecutable: gitExecutable,
+                model: gitTab.model
+              )
+              .id(gitTab.id)
+              .opacity(selectedWorkspaceTabID == gitTab.id ? 1 : 0)
+              .allowsHitTesting(selectedWorkspaceTabID == gitTab.id)
+              .accessibilityHidden(selectedWorkspaceTabID != gitTab.id)
+            } else {
+              WorkspaceEmptySection(
+                title: "Git 仓库不可用",
+                detail: "当前项目中已找不到对应仓库，或 Git 可执行文件不可用。",
+                symbol: "point.3.connected.trianglepath.dotted"
+              )
+              .opacity(selectedWorkspaceTabID == gitTab.id ? 1 : 0)
+              .allowsHitTesting(selectedWorkspaceTabID == gitTab.id)
+              .accessibilityHidden(selectedWorkspaceTabID != gitTab.id)
+            }
+          }
+
+          if !gitTabs.contains(where: { $0.id == selectedWorkspaceTabID }) {
+            if let selectedI18nTab = internationalizationTabs.first(where: { $0.id == selectedWorkspaceTabID }) {
+              if selectedI18nTab.rootPath.isEmpty {
                 WorkspaceEmptySection(
-                  title: "Git 仓库不可用",
-                  detail: "当前项目中已找不到对应仓库。",
-                  symbol: "point.3.connected.trianglepath.dotted"
+                  title: "未找到项目本地目录",
+                  detail: "当前仓库没有可用的本地目录路径。",
+                  symbol: "globe"
                 )
-                .opacity(selectedWorkspaceTabID == gitTab.id ? 1 : 0)
-                .allowsHitTesting(selectedWorkspaceTabID == gitTab.id)
+              } else {
+                InternationalizationWorkspace(
+                  projectID: projectID,
+                  projectName: selectedI18nTab.name,
+                  projectRoot: URL(fileURLWithPath: selectedI18nTab.rootPath, isDirectory: true),
+                  store: store
+                )
+                .id(selectedI18nTab.id)
               }
-            }
-          }
-        } else if gitTabs.contains(where: { $0.id == selectedWorkspaceTabID }) {
-          WorkspaceEmptySection(
-            title: "Git 仓库不可用",
-            detail: "当前项目中已找不到对应仓库，或 Git 可执行文件不可用。",
-            symbol: "point.3.connected.trianglepath.dotted"
-          )
-        } else if let selectedI18nTab = internationalizationTabs.first(where: { $0.id == selectedWorkspaceTabID }) {
-          if selectedI18nTab.rootPath.isEmpty {
-            WorkspaceEmptySection(
-              title: "未找到项目本地目录",
-              detail: "当前仓库没有可用的本地目录路径。",
-              symbol: "globe"
-            )
-          } else {
-            InternationalizationWorkspace(
-              projectID: projectID,
-              projectName: selectedI18nTab.name,
-              projectRoot: URL(fileURLWithPath: selectedI18nTab.rootPath, isDirectory: true),
-              store: store
-            )
-            .id(selectedI18nTab.id)
-          }
-        // Only the selected terminal is mounted; the others keep running off screen.
-        } else if let active, selectedWorkspaceTabID == terminalTabID(active) {
-          TerminalHost(terminal: active.view).id(ObjectIdentifier(active))
-        } else {
-          VStack(spacing: 16) {
-            Image(systemName: "terminal").font(.system(size: 32)).foregroundStyle(.secondary)
-            Text("项目终端").font(.title3.weight(.semibold))
-            Text("选择工作目录，或切换分支后启动 Codex")
-              .font(.callout).foregroundStyle(.secondary)
-            if let project {
-              Button("打开项目 Shell") { open(project, nil) }.workspaceSecondaryAction()
-              ForEach(project.repositories) { repository in
-                VStack(spacing: 8) {
-                  Text(repository.displayName).font(.callout.weight(.medium)).lineLimit(1)
-                  HStack {
-                    Button("测试 Codex") { open(project, repository, mode: .test, codex: true) }
-                    Button("生产 Codex") { open(project, repository, mode: .master, codex: true) }
-                  }.workspaceSecondaryAction().disabled(repository.status != "SUCCESS")
+            } else if let active, selectedWorkspaceTabID == terminalTabID(active) {
+              TerminalHost(terminal: active.view).id(ObjectIdentifier(active))
+            } else {
+              VStack(spacing: 16) {
+                Image(systemName: "terminal").font(.system(size: 32)).foregroundStyle(.secondary)
+                Text("项目终端").font(.title3.weight(.semibold))
+                Text("选择工作目录，或切换分支后启动 Codex")
+                  .font(.callout).foregroundStyle(.secondary)
+                if let project {
+                  Button("打开项目 Shell") { open(project, nil) }.workspaceSecondaryAction()
+                  ForEach(project.repositories) { repository in
+                    VStack(spacing: 8) {
+                      Text(repository.displayName).font(.callout.weight(.medium)).lineLimit(1)
+                      HStack {
+                        Button("测试 Codex") { open(project, repository, mode: .test, codex: true) }
+                        Button("生产 Codex") { open(project, repository, mode: .master, codex: true) }
+                      }.workspaceSecondaryAction().disabled(repository.status != "SUCCESS")
+                    }
+                  }
                 }
-              }
+              }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-          }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+          }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
       .onAppear {
         if selectedWorkspaceTabID == "terminal-home", let active {
