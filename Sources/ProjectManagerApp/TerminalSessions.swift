@@ -99,14 +99,14 @@
     let rootPath: String
   }
 
-  @MainActor struct ProjectGitTab: Identifiable {
+  struct ProjectGitTab: Identifiable {
     let id: String
     let repositoryID: Int64
     let repositoryName: String
     let directoryPath: String
     let model: GitWorkspaceModel
 
-    init(repository: Repository, directory: URL, model: GitWorkspaceModel = GitWorkspaceModel()) {
+    @MainActor init(repository: Repository, directory: URL, model: GitWorkspaceModel = GitWorkspaceModel()) {
       id = "git:\(repository.id)"
       repositoryID = repository.id
       repositoryName = repository.displayName
