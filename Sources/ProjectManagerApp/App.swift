@@ -36,10 +36,8 @@
     func append(_ text: String, projectID: Int64) { logs[projectID, default: ""] += text }
   }
 
-  /// Fast-changing Jenkins execution state is intentionally isolated from the
-  /// application configuration model. Build progress must not invalidate every
-  /// view that observes AppModel.
-  @MainActor final class BuildRuntimeState: ObservableObject {
+  /// Build submission state affects project cards and build controls only.
+  @MainActor final class BuildLaunchState: ObservableObject {
     @Published var launching = Set<Int64>() {
       didSet {
         let changed = oldValue.symmetricDifference(launching)
@@ -54,17 +52,22 @@
         if !changed.isEmpty { onDashboardRowsInvalidated?(changed) }
       }
     }
-    @Published var buildActions = Set<Int64>()
-    @Published var buildActionErrors: [Int64: String] = [:]
-    @Published var processes: [Int64: JenkinsProcess] = [:]
-    @Published var buildNotice = ""
     private(set) var failedLaunchIDs = Set<Int64>()
     var onDashboardRowsInvalidated: ((Set<Int64>) -> Void)?
   }
 
+  /// Jenkins actions and attached process handles are consumed by build detail.
+  @MainActor final class BuildActionState: ObservableObject {
+    @Published var buildActions = Set<Int64>()
+    @Published var buildActionErrors: [Int64: String] = [:]
+    @Published var processes: [Int64: JenkinsProcess] = [:]
+    @Published var buildNotice = ""
+  }
+
   @MainActor final class AppModel: ObservableObject {
     let repositoryPulls = RepositoryPullState()
-    let buildRuntime = BuildRuntimeState()
+    let buildLaunch = BuildLaunchState()
+    let buildActionsState = BuildActionState()
     @Published var projects: [Project] = [] {
       didSet {
         projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
@@ -205,7 +208,7 @@
       let rows = DashboardBuildRow.make(projectID: projectID,
         repositories: projectsByID[projectID]?.repositories ?? [],
         bindings: bindingsByProject[projectID] ?? [], index: buildIndex,
-        launching: buildRuntime.launching, failed: buildRuntime.failedLaunchIDs,
+        launching: buildLaunch.launching, failed: buildLaunch.failedLaunchIDs,
         hiddenRepositoryTypes: projectsByID[projectID]?.hiddenRepositoryTypes ?? [])
       dashboardRowsCache[projectID] = rows
       return rows
@@ -218,7 +221,7 @@
     private var editorScanSnapshot: (root: String, candidates: [ScanCandidate])?
 
     init() {
-      buildRuntime.onDashboardRowsInvalidated = { [weak self] ids in
+      buildLaunch.onDashboardRowsInvalidated = { [weak self] ids in
         self?.invalidateDashboardRows(for: ids)
       }
     }
@@ -1070,7 +1073,8 @@
         GeometryReader { geometry in
           Dashboard().environment(\.workspaceSize, geometry.size)
         }.frame(minWidth: CGFloat(WorkspaceWindowLayout.minimumWidth), minHeight: 520)
-          .environmentObject(model).environmentObject(model.buildRuntime)
+          .environmentObject(model).environmentObject(model.buildLaunch)
+          .environmentObject(model.buildActionsState)
           .environmentObject(model.buildHistory).environmentObject(model.cloneHistory)
           .preferredColorScheme(model.colorScheme).task {
           delegate.model = model
@@ -1301,7 +1305,7 @@
         layoutWidth: workspaceSize.width,
         availability: m.directoryAvailability, tools: m.repositoryTools,
         bindingsRevision: m.bindingsRevision, buildRevision: m.buildRevision,
-        runtime: m.buildRuntime, exportEnabled: m.store != nil,
+        launchState: m.buildLaunch, exportEnabled: m.store != nil,
         onOpenDetailPopup: { project in
           m.recordSearchSelection(project.id)
           detailPopup = ProjectDetailSession(project)
@@ -1354,7 +1358,7 @@
           }
         }.foregroundStyle(.secondary).font(.caption.monospacedDigit())
           .padding(.horizontal, margin).padding(.vertical, WorkspaceDesign.compact)
-        if !m.buildRuntime.buildNotice.isEmpty {
+        if !m.buildActionsState.buildNotice.isEmpty {
           Text(m.buildRuntime.buildNotice).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
         }
       }
@@ -1474,7 +1478,7 @@
     let tools: RepositoryToolAvailability
     let bindingsRevision: Int
     let buildRevision: Int
-    @ObservedObject var runtime: BuildRuntimeState
+    @ObservedObject var launchState: BuildLaunchState
     let exportEnabled: Bool
     let onOpenDetailPopup: (Project) -> Void
     let onConfigure: (Project) -> Void
@@ -1485,9 +1489,9 @@
         && lhs.layoutWidth == rhs.layoutWidth
         && lhs.availability == rhs.availability && lhs.tools == rhs.tools
         && lhs.bindingsRevision == rhs.bindingsRevision && lhs.buildRevision == rhs.buildRevision
-        && lhs.runtime === rhs.runtime
-        && lhs.runtime.launching == rhs.runtime.launching
-        && lhs.runtime.failedLaunchIDs == rhs.runtime.failedLaunchIDs
+        && lhs.launchState === rhs.launchState
+        && lhs.launchState.launching == rhs.launchState.launching
+        && lhs.launchState.failedLaunchIDs == rhs.launchState.failedLaunchIDs
         && lhs.exportEnabled == rhs.exportEnabled
     }
     var body: some View {
