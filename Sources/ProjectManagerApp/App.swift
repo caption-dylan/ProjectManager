@@ -44,6 +44,7 @@
         if !changed.isEmpty { onDashboardRowsInvalidated?(changed) }
       }
     }
+    @Published private(set) var buildRevision = 0
     @Published var buildLaunchErrors: [Int64: String] = [:] {
       didSet {
         let next = Set(buildLaunchErrors.keys)
@@ -175,7 +176,6 @@
     private(set) var bindingsByProject: [Int64: [JenkinsBinding]] = [:]
     private var bindingProjectIDs: [Int64: Int64] = [:]
     let buildHistory = BuildHistoryState()
-    @Published private(set) var buildRevision = 0
     @Published var buildNotice = ""
     private var dashboardBuildRecords: [DashboardBuildRecord] = []
     var builds: [BuildRecord] {
@@ -186,7 +186,7 @@
           dashboardBuildRecords = projection
           buildIndex = BuildRecordIndex(newValue)
           dashboardRowsCache.removeAll(keepingCapacity: true)
-          buildRevision &+= 1
+          buildLaunch.buildRevision &+= 1
         }
         buildHistory.replace(newValue)
       }
@@ -1305,7 +1305,7 @@
       DashboardGrid(m: m, projects: filtered, mode: m.gridMode,
         layoutWidth: workspaceSize.width,
         availability: m.directoryAvailability, tools: m.repositoryTools,
-        bindingsRevision: m.bindingsRevision, buildRevision: m.buildRevision,
+        bindingsRevision: m.bindingsRevision, buildRevision: buildLaunch.buildRevision,
         launching: buildLaunch.launching, failed: buildLaunch.failedLaunchIDs,
         exportEnabled: m.store != nil,
         onOpenDetailPopup: { project in
