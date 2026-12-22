@@ -71,7 +71,7 @@
         do {
           let id = try await store.reserveBuild(b, branch: branch, directory: dataDirectory)
           reservedID = id
-          // Publish the record before buildLaunch.launching the helper. A refresh failure
+          // Publish the record before launching the helper. A refresh failure
           // must not leave a permanently invisible SUBMITTING reservation.
           builds = try await store.builds()
           monitor(id, b, branch: branch, resume: nil)
