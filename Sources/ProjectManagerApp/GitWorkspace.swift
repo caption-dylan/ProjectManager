@@ -1185,9 +1185,13 @@ private struct GitRemoteBranchGroup: Identifiable {
     model.selectedCommitFilePath = nil
     setSelectedCommitFileDiff("")
     let diagnosticsStartedAt = DispatchTime.now().uptimeNanoseconds
+    let signpostID = PerformanceDiagnostics.shared.beginSpan("Git History")
     PerformanceDiagnostics.shared.updateContext(["screen": "git", "operation": "history", "repository": directory.lastPathComponent])
     Task {
-      defer { PerformanceDiagnostics.shared.recordDuration("git_history_completed", startedAt: diagnosticsStartedAt, fields: ["repository": directory.lastPathComponent]) }
+      defer {
+        PerformanceDiagnostics.shared.recordDuration("git_history_completed", startedAt: diagnosticsStartedAt, fields: ["repository": directory.lastPathComponent])
+        PerformanceDiagnostics.shared.endSpan("Git History", id: signpostID)
+      }
       do {
         let commits = try await GitManager.commitHistoryPage(
           directory: directory, executable: gitExecutable, ref: ref,
@@ -1992,9 +1996,13 @@ private struct GitRemoteBranchGroup: Identifiable {
     model.diffRowsCache = []
     model.isLoadingDiff = true
     let diagnosticsStartedAt = DispatchTime.now().uptimeNanoseconds
+    let signpostID = PerformanceDiagnostics.shared.beginSpan("Git Diff")
     PerformanceDiagnostics.shared.updateContext(["screen": "git", "operation": "diff", "repository": directory.lastPathComponent, "path": path])
     Task {
-      defer { PerformanceDiagnostics.shared.recordDuration("git_diff_completed", startedAt: diagnosticsStartedAt, fields: ["repository": directory.lastPathComponent]) }
+      defer {
+        PerformanceDiagnostics.shared.recordDuration("git_diff_completed", startedAt: diagnosticsStartedAt, fields: ["repository": directory.lastPathComponent])
+        PerformanceDiagnostics.shared.endSpan("Git Diff", id: signpostID)
+      }
       do {
         let value = try await GitManager.diff(
           directory: directory, executable: gitExecutable,
@@ -2031,9 +2039,13 @@ private struct GitRemoteBranchGroup: Identifiable {
     model.isBusy = true
     model.busyTitle = shouldLoadMetadata ? "正在读取仓库信息…" : "正在刷新文件状态…"
     let diagnosticsStartedAt = DispatchTime.now().uptimeNanoseconds
+    let signpostID = PerformanceDiagnostics.shared.beginSpan("Git Refresh")
     PerformanceDiagnostics.shared.updateContext(["screen": "git", "operation": shouldLoadMetadata ? "repository-snapshot" : "working-tree-refresh", "repository": directory.lastPathComponent])
     Task {
-      defer { PerformanceDiagnostics.shared.recordDuration("git_refresh_completed", startedAt: diagnosticsStartedAt, fields: ["repository": directory.lastPathComponent, "full": shouldLoadMetadata]) }
+      defer {
+        PerformanceDiagnostics.shared.recordDuration("git_refresh_completed", startedAt: diagnosticsStartedAt, fields: ["repository": directory.lastPathComponent, "full": shouldLoadMetadata])
+        PerformanceDiagnostics.shared.endSpan("Git Refresh", id: signpostID)
+      }
       do {
         let fresh: GitRepositorySnapshot
         if shouldLoadMetadata {
