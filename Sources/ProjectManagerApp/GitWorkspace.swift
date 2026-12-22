@@ -1478,7 +1478,7 @@ private struct GitReferenceTreeNode: Identifiable {
                 path.addLine(to: CGPoint(x: pointX + 8, y: y2))
                 context.stroke(path, with: .color(graphColor((column + 1) / 2)), lineWidth: 2)
                 continue
-              case "_":
+              case "_", "-":
                 path.move(to: CGPoint(x: pointX - 8, y: y2))
                 path.addLine(to: CGPoint(x: pointX + 8, y: y2))
               default:
