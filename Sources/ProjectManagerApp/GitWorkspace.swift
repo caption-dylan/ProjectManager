@@ -20,6 +20,27 @@ import SwiftUI
   @State private var showCreateBranch = false
   @State private var newBranchName = ""
   @State private var showHistory = false
+  @State private var showConflictResolver = false
+  @State private var conflictPath: String?
+  @State private var conflictVersions: GitConflictVersions?
+  @State private var resolvedConflictText = ""
+  @State private var showStashPanel = false
+  @State private var stashes: [GitStash] = []
+  @State private var stashMessage = ""
+  @State private var stashIncludeUntracked = true
+  @State private var showRebasePanel = false
+  @State private var rebaseTarget = ""
+  @State private var rebaseInProgress = false
+  @State private var cherryPickInProgress = false
+  private var diffRows: [GitDiffRow] { GitManager.diffRows(diff) }
+  private var rebaseTargets: [String] {
+    Array(Set((snapshot?.branches ?? []) + (snapshot?.remoteBranches ?? [])))
+      .sorted().filter { $0 != snapshot?.branch }
+  }
+  private var hasTextConflict: Bool {
+    conflictVersions?.working != nil || conflictVersions?.ours != nil ||
+      conflictVersions?.theirs != nil || conflictVersions?.base != nil
+  }
 
   private var selectedChange: GitChange? {
     guard let selectedPath else { return nil }
@@ -63,6 +84,15 @@ import SwiftUI
       Button("确定", role: .cancel) { errorMessage = nil }
     } message: {
       Text(errorMessage ?? "")
+    }
+    .sheet(isPresented: $showConflictResolver) {
+      conflictResolverSheet
+    }
+    .sheet(isPresented: $showStashPanel) {
+      stashSheet
+    }
+    .sheet(isPresented: $showRebasePanel) {
+      rebaseSheet
     }
     .sheet(isPresented: $showCreateBranch) {
       VStack(alignment: .leading, spacing: 14) {
@@ -118,7 +148,7 @@ import SwiftUI
                 Text(branch)
               }
             }
-            .disabled(isBusy || branch == snapshot.branch)
+            .disabled(isBusy || rebaseInProgress || cherryPickInProgress || branch == snapshot.branch)
           }
           Divider()
           Button("新建分支…", systemImage: "plus") { showCreateBranch = true }
@@ -143,6 +173,43 @@ import SwiftUI
         }
         Button("Push", systemImage: "arrow.up.to.line") {
           run("Push") { try await GitManager.push(directory: directory, executable: gitExecutable) }
+        }
+        Divider()
+        Button("保存 Stash…", systemImage: "archivebox") {
+          saveStash()
+        }
+        .disabled(rebaseInProgress || cherryPickInProgress)
+        Button("管理 Stash…", systemImage: "tray.full") {
+          loadStashes()
+          showStashPanel = true
+        }
+        .disabled(rebaseInProgress || cherryPickInProgress)
+        Button("Rebase…", systemImage: "arrow.trianglehead.branch") {
+          rebaseTarget = snapshot.branches.first(where: { $0 != snapshot.branch })
+            ?? snapshot.remoteBranches.first ?? ""
+          showRebasePanel = true
+        }
+        .disabled(cherryPickInProgress)
+        if rebaseInProgress {
+          Divider()
+          Button("继续 Rebase", systemImage: "arrow.right.circle") {
+            run("继续 Rebase") { try await GitManager.rebaseContinue(directory: directory, executable: gitExecutable) }
+          }
+          Button("跳过当前提交", systemImage: "forward.end") {
+            run("跳过 Rebase 提交") { try await GitManager.rebaseSkip(directory: directory, executable: gitExecutable) }
+          }
+          Button("终止 Rebase", systemImage: "xmark.circle", role: .destructive) {
+            run("终止 Rebase") { try await GitManager.rebaseAbort(directory: directory, executable: gitExecutable) }
+          }
+        }
+        if cherryPickInProgress {
+          Divider()
+          Button("继续 Cherry-pick") {
+            run("继续 Cherry-pick") { try await GitManager.cherryPickContinue(directory: directory, executable: gitExecutable) }
+          }
+          Button("终止 Cherry-pick", role: .destructive) {
+            run("终止 Cherry-pick") { try await GitManager.cherryPickAbort(directory: directory, executable: gitExecutable) }
+          }
         }
         Divider()
         Button(showHistory ? "隐藏提交历史" : "查看提交历史", systemImage: "clock.arrow.circlepath") {
@@ -184,13 +251,29 @@ import SwiftUI
             VStack(alignment: .leading, spacing: 8) {
               Label("最近提交", systemImage: "clock").font(.headline)
               ForEach(value.commits) { commit in
-                VStack(alignment: .leading, spacing: 3) {
-                  Text(commit.message).font(.caption.weight(.medium)).lineLimit(2)
-                  HStack {
-                    Text(commit.shortHash).font(.system(.caption2, design: .monospaced))
-                    Spacer()
-                    Text(commit.date).font(.caption2)
-                  }.foregroundStyle(.secondary)
+                HStack(alignment: .top, spacing: 6) {
+                  VStack(alignment: .leading, spacing: 3) {
+                    Text(commit.message).font(.caption.weight(.medium)).lineLimit(2)
+                    HStack {
+                      Text(commit.shortHash).font(.system(.caption2, design: .monospaced))
+                      Spacer()
+                      Text("\(commit.author) · \(commit.date)").font(.caption2)
+                    }.foregroundStyle(.secondary)
+                  }
+                  Spacer(minLength: 0)
+                  Button {
+                    run("Cherry-pick \(commit.shortHash)") {
+                      try await GitManager.cherryPick(directory: directory, executable: gitExecutable, commit: commit.hash)
+                    }
+                  } label: {
+                    Image(systemName: "arrow.turn.down.right")
+                      .font(.system(size: 12, weight: .medium))
+                      .frame(width: 26, height: 26)
+                      .contentShape(Rectangle())
+                  }
+                  .buttonStyle(.plain)
+                  .help("Cherry-pick 此提交")
+                  .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -257,6 +340,19 @@ import SwiftUI
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if change.isConflict {
+              Button {
+                openConflictResolver(change.path)
+              } label: {
+                Image(systemName: "wrench.and.screwdriver")
+                  .font(.system(size: 12))
+                  .foregroundStyle(.orange)
+                  .frame(width: 22, height: 26)
+              }
+              .buttonStyle(.plain)
+              .help("解决冲突")
+              .disabled(isBusy)
+            }
             Button {
               run(staged ? "取消暂存文件" : "暂存文件") {
                 if staged {
@@ -295,19 +391,23 @@ import SwiftUI
       }
       .padding(WorkspaceDesign.row)
       Divider()
-      if diff.isEmpty {
+      if diffRows.isEmpty {
         ContentUnavailableView(
-          selectedPath == nil ? "选择一个文件" : "没有可显示的文本差异",
+          selectedPath == nil ? "选择一个文件" : "没有可显示的行级差异",
           systemImage: "doc.text.magnifyingglass",
-          description: Text("选择左侧文件，查看具体修改内容。二进制文件可能没有文本 Diff。")
+          description: Text(diff.isEmpty
+            ? "选择左侧文件，查看具体修改内容。二进制文件可能没有文本 Diff。"
+            : diff)
         )
       } else {
         ScrollView([.vertical, .horizontal]) {
-          Text(diff)
-            .font(.system(.caption, design: .monospaced))
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(WorkspaceDesign.row)
+          VStack(spacing: 1) {
+            ForEach(diffRows) { row in
+              diffLine(row)
+            }
+          }
+          .textSelection(.enabled)
+          .padding(WorkspaceDesign.row)
         }
       }
     }
@@ -319,7 +419,7 @@ import SwiftUI
       HStack(spacing: 8) {
         TextField("输入 Commit Message…", text: $commitMessage)
           .textFieldStyle(.roundedBorder)
-          .disabled(isBusy || value.staged.isEmpty)
+          .disabled(isBusy || rebaseInProgress || cherryPickInProgress || value.staged.isEmpty)
         Button {
           run("Commit") {
             try await GitManager.commit(directory: directory, executable: gitExecutable, message: commitMessage)
@@ -329,7 +429,8 @@ import SwiftUI
           Label("Commit", systemImage: "checkmark.circle")
         }
         .workspacePrimaryAction()
-        .disabled(isBusy || value.staged.isEmpty || commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .disabled(isBusy || rebaseInProgress || cherryPickInProgress || value.staged.isEmpty ||
+                  commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
       HStack(spacing: 8) {
         Label(value.upstream ?? "未关联远程分支", systemImage: "arrow.triangle.branch")
@@ -348,6 +449,269 @@ import SwiftUI
     .padding(.horizontal, WorkspaceDesign.page)
     .padding(.vertical, WorkspaceDesign.row)
     .background(.bar)
+  }
+
+  private func diffLine(_ row: GitDiffRow) -> some View {
+    if row.kind == .header {
+      return AnyView(
+        Text(row.leftText)
+          .font(.system(.caption2, design: .monospaced).weight(.semibold))
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.vertical, 4)
+          .background(Color.secondary.opacity(0.08))
+      )
+    }
+    let leftBackground: Color = row.kind == .deletion || row.kind == .change ? Color.red.opacity(0.12) : .clear
+    let rightBackground: Color = row.kind == .addition || row.kind == .change ? Color.green.opacity(0.12) : .clear
+    return AnyView(
+      HStack(spacing: 1) {
+        diffCell(number: row.oldLine, text: row.leftText, background: leftBackground)
+        diffCell(number: row.newLine, text: row.rightText, background: rightBackground)
+      }
+    )
+  }
+
+  private func diffCell(number: Int?, text: String, background: Color) -> some View {
+    HStack(alignment: .top, spacing: 7) {
+      Text(number.map(String.init) ?? "")
+        .foregroundStyle(.tertiary)
+        .frame(width: 38, alignment: .trailing)
+      Text(text.isEmpty ? " " : text)
+        .foregroundStyle(.primary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .font(.system(.caption, design: .monospaced))
+    .padding(.horizontal, 5)
+    .padding(.vertical, 2)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(background)
+  }
+
+  private var conflictResolverSheet: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        VStack(alignment: .leading, spacing: 3) {
+          Text("解决文件冲突").font(.title3.weight(.semibold))
+          Text(conflictPath ?? "").font(.caption.monospaced()).foregroundStyle(.secondary)
+        }
+        Spacer()
+        Button("关闭") { showConflictResolver = false }
+      }
+      HStack(alignment: .top, spacing: 8) {
+        conflictVersionCard("当前分支 · ours", content: conflictVersions?.ours)
+        conflictVersionCard("目标分支 · theirs", content: conflictVersions?.theirs)
+        conflictVersionCard("共同基线 · base", content: conflictVersions?.base)
+      }
+      Text("合并结果（可直接编辑）").font(.headline)
+      if hasTextConflict {
+        TextEditor(text: $resolvedConflictText)
+          .font(.system(.body, design: .monospaced))
+          .border(Color.secondary.opacity(0.2))
+          .frame(minHeight: 260)
+      } else {
+        ContentUnavailableView("暂不支持图形化编辑此二进制冲突",
+                               systemImage: "doc.zipper",
+                               description: Text("请使用外部工具解决文件冲突，再回到这里刷新 Git 状态。"))
+          .frame(minHeight: 260)
+      }
+      HStack {
+        Text("保存后会自动执行 git add，将文件标记为已解决。")
+          .font(.caption).foregroundStyle(.secondary)
+        Spacer()
+        Button("保存并标记已解决") {
+          guard let conflictPath else { return }
+          run("保存冲突解决结果") {
+            try await GitManager.writeConflictResolution(
+              directory: directory, executable: gitExecutable,
+              path: conflictPath, content: resolvedConflictText
+            )
+            showConflictResolver = false
+          }
+        }
+        .workspacePrimaryAction()
+        .disabled(!hasTextConflict || isBusy)
+      }
+    }
+    .padding(18)
+    .frame(minWidth: 760, minHeight: 470)
+  }
+
+  private func conflictVersionCard(_ title: String, content: String?) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(title).font(.caption.weight(.semibold))
+      ScrollView {
+        Text(content ?? "此版本不存在")
+          .font(.system(.caption2, design: .monospaced))
+          .foregroundStyle(content == nil ? Color.secondary : Color.primary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .textSelection(.enabled)
+      }
+      .frame(height: 104)
+      .padding(6)
+      .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+      Button("采用此版本") {
+        if let content { resolvedConflictText = content }
+      }
+      .buttonStyle(.bordered)
+      .disabled(content == nil)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var stashSheet: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Text("Stash 管理").font(.title3.weight(.semibold))
+        Spacer()
+        Button("刷新") { loadStashes() }
+        Button("关闭") { showStashPanel = false }
+      }
+      HStack {
+        TextField("Stash 备注（可选）", text: $stashMessage)
+          .textFieldStyle(.roundedBorder)
+        Toggle("包含未跟踪文件", isOn: $stashIncludeUntracked)
+          .toggleStyle(.checkbox)
+      }
+      Button("保存当前工作区") {
+        let message = stashMessage
+        let include = stashIncludeUntracked
+        run("保存 Stash") {
+          try await GitManager.stashSave(directory: directory, executable: gitExecutable,
+                                         message: message, includeUntracked: include)
+          stashMessage = ""
+          loadStashes()
+        }
+      }
+      .workspacePrimaryAction()
+      .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+      Divider()
+      if stashes.isEmpty {
+        ContentUnavailableView("没有 Stash", systemImage: "archivebox",
+                               description: Text("保存工作区后会显示在这里。"))
+      } else {
+        List(stashes) { stash in
+          HStack {
+            VStack(alignment: .leading, spacing: 3) {
+              Text(stash.message).font(.callout.weight(.medium)).lineLimit(2)
+              Text("\(stash.reference) · \(stash.hash.prefix(8))")
+                .font(.caption.monospaced()).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Apply") {
+              run("应用 Stash") {
+                try await GitManager.stashApply(directory: directory, executable: gitExecutable,
+                                                reference: stash.reference)
+              }
+            }.disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+            Button("Pop") {
+              run("恢复并删除 Stash") {
+                try await GitManager.stashApply(directory: directory, executable: gitExecutable,
+                                                reference: stash.reference, pop: true)
+                loadStashes()
+              }
+            }.disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+            Button(role: .destructive) {
+              run("删除 Stash") {
+                try await GitManager.stashDrop(directory: directory, executable: gitExecutable,
+                                               reference: stash.reference)
+                loadStashes()
+              }
+            } label: { Image(systemName: "trash") }
+              .buttonStyle(.plain)
+              .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+          }
+          .padding(.vertical, 4)
+        }
+      }
+    }
+    .padding(18)
+    .frame(minWidth: 720, minHeight: 430)
+  }
+
+  private var rebaseSheet: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Rebase").font(.title3.weight(.semibold))
+      Text(rebaseInProgress ? "检测到正在进行的 Rebase。解决冲突并暂存文件后，可继续或跳过当前提交。" :
+           "选择目标分支，将当前分支的提交依次变基到目标分支之上。")
+        .font(.callout).foregroundStyle(.secondary)
+      if !rebaseInProgress {
+        Picker("目标分支", selection: $rebaseTarget) {
+          ForEach(rebaseTargets, id: \.self) { branch in
+            Text(branch).tag(branch)
+          }
+        }
+        .frame(maxWidth: .infinity)
+      }
+      HStack {
+        Spacer()
+        Button("关闭") { showRebasePanel = false }
+        if rebaseInProgress {
+          Button("跳过当前提交") {
+            run("跳过 Rebase 提交") {
+              try await GitManager.rebaseSkip(directory: directory, executable: gitExecutable)
+            }
+          }
+          Button("终止 Rebase", role: .destructive) {
+            run("终止 Rebase") {
+              try await GitManager.rebaseAbort(directory: directory, executable: gitExecutable)
+              showRebasePanel = false
+            }
+          }
+          Button("继续 Rebase") {
+            run("继续 Rebase") {
+              try await GitManager.rebaseContinue(directory: directory, executable: gitExecutable)
+            }
+          }
+          .workspacePrimaryAction()
+        } else {
+          Button("开始 Rebase") {
+            let target = rebaseTarget
+            run("开始 Rebase") {
+              try await GitManager.rebaseStart(directory: directory, executable: gitExecutable, onto: target)
+            }
+            showRebasePanel = false
+          }
+          .workspacePrimaryAction()
+          .disabled(rebaseTarget.isEmpty || isBusy)
+        }
+      }
+    }
+    .padding(20)
+    .frame(width: 520)
+  }
+
+  private func openConflictResolver(_ path: String) {
+    Task {
+      do {
+        conflictVersions = try await GitManager.conflictVersions(
+          directory: directory, executable: gitExecutable, path: path
+        )
+        conflictPath = path
+        resolvedConflictText = conflictVersions?.working
+          ?? conflictVersions?.ours
+          ?? conflictVersions?.theirs
+          ?? ""
+        showConflictResolver = true
+      } catch {
+        errorMessage = error.localizedDescription
+      }
+    }
+  }
+
+  private func loadStashes() {
+    Task {
+      do {
+        stashes = try await GitManager.stashes(directory: directory, executable: gitExecutable)
+      } catch {
+        errorMessage = error.localizedDescription
+      }
+    }
+  }
+
+  private func saveStash() {
+    showStashPanel = true
+    loadStashes()
   }
 
   private func select(_ change: GitChange, staged: Bool) {
@@ -382,6 +746,9 @@ import SwiftUI
     Task {
       do {
         snapshot = try await GitManager.snapshot(directory: directory, executable: gitExecutable)
+        let operation = try await GitManager.operationState(directory: directory, executable: gitExecutable)
+        rebaseInProgress = operation.rebase
+        cherryPickInProgress = operation.cherryPick
         isBusy = false
         busyTitle = ""
         if let selectedPath,
@@ -419,6 +786,7 @@ import SwiftUI
         isBusy = false
         busyTitle = ""
         errorMessage = error.localizedDescription
+        refresh()
       }
     }
   }

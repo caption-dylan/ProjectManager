@@ -41,9 +41,34 @@ public struct GitRepositorySnapshot: Sendable {
   public let staged: [GitChange]
   public let unstaged: [GitChange]
   public let branches: [String]
+  public let remoteBranches: [String]
   public let commits: [GitCommit]
   public var isClean: Bool { staged.isEmpty && unstaged.isEmpty }
   public var changeCount: Int { Set(staged.map(\.path) + unstaged.map(\.path)).count }
+}
+
+public struct GitDiffRow: Identifiable, Hashable, Sendable {
+  public enum Kind: String, Hashable, Sendable { case context, addition, deletion, change, header }
+  public let id: Int
+  public let oldLine: Int?
+  public let newLine: Int?
+  public let leftText: String
+  public let rightText: String
+  public let kind: Kind
+}
+
+public struct GitConflictVersions: Sendable {
+  public let base: String?
+  public let ours: String?
+  public let theirs: String?
+  public let working: String?
+}
+
+public struct GitStash: Identifiable, Hashable, Sendable {
+  public let reference: String
+  public let hash: String
+  public let message: String
+  public var id: String { reference }
 }
 
 /// Git CLI adapter. Commands are passed as argv (never through a shell) and run off the UI thread.
@@ -51,6 +76,7 @@ public enum GitManager {
   private struct CommandResult {
     let output: String
     let status: Int32
+    let data: Data
   }
 
   public static func snapshot(directory: URL, executable: String) async throws -> GitRepositorySnapshot {
@@ -73,7 +99,9 @@ public enum GitManager {
       let remoteResult = try run(directory, executable, ["remote", "get-url", "origin"], allowFailure: true)
       let branches = try run(directory, executable, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]).output
         .split(separator: "\n").map(String.init)
-      let log = try run(directory, executable, ["log", "-n", "30", "--date=short", "--pretty=format:%H%x1f%h%x1f%s%x1f%an%x1f%ad"], allowFailure: true)
+      let remoteBranches = try run(directory, executable, ["for-each-ref", "--format=%(refname:short)", "refs/remotes"]).output
+        .split(separator: "\n").map(String.init).filter { !$0.hasSuffix("/HEAD") }
+      let log = try run(directory, executable, ["log", "--all", "-n", "100", "--date=short", "--pretty=format:%H%x1f%h%x1f%s%x1f%an%x1f%ad"], allowFailure: true)
       let commits = log.output.split(separator: "\n").compactMap { line -> GitCommit? in
         let fields = line.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
         guard fields.count == 5 else { return nil }
@@ -84,7 +112,7 @@ public enum GitManager {
         branch: branch, upstream: upstream, ahead: ahead, behind: behind,
         remoteURL: remoteResult.status == 0 && !remoteResult.output.isEmpty ? sanitized(remoteResult.output) : nil,
         staged: changes.filter(\.isStaged), unstaged: changes.filter(\.isUnstaged),
-        branches: branches, commits: commits
+        branches: branches, remoteBranches: remoteBranches, commits: commits
       )
     }.value
   }
@@ -96,13 +124,13 @@ public enum GitManager {
         let tracked = try run(directory, executable, ["ls-files", "--error-unmatch", "--", literalPath(path)], allowFailure: true)
         if tracked.status != 0 {
           return try run(directory, executable, ["diff", "--no-index", "--no-ext-diff", "--no-color", "--", "/dev/null", path],
-                         allowFailure: true).output
+                         allowFailure: true, trimOutput: false).output
         }
       }
       var arguments = ["diff", "--no-ext-diff", "--no-color"]
       if staged { arguments.append("--cached") }
       arguments += ["--", literalPath(path)]
-      return try run(directory, executable, arguments).output
+      return try run(directory, executable, arguments, trimOutput: false).output
     }.value
   }
 
@@ -172,6 +200,186 @@ public enum GitManager {
     }.value
   }
 
+  public static func diffRows(_ diff: String) -> [GitDiffRow] {
+    var rows: [GitDiffRow] = []
+    var oldLine = 0
+    var newLine = 0
+    var inHunk = false
+    var deletions: [(Int, String)] = []
+    var additions: [(Int, String)] = []
+    func flushChanges() {
+      let count = max(deletions.count, additions.count)
+      guard count > 0 else { return }
+      for index in 0..<count {
+        let old = index < deletions.count ? deletions[index] : nil
+        let new = index < additions.count ? additions[index] : nil
+        rows.append(GitDiffRow(
+          id: rows.count, oldLine: old?.0, newLine: new?.0,
+          leftText: old?.1 ?? "", rightText: new?.1 ?? "",
+          kind: old != nil && new != nil ? .change : (old != nil ? .deletion : .addition)
+        ))
+      }
+      deletions.removeAll(keepingCapacity: true)
+      additions.removeAll(keepingCapacity: true)
+    }
+    for line in diff.components(separatedBy: "\n") {
+      if line.hasPrefix("diff --git ") {
+        flushChanges()
+        inHunk = false
+        continue
+      }
+      if line.hasPrefix("@@") {
+        flushChanges()
+        inHunk = true
+        let pattern = #"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@"#
+        if let regex = try? NSRegularExpression(pattern: pattern),
+           let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+           let oldRange = Range(match.range(at: 1), in: line),
+           let newRange = Range(match.range(at: 2), in: line) {
+          oldLine = Int(line[oldRange]) ?? 1
+          newLine = Int(line[newRange]) ?? 1
+        }
+        rows.append(GitDiffRow(id: rows.count, oldLine: nil, newLine: nil,
+                               leftText: line, rightText: line, kind: .header))
+        continue
+      }
+      guard inHunk, let marker = line.first else { continue }
+      let value = String(line.dropFirst())
+      switch marker {
+      case "+":
+        additions.append((newLine, value))
+        newLine += 1
+      case "-":
+        deletions.append((oldLine, value))
+        oldLine += 1
+      case " ":
+        flushChanges()
+        rows.append(GitDiffRow(id: rows.count, oldLine: oldLine, newLine: newLine,
+                               leftText: value, rightText: value, kind: .context))
+        oldLine += 1
+        newLine += 1
+      case "\\":
+        continue
+      default:
+        continue
+      }
+    }
+    flushChanges()
+    return rows
+  }
+
+  public static func conflictVersions(directory: URL, executable: String, path: String) async throws -> GitConflictVersions {
+    try validatePath(path)
+    return try await Task.detached(priority: .utility) {
+      func stage(_ number: Int) -> String? {
+        let result = try? run(directory, executable, ["show", ":\(number):\(path)"], allowFailure: true, trimOutput: false)
+        guard let result, result.status == 0 else { return nil }
+        return String(data: result.data, encoding: .utf8)
+      }
+      let fileURL = directory.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
+      let root = directory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+      guard fileURL.path.hasPrefix(root) else { throw PMError("冲突文件路径无效") }
+      let working = try? String(contentsOf: fileURL, encoding: .utf8)
+      return GitConflictVersions(base: stage(1), ours: stage(2), theirs: stage(3), working: working)
+    }.value
+  }
+
+  public static func writeConflictResolution(directory: URL, executable: String, path: String, content: String) async throws {
+    try validatePath(path)
+    try await Task.detached(priority: .userInitiated) {
+      let fileURL = directory.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
+      let root = directory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+      guard fileURL.path.hasPrefix(root) else { throw PMError("冲突文件路径无效") }
+      try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try content.write(to: fileURL, atomically: true, encoding: .utf8)
+      _ = try run(directory, executable, ["add", "--", literalPath(path)])
+    }.value
+  }
+
+  public static func stashes(directory: URL, executable: String) async throws -> [GitStash] {
+    try await Task.detached(priority: .utility) {
+      let output = try run(directory, executable, ["stash", "list", "--format=%gd%x1f%H%x1f%gs"]).output
+      return output.split(separator: "\n").compactMap { line in
+        let fields = line.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
+        guard fields.count == 3 else { return nil }
+        return GitStash(reference: fields[0], hash: fields[1], message: fields[2])
+      }
+    }.value
+  }
+
+  public static func stashSave(directory: URL, executable: String, message: String, includeUntracked: Bool) async throws {
+    var arguments = ["stash", "push"]
+    if includeUntracked { arguments.append("-u") }
+    let value = message.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !value.isEmpty { arguments += ["-m", value] }
+    try await perform(directory, executable, arguments)
+  }
+
+  public static func stashApply(directory: URL, executable: String, reference: String, pop: Bool = false) async throws {
+    try validateStashReference(reference)
+    try await perform(directory, executable, ["stash", pop ? "pop" : "apply", reference])
+  }
+
+  public static func stashDrop(directory: URL, executable: String, reference: String) async throws {
+    try validateStashReference(reference)
+    try await perform(directory, executable, ["stash", "drop", reference])
+  }
+
+  public static func cherryPick(directory: URL, executable: String, commit: String) async throws {
+    try validateCommit(commit)
+    try await perform(directory, executable, ["cherry-pick", commit])
+  }
+
+  public static func cherryPickContinue(directory: URL, executable: String) async throws {
+    try await perform(directory, executable, ["-c", "core.editor=true", "cherry-pick", "--continue"])
+  }
+
+  public static func cherryPickAbort(directory: URL, executable: String) async throws {
+    try await perform(directory, executable, ["cherry-pick", "--abort"])
+  }
+
+  public static func rebaseStart(directory: URL, executable: String, onto: String) async throws {
+    try validateBranch(onto, directory: directory, executable: executable)
+    try await perform(directory, executable, ["-c", "core.editor=true", "rebase", onto])
+  }
+
+  public static func rebaseContinue(directory: URL, executable: String) async throws {
+    try await perform(directory, executable, ["-c", "core.editor=true", "rebase", "--continue"])
+  }
+
+  public static func rebaseSkip(directory: URL, executable: String) async throws {
+    try await perform(directory, executable, ["rebase", "--skip"])
+  }
+
+  public static func rebaseAbort(directory: URL, executable: String) async throws {
+    try await perform(directory, executable, ["rebase", "--abort"])
+  }
+
+  public static func operationState(directory: URL, executable: String) async throws -> (rebase: Bool, cherryPick: Bool) {
+    try await Task.detached(priority: .utility) {
+      let rebaseMerge = try run(directory, executable, ["rev-parse", "--git-path", "rebase-merge"]).output
+      let rebaseApply = try run(directory, executable, ["rev-parse", "--git-path", "rebase-apply"]).output
+      let cherryHead = try run(directory, executable, ["rev-parse", "--git-path", "CHERRY_PICK_HEAD"]).output
+      func exists(_ path: String) -> Bool {
+        let url = URL(fileURLWithPath: path, relativeTo: directory).standardizedFileURL
+        return FileManager.default.fileExists(atPath: url.path)
+      }
+      return (exists(rebaseMerge) || exists(rebaseApply), exists(cherryHead))
+    }.value
+  }
+
+  private static func validateStashReference(_ reference: String) throws {
+    guard reference.range(of: #"^stash@\{\d+\}$"#, options: .regularExpression) != nil else {
+      throw PMError("Stash 引用无效")
+    }
+  }
+
+  private static func validateCommit(_ commit: String) throws {
+    guard commit.range(of: #"^[0-9a-fA-F]{7,40}$"#, options: .regularExpression) != nil else {
+      throw PMError("Commit SHA 无效")
+    }
+  }
+
   static func parseStatusOutput(_ output: String) -> [GitChange] {
     let entries = output.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
     var result: [GitChange] = []
@@ -222,7 +430,8 @@ public enum GitManager {
   }
 
   private static func run(
-    _ directory: URL, _ executable: String, _ arguments: [String], allowFailure: Bool = false
+    _ directory: URL, _ executable: String, _ arguments: [String],
+    allowFailure: Bool = false, trimOutput: Bool = true
   ) throws -> CommandResult {
     guard directory.isFileURL, directory.path.hasPrefix("/"),
       FileManager.default.fileExists(atPath: directory.path),
@@ -245,11 +454,12 @@ public enum GitManager {
       pipe.fileHandleForWriting.closeFile()
       let data = pipe.fileHandleForReading.readDataToEndOfFile()
       process.waitUntilExit()
-      let output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+      let decoded = String(decoding: data, as: UTF8.self)
+      let output = trimOutput ? decoded.trimmingCharacters(in: .whitespacesAndNewlines) : decoded
       if process.terminationStatus != 0 && !allowFailure {
         throw PMError(output.isEmpty ? "Git 操作失败（退出码 \(process.terminationStatus)）" : sanitized(output))
       }
-      return CommandResult(output: output, status: process.terminationStatus)
+      return CommandResult(output: output, status: process.terminationStatus, data: data)
     } catch let error as PMError {
       throw error
     } catch {
