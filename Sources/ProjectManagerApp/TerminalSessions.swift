@@ -106,12 +106,12 @@
     let directoryPath: String
     let model: GitWorkspaceModel
 
-    @MainActor init(repository: Repository, directory: URL, model: GitWorkspaceModel = GitWorkspaceModel()) {
+    @MainActor init(repository: Repository, directory: URL, model: GitWorkspaceModel? = nil) {
       id = "git:\(repository.id)"
       repositoryID = repository.id
       repositoryName = repository.displayName
       directoryPath = directory.path
-      self.model = model
+      self.model = model ?? GitWorkspaceModel()
     }
 
     static func == (lhs: ProjectGitTab, rhs: ProjectGitTab) -> Bool { lhs.id == rhs.id }
