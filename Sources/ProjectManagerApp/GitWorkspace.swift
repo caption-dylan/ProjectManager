@@ -1233,19 +1233,54 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func exportCommitPatches(for contextCommit: GitCommit) {
     let selected = model.selectedCommitHashes.contains(contextCommit.hash)
-      ? model.historyCommits.filter { model.selectedCommitHashes.contains($0.hash) }.reversed().map(\.hash)
-      : [contextCommit.hash]
-    guard !selected.isEmpty else { return }
-    let panel = NSSavePanel()
-    panel.title = selected.count > 1 ? "导出 \(selected.count) 个提交的补丁" : "导出提交补丁"
-    panel.nameFieldStringValue = selected.count == 1 ? "\(contextCommit.shortHash).patch" : "selected-commits.patch"
-    panel.allowedFileTypes = ["patch"]
-    guard panel.runModal() == .OK, let url = panel.url else { return }
-    run("导出 \(selected.count) 个提交的补丁") {
-      let patch = try await GitManager.commitPatches(
-        directory: directory, executable: gitExecutable, commits: selected
-      )
-      try Data(patch.utf8).write(to: url, options: .atomic)
+      ? model.historyCommits.filter { model.selectedCommitHashes.contains($0.hash) }.reversed()
+      : [contextCommit]
+    let commits = Array(selected)
+    guard !commits.isEmpty else { return }
+
+    let preview = commits.prefix(8).map { "• \\$0.shortHash  \\$0.message" }.joined(separator: "\n")
+    let remainder = commits.count > 8 ? "\n…以及另外 \\(commits.count - 8) 个提交" : ""
+    let separateOption = NSButton(checkboxWithTitle: "每个提交单独生成补丁（按顺序编号）", target: nil, action: nil)
+    separateOption.state = .off
+
+    let alert = NSAlert()
+    alert.messageText = "创建补丁"
+    alert.informativeText = "已选择 \\(commits.count) 个提交。\n\n\\(preview)\\(remainder)\n\n选择生成方式："
+    alert.accessoryView = separateOption
+    alert.addButton(withTitle: "继续")
+    alert.addButton(withTitle: "取消")
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+    if separateOption.state == .on {
+      let panel = NSOpenPanel()
+      panel.title = "选择补丁保存文件夹"
+      panel.prompt = "保存补丁"
+      panel.canChooseDirectories = true
+      panel.canChooseFiles = false
+      panel.allowsMultipleSelection = false
+      guard panel.runModal() == .OK, let folder = panel.url else { return }
+      run("生成 \\(commits.count) 个独立补丁") {
+        for (index, commit) in commits.enumerated() {
+          let patch = try await GitManager.commitPatches(
+            directory: directory, executable: gitExecutable, commits: [commit.hash]
+          )
+          let filename = String(format: "patch%04d-%@.patch", index + 1, commit.shortHash)
+          let destination = folder.appendingPathComponent(filename)
+          try Data(patch.utf8).write(to: destination, options: .atomic)
+        }
+      }
+    } else {
+      let panel = NSSavePanel()
+      panel.title = "保存合并补丁"
+      panel.nameFieldStringValue = commits.count == 1 ? "\\(commits[0].shortHash).patch" : "selected-commits.patch"
+      panel.allowedFileTypes = ["patch"]
+      guard panel.runModal() == .OK, let url = panel.url else { return }
+      run("生成 \\(commits.count) 个提交的补丁") {
+        let patch = try await GitManager.commitPatches(
+          directory: directory, executable: gitExecutable, commits: commits.map(\\.hash)
+        )
+        try Data(patch.utf8).write(to: url, options: .atomic)
+      }
     }
   }
 
