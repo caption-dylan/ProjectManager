@@ -3,6 +3,13 @@ import AppKit
 import PMCore
 import SwiftUI
 
+private struct GitReferenceTreeNode: Identifiable {
+  let name: String
+  let fullPath: String
+  let children: [GitReferenceTreeNode]
+  var id: String { fullPath }
+}
+
 private struct GitRemoteBranchGroup: Identifiable {
   let remote: String
   let branches: [String]
@@ -35,6 +42,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   @Published var historySelectedRef: String?
   @Published var showingWorkingCopy: Bool = true
   @Published var collapsedReferenceSections: Set<String> = ["远程分支"]
+  @Published var expandedReferenceFolders: Set<String> = []
   @Published var copiedSHAKey: String?
   @Published var pendingDiscardChange: GitChange?
   @Published var pendingDiscardChanges: [GitChange] = []
@@ -793,10 +801,78 @@ private struct GitRemoteBranchGroup: Identifiable {
         model.showingWorkingCopy = false
         loadHistory(ref: nil)
       }
-      ForEach(value.branches, id: \.self) { branch in
-        localBranchReferenceItem(branch, snapshot: value)
+      ForEach(makeReferenceTree(value.branches), id: \.id) { node in
+        referenceTreeNode(node, depth: 0) { branch in
+          AnyView(localBranchReferenceItem(branch, snapshot: value))
+        }
       }
     }
+  }
+
+  private func makeReferenceTree(_ paths: [String]) -> [GitReferenceTreeNode] {
+    final class BuilderNode {
+      let name: String
+      let fullPath: String
+      var children: [String: BuilderNode] = [:]
+      init(name: String, fullPath: String) { self.name = name; self.fullPath = fullPath }
+    }
+    let root = BuilderNode(name: "", fullPath: "")
+    for path in paths.sorted() {
+      let parts = path.split(separator: "/").map(String.init)
+      var parent = root
+      var prefix = ""
+      for part in parts {
+        prefix = prefix.isEmpty ? part : "\(prefix)/\(part)"
+        if parent.children[part] == nil {
+          parent.children[part] = BuilderNode(name: part, fullPath: prefix)
+        }
+        parent = parent.children[part]!
+      }
+    }
+    func convert(_ node: BuilderNode) -> GitReferenceTreeNode {
+      GitReferenceTreeNode(
+        name: node.name,
+        fullPath: node.fullPath,
+        children: node.children.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(convert)
+      )
+    }
+    return root.children.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(convert)
+  }
+
+  private func referenceTreeNode(
+    _ node: GitReferenceTreeNode,
+    depth: Int,
+    leaf: @escaping (String) -> AnyView
+  ) -> AnyView {
+    if node.children.isEmpty {
+      return leaf(node.fullPath).padding(.leading, CGFloat(depth) * 16)
+    }
+    let expanded = model.expandedReferenceFolders.contains(node.fullPath)
+    return AnyView(VStack(alignment: .leading, spacing: 2) {
+      Button {
+        if expanded { model.expandedReferenceFolders.remove(node.fullPath) }
+        else { model.expandedReferenceFolders.insert(node.fullPath) }
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: expanded ? "chevron.down" : "chevron.right")
+            .font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary).frame(width: 10)
+          Image(systemName: expanded ? "folder.fill" : "folder")
+            .foregroundStyle(.secondary).frame(width: 15)
+          Text(node.name).font(.system(.caption, weight: .medium))
+          Spacer(minLength: 0)
+          Text("\(node.children.count)").font(.caption2).foregroundStyle(.tertiary)
+        }
+        .padding(.leading, CGFloat(depth) * 16 + 7)
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      if expanded {
+        ForEach(node.children) { child in
+          referenceTreeNode(child, depth: depth + 1, leaf: leaf)
+        }
+      }
+    })
   }
 
   private func localBranchReferenceItem(_ branch: String, snapshot value: GitRepositorySnapshot) -> some View {
@@ -844,8 +920,10 @@ private struct GitRemoteBranchGroup: Identifiable {
   private var remoteBranchReferenceSections: some View {
     ForEach(remoteBranchGroups) { group in
       referenceSection(group.remote, symbol: "network") {
-        ForEach(group.branches, id: \.self) { branch in
-          remoteBranchReferenceItem(branch, remote: group.remote)
+        ForEach(makeReferenceTree(group.branches.map { $0.replacingOccurrences(of: "\(group.remote)/", with: "") }), id: \.id) { node in
+          referenceTreeNode(node, depth: 0) { branch in
+            AnyView(remoteBranchReferenceItem("\(group.remote)/\(branch)", remote: group.remote))
+          }
         }
       }
     }
@@ -1571,15 +1649,6 @@ private struct GitRemoteBranchGroup: Identifiable {
                   select(change, staged: staged)
                 } label: {
                   HStack(spacing: 0) {
-                    // Visible tree rails and branch connector make directory depth
-                    // readable even when the separate path column is narrow.
-                    if components.count > 1 {
-                      Text(String(repeating: "│   ", count: max(0, components.count - 2)) + "└─")
-                        .font(.system(size: 10, weight: .regular, design: .monospaced))
-                        .foregroundStyle(Color.secondary.opacity(0.72))
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.trailing, 5)
-                    }
                     HStack(spacing: 7) {
                       Image(systemName: change.isConflict ? "exclamationmark.triangle.fill" : (change.isUntracked ? "plus.circle.fill" : "doc.text"))
                         .foregroundStyle(change.isConflict ? Color.orange : (change.isUntracked ? Color.green : Color.secondary))
@@ -1594,8 +1663,7 @@ private struct GitRemoteBranchGroup: Identifiable {
                         .foregroundStyle(.secondary)
                     }
                   }
-                  .padding(.leading, CGFloat(max(0, components.count - 1)) * 18 + 7)
-                  .padding(.trailing, 7)
+                  .padding(.horizontal, 7)
                   .frame(maxWidth: .infinity, minHeight: 29, alignment: .leading)
                   .background(
                     model.selectedPath == change.path && model.selectedDiffIsStaged == staged
