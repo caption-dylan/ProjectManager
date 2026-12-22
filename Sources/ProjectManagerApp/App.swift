@@ -894,7 +894,10 @@
 
   @MainActor private struct ProjectTabsBar: View {
     @ObservedObject var tabs: ProjectDetailTabs
-    let availableWidth: CGFloat
+    // Keep the principal toolbar item's width independent from live window geometry.
+    // The horizontal scroll view handles additional tabs without resizing the toolbar
+    // on every window-resize step.
+    private let maximumToolbarWidth: CGFloat = 420
     private let homeWidth: CGFloat = 122
     private func tabWidth(_ tab: ProjectDetailSession) -> CGFloat {
       let textWidth = ceil((tab.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width)
@@ -902,7 +905,7 @@
     }
     private var barWidth: CGFloat {
       let desired = tabs.items.isEmpty ? homeWidth : homeWidth + 9 + tabs.items.reduce(CGFloat(0)) { $0 + tabWidth($1) } + CGFloat(max(0, tabs.items.count - 1)) * 4
-      return min(desired, min(640, max(180, availableWidth - 270)))
+      return min(desired, maximumToolbarWidth)
     }
     private func tabShape(first: Bool = false, last: Bool = false) -> UnevenRoundedRectangle {
       UnevenRoundedRectangle(topLeadingRadius: first ? 14 : 7,
@@ -1449,7 +1452,7 @@
     @ToolbarContentBuilder private var dashboardToolbar: some ToolbarContent {
 
         ToolbarItem(placement: .principal) {
-          ProjectTabsBar(tabs: m.detailTabs, availableWidth: workspaceSize.width)
+          ProjectTabsBar(tabs: m.detailTabs)
         }
         ToolbarItemGroup(placement: .primaryAction) {
           Button {
