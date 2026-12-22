@@ -845,7 +845,7 @@ private struct GitRemoteBranchGroup: Identifiable {
     leaf: @escaping (String) -> AnyView
   ) -> AnyView {
     if node.children.isEmpty {
-      return leaf(node.fullPath).padding(.leading, CGFloat(depth) * 16)
+      return AnyView(leaf(node.fullPath).padding(.leading, CGFloat(depth) * 16))
     }
     let expanded = model.expandedReferenceFolders.contains(node.fullPath)
     return AnyView(VStack(alignment: .leading, spacing: 2) {
