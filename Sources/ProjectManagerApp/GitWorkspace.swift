@@ -802,7 +802,7 @@ private struct GitRemoteBranchGroup: Identifiable {
         loadHistory(ref: nil)
       }
       ForEach(makeReferenceTree(value.branches), id: \.id) { node in
-        referenceTreeNode(node, depth: 0) { branch in
+        referenceTreeNode(node, depth: 1) { branch in
           AnyView(localBranchReferenceItem(branch, snapshot: value))
         }
       }
@@ -943,7 +943,7 @@ private struct GitRemoteBranchGroup: Identifiable {
     ForEach(remoteBranchGroups) { group in
       referenceSection(group.remote, symbol: "network") {
         ForEach(makeReferenceTree(group.branches.map { $0.replacingOccurrences(of: "\(group.remote)/", with: "") }), id: \.id) { node in
-          referenceTreeNode(node, depth: 0) { branch in
+          referenceTreeNode(node, depth: 1) { branch in
             AnyView(remoteBranchReferenceItem("\(group.remote)/\(branch)", remote: group.remote))
           }
         }
