@@ -185,8 +185,13 @@
     @Published var bindings: [JenkinsBinding] = [] {
       didSet {
         let nextByProject = Dictionary(grouping: bindings, by: \.projectID)
-        let affectedProjects = Set(bindingsByProject.keys).union(nextByProject.keys).filter {
-          bindingsByProject[$0] != nextByProject[$0]
+        let affectedProjects = Set(bindingsByProject.keys).union(nextByProject.keys).filter { projectID in
+          let previous = (bindingsByProject[projectID] ?? []).sorted { $0.id < $1.id }
+          let next = (nextByProject[projectID] ?? []).sorted { $0.id < $1.id }
+          guard previous.count == next.count else { return true }
+          return zip(previous, next).contains { pair in
+            !pair.0.matchesExecutionConfiguration(pair.1)
+          }
         }
         bindingsByProject = nextByProject
         bindingProjectIDs = Dictionary(bindings.map { ($0.id, $0.projectID) }, uniquingKeysWith: { first, _ in first })
