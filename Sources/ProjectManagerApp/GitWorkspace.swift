@@ -1502,15 +1502,13 @@ private struct GitReferenceTreeNode: Identifiable {
                              with: .color(Color.accentColor), lineWidth: 1.8)
             }
           case "|":
-            // A vertical lane in Git's graph prefix spans the entire commit row.
-            // Drawing only the upper half creates visible gaps between adjacent rows.
-            if incomingConnects(to: column) {
-              var path = Path()
-              path.move(to: CGPoint(x: pointX, y: 0))
-              path.addLine(to: CGPoint(x: pointX, y: centerY))
-              context.stroke(path, with: .color(graphColor(column / 2)),
-                             style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            }
+            // Git's vertical graph lane is continuous through this entire row.
+            // Do not gate it on adjacent-node detection: that can leave visible gaps.
+            var path = Path()
+            path.move(to: CGPoint(x: pointX, y: 0))
+            path.addLine(to: CGPoint(x: pointX, y: size.height))
+            context.stroke(path, with: .color(graphColor(column / 2)),
+                           style: StrokeStyle(lineWidth: 2, lineCap: .round))
           case "/":
             if incomingConnects(to: column) {
               var path = Path()
