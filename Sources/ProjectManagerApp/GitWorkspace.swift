@@ -26,6 +26,8 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var showCreateBranch: Bool = false
   @Published var newBranchName: String = ""
   @Published var selectedCommitHash: String?
+  @Published var selectedCommitHashes: Set<String> = []
+  @Published var commitSelectionAnchorHash: String?
   @Published var historyCommits: [GitCommit] = []
   @Published var filteredCommitGraphRows: [GitCommitGraphRow] = []
   @Published var graphRequestID: Int = 0
@@ -91,6 +93,8 @@ private struct GitReferenceTreeNode: Identifiable {
     historyCommits.removeAll()
     filteredCommitGraphRows.removeAll()
     selectedCommitFiles.removeAll()
+    selectedCommitHashes.removeAll()
+    commitSelectionAnchorHash = nil
     selectedCommitFileDiff = ""
     selectedCommitFileDiffRowsCache.removeAll()
     stashes.removeAll()
@@ -1081,13 +1085,7 @@ private struct GitReferenceTreeNode: Identifiable {
   private func commitGraphItem(_ row: GitCommitGraphRow) -> some View {
     let commit = row.commit
     return Button {
-      model.selectionRevision += 1
-      model.selectedPath = nil
-      model.diff = ""
-      model.diffRowsCache = []
-      model.isLoadingDiff = false
-      model.selectedCommitHash = commit.hash
-      loadSelectedCommitDiff()
+      selectCommit(row)
     } label: {
       HStack(spacing: 8) {
         commitGraph(row)
@@ -1128,7 +1126,7 @@ private struct GitReferenceTreeNode: Identifiable {
       }
       .padding(.horizontal, 8)
       .frame(height: 40)
-      .background(model.selectedCommitHash == commit.hash ? Color.accentColor.opacity(0.11) : .clear,
+      .background(model.selectedCommitHashes.contains(commit.hash) ? Color.accentColor.opacity(0.16) : .clear,
                   in: RoundedRectangle(cornerRadius: 6))
       .contentShape(Rectangle())
     }
@@ -1179,8 +1177,10 @@ private struct GitReferenceTreeNode: Identifiable {
         }
       }
       .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-      Button("创建补丁…", systemImage: "doc.badge.plus") {
-        exportCommitPatch(commit)
+      Button(model.selectedCommitHashes.count > 1
+             ? "为所选 \\(model.selectedCommitHashes.count) 个提交创建补丁…"
+             : "创建补丁…", systemImage: "doc.badge.plus") {
+        exportCommitPatches(for: commit)
       }
       .disabled(model.isBusy)
       Divider()
@@ -1198,6 +1198,55 @@ private struct GitReferenceTreeNode: Identifiable {
       }
     }
     .disabled(model.isBusy)
+  }
+
+  private func selectCommit(_ row: GitCommitGraphRow) {
+    let commit = row.commit
+    let modifiers = NSEvent.modifierFlags
+    let visibleHashes = model.filteredCommitGraphRows.map(\\.commit.hash)
+    if modifiers.contains(.shift),
+       let anchor = model.commitSelectionAnchorHash,
+       let anchorIndex = visibleHashes.firstIndex(of: anchor),
+       let targetIndex = visibleHashes.firstIndex(of: commit.hash) {
+      let lower = min(anchorIndex, targetIndex)
+      let upper = max(anchorIndex, targetIndex)
+      model.selectedCommitHashes = Set(visibleHashes[lower...upper])
+    } else if modifiers.contains(.command) {
+      if model.selectedCommitHashes.contains(commit.hash) {
+        model.selectedCommitHashes.remove(commit.hash)
+      } else {
+        model.selectedCommitHashes.insert(commit.hash)
+      }
+      model.commitSelectionAnchorHash = commit.hash
+    } else {
+      model.selectedCommitHashes = [commit.hash]
+      model.commitSelectionAnchorHash = commit.hash
+    }
+    model.selectionRevision += 1
+    model.selectedPath = nil
+    model.diff = ""
+    model.diffRowsCache = []
+    model.isLoadingDiff = false
+    model.selectedCommitHash = commit.hash
+    loadSelectedCommitDiff()
+  }
+
+  private func exportCommitPatches(for contextCommit: GitCommit) {
+    let selected = model.selectedCommitHashes.contains(contextCommit.hash)
+      ? model.historyCommits.filter { model.selectedCommitHashes.contains($0.hash) }.reversed().map(\\.hash)
+      : [contextCommit.hash]
+    guard !selected.isEmpty else { return }
+    let panel = NSSavePanel()
+    panel.title = selected.count > 1 ? "导出 \\(selected.count) 个提交的补丁" : "导出提交补丁"
+    panel.nameFieldStringValue = selected.count == 1 ? "\\(contextCommit.shortHash).patch" : "selected-commits.patch"
+    panel.allowedContentTypes = [.init(filenameExtension: "patch")!]
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    run("导出 \\(selected.count) 个提交的补丁") {
+      let patch = try await GitManager.commitPatches(
+        directory: directory, executable: gitExecutable, commits: selected
+      )
+      try Data(patch.utf8).write(to: url, options: .atomic)
+    }
   }
 
   private func confirmGitAction(_ message: String) -> Bool {
@@ -1462,6 +1511,8 @@ private struct GitReferenceTreeNode: Identifiable {
     model.historyCanLoadMore = true
     model.isLoadingMoreHistory = false
     model.selectedCommitHash = nil
+    model.selectedCommitHashes.removeAll()
+    model.commitSelectionAnchorHash = nil
     model.isLoadingCommitDiff = true
     model.selectedCommitFiles = []
     model.selectedCommitFilePath = nil
