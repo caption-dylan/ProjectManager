@@ -89,9 +89,15 @@ final class GitManagerTests: XCTestCase {
     let unstaged = try await GitManager.diff(
       directory: root, executable: "/usr/bin/git", path: "Activity.java", staged: false
     )
+    XCTAssertFalse(staged.isEmpty, "Staged file diff must not be empty")
+    XCTAssertFalse(unstaged.isEmpty, "Unstaged file diff must not be empty")
+    XCTAssertTrue(staged.contains("diff --git"), staged)
+    XCTAssertTrue(unstaged.contains("diff --git"), unstaged)
     XCTAssertTrue(staged.contains("+staged content"), staged)
     XCTAssertTrue(unstaged.contains("-staged content"), unstaged)
     XCTAssertTrue(unstaged.contains("+unstaged content"), unstaged)
+    XCTAssertFalse(GitManager.diffRows(staged).isEmpty, "Staged patch must produce visible diff rows")
+    XCTAssertFalse(GitManager.diffRows(unstaged).isEmpty, "Unstaged patch must produce visible diff rows")
   }
   func testPartialStageAndUnstageOnlySelectedDiffRow() async throws {
     let root = FileManager.default.temporaryDirectory
