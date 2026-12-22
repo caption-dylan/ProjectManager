@@ -37,6 +37,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var isLoadingMoreHistory: Bool = false
   @Published var historyRequestID: Int = 0
   @Published var historySelectedRef: String?
+  @Published var historyShowsAllBranches: Bool = true
   @Published var showingWorkingCopy: Bool = true
   @Published var collapsedReferenceSections: Set<String> = ["远程分支"]
   @Published var expandedReferenceFolders: Set<String> = []
@@ -679,6 +680,35 @@ private struct GitReferenceTreeNode: Identifiable {
             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
           }.buttonStyle(.plain)
         }
+        Divider().frame(height: 22)
+        Menu {
+          Button {
+            model.showingWorkingCopy = false
+            loadHistory(ref: nil)
+          } label: {
+            if model.historyShowsAllBranches {
+              Label("所有分支", systemImage: "checkmark")
+            } else {
+              Text("所有分支")
+            }
+          }
+          Divider()
+          Button {
+            model.showingWorkingCopy = false
+            loadHistory(ref: "refs/heads/\\(value.branch)")
+          } label: {
+            if !model.historyShowsAllBranches,
+               model.historySelectedRef == "refs/heads/\\(value.branch)" {
+              Label("当前分支（\\(value.branch)）", systemImage: "checkmark")
+            } else {
+              Text("当前分支（\\(value.branch)）")
+            }
+          }
+        } label: {
+          Label(historyScopeTitle, systemImage: "point.3.connected.trianglepath.dotted")
+            .font(.caption)
+        }
+        .menuStyle(.borderlessButton)
         Divider().frame(height: 22)
         Toggle("远程分支", isOn: $model.historyShowRemoteBranches)
           .toggleStyle(.checkbox).font(.caption)
@@ -1733,10 +1763,20 @@ private struct GitReferenceTreeNode: Identifiable {
     }
   }
 
+  private var historyScopeTitle: String {
+    if model.historyShowsAllBranches { return "所有分支" }
+    guard let ref = model.historySelectedRef else { return "所有分支" }
+    if ref.hasPrefix("refs/heads/") { return String(ref.dropFirst("refs/heads/".count)) }
+    if ref.hasPrefix("refs/remotes/") { return String(ref.dropFirst("refs/remotes/".count)) }
+    if ref.hasPrefix("refs/tags/") { return String(ref.dropFirst("refs/tags/".count)) }
+    return "指定引用"
+  }
+
   private func loadHistory(ref: String?) {
     model.historyRequestID += 1
     let requestID = model.historyRequestID
     model.historySelectedRef = ref
+    model.historyShowsAllBranches = ref == nil
     model.historyCommits = []
     model.filteredCommitGraphRows = []
     model.historyHasLoaded = false
