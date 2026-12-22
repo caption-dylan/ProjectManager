@@ -1097,6 +1097,9 @@
     var initialTrailingWidth: CGFloat = 320
     var didSetInitialPosition = false
     var onResizeEnded: ((CGFloat) -> Void)?
+    private var pendingDividerPosition: CGFloat?
+    private var dividerPreview: NSView?
+    private var isDraggingDivider = false
 
     override func layout() {
       super.layout()
@@ -1105,11 +1108,70 @@
       setPosition(max(300, bounds.width - initialTrailingWidth), ofDividerAt: 0)
     }
 
+    private var dividerHitRect: NSRect {
+      let dividerWidth = max(8, dividerThickness + 6)
+      let dividerX = (subviews.first?.frame.maxX ?? 0) + dividerThickness / 2
+      return NSRect(x: dividerX - dividerWidth / 2, y: bounds.minY,
+                    width: dividerWidth, height: bounds.height)
+    }
+
+    override func resetCursorRects() {
+      super.resetCursorRects()
+      addCursorRect(dividerHitRect, cursor: .resizeLeftRight)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+      let point = convert(event.locationInWindow, from: nil)
+      guard dividerHitRect.contains(point) else {
+        super.mouseDown(with: event)
+        return
+      }
+      isDraggingDivider = true
+      let dividerWidth = max(2, dividerThickness)
+      let preview = NSView(frame: NSRect(
+        x: point.x - dividerWidth / 2, y: bounds.minY,
+        width: dividerWidth, height: bounds.height
+      ))
+      preview.wantsLayer = true
+      preview.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.55).cgColor
+      preview.layer?.cornerRadius = dividerWidth / 2
+      addSubview(preview, positioned: .above, relativeTo: nil)
+      dividerPreview = preview
+      pendingDividerPosition = point.x
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+      guard isDraggingDivider, let preview = dividerPreview else {
+        super.mouseDragged(with: event)
+        return
+      }
+      let point = convert(event.locationInWindow, from: nil)
+      let lower = max(300, bounds.width - 460)
+      let upper = min(bounds.width - 260, bounds.width - 300)
+      let position = min(max(point.x, lower), upper)
+      pendingDividerPosition = position
+      preview.frame.origin.x = position - preview.frame.width / 2
+    }
+
     override func mouseUp(with event: NSEvent) {
-      super.mouseUp(with: event)
+      guard isDraggingDivider else {
+        super.mouseUp(with: event)
+        return
+      }
+      let point = convert(event.locationInWindow, from: nil)
+      let lower = max(300, bounds.width - 460)
+      let upper = min(bounds.width - 260, bounds.width - 300)
+      let position = min(max(pendingDividerPosition ?? point.x, lower), upper)
+      dividerPreview?.removeFromSuperview()
+      dividerPreview = nil
+      pendingDividerPosition = nil
+      isDraggingDivider = false
+      setPosition(position, ofDividerAt: 0)
       let width = subviews.last?.frame.width ?? initialTrailingWidth
       onResizeEnded?(min(460, max(260, width)))
     }
+
+    var isDividerBeingDragged: Bool { isDraggingDivider }
   }
 
   @MainActor private struct ProjectDetailResizableSplit: NSViewRepresentable {
@@ -1147,8 +1209,12 @@
 
     func updateNSView(_ split: ProjectDetailNSSplitView, context: Context) {
       context.coordinator.onResize = onResize
-      context.coordinator.leadingHost?.rootView = leading
-      context.coordinator.trailingHost?.rootView = trailing
+      // Do not rebuild either SwiftUI hosting tree while the divider is being dragged.
+      // The divider is a lightweight preview; actual pane layout happens on mouse-up.
+      if !split.isDividerBeingDragged {
+        context.coordinator.leadingHost?.rootView = leading
+        context.coordinator.trailingHost?.rootView = trailing
+      }
       if !split.didSetInitialPosition {
         split.initialTrailingWidth = trailingWidth
         split.needsLayout = true

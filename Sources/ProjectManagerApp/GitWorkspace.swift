@@ -70,6 +70,25 @@ import SwiftUI
         labels.contains { $0.localizedCaseInsensitiveContains(query) }
     }
   }
+  private func formattedCommitDate(_ value: String) -> String {
+    guard let date = Self.commitDateParser.date(from: value) else { return value }
+    return Self.commitDateFormatter.string(from: date)
+  }
+
+  private static let commitDateParser: ISO8601DateFormatter = {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime]
+    return formatter
+  }()
+
+  private static let commitDateFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(secondsFromGMT: 8 * 60 * 60)
+    formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    return formatter
+  }()
+
   private func visibleDecorations(for commit: GitCommit) -> [String] {
     historyShowRemoteBranches
       ? commit.decorations
@@ -99,8 +118,14 @@ import SwiftUI
       Divider()
       if let snapshot {
         if showHistory {
-          commitHistoryWorkspace(snapshot)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+          HStack(spacing: 0) {
+            referenceSidebar(snapshot)
+              .frame(width: 220)
+            Rectangle().fill(.quaternary).frame(width: 1)
+            commitHistoryWorkspace(snapshot)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
           HStack(spacing: 0) {
             changeSidebar(snapshot)
@@ -361,7 +386,7 @@ import SwiftUI
         Text("提交说明").frame(maxWidth: .infinity, alignment: .leading)
         Text("Commit").frame(width: 78, alignment: .leading)
         Text("作者").frame(width: 110, alignment: .leading)
-        Text("日期 / 时间").frame(width: 158, alignment: .leading)
+        Text("日期 / 时间 (+08:00)").frame(width: 158, alignment: .leading)
       }
       .font(.caption2.weight(.semibold))
       .foregroundStyle(.secondary)
@@ -551,7 +576,7 @@ import SwiftUI
         Text(commit.author)
           .font(.caption2).foregroundStyle(.secondary)
           .lineLimit(1).frame(width: 110, alignment: .leading)
-        Text(commit.date.replacingOccurrences(of: "T", with: " "))
+        Text(formattedCommitDate(commit.date))
           .font(.system(.caption2, design: .monospaced))
           .foregroundStyle(.secondary).lineLimit(1)
           .frame(width: 158, alignment: .leading)
