@@ -99,7 +99,7 @@
     let rootPath: String
   }
 
-  struct ProjectGitTab: Identifiable, Hashable {
+  @MainActor struct ProjectGitTab: Identifiable, Hashable {
     let id: String
     let repositoryID: Int64
     let repositoryName: String
