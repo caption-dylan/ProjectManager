@@ -1208,8 +1208,8 @@ private struct GitReferenceTreeNode: Identifiable {
       : [contextCommit]
     guard !commits.isEmpty else { return }
 
-    let preview = commits.prefix(10).map { "• \\($0.shortHash)  \\($0.message)" }.joined(separator: "\\n")
-    let remainder = commits.count > 10 ? "\\n…以及另外 \\(commits.count - 10) 个提交" : ""
+    let preview = commits.prefix(10).map { "• \($0.shortHash)  \($0.message)" }.joined(separator: "\n")
+    let remainder = commits.count > 10 ? "\n…以及另外 \(commits.count - 10) 个提交" : ""
     let autoCommitOption = NSButton(checkboxWithTitle: "遴选成功后自动创建提交", target: nil, action: nil)
     autoCommitOption.state = .on
     let includeCommitIDOption = NSButton(checkboxWithTitle: "在提交说明中附加原始 Commit SHA", target: nil, action: nil)
@@ -1227,11 +1227,11 @@ private struct GitReferenceTreeNode: Identifiable {
     for mergeCommit in commits where mergeCommit.isMerge {
       let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 270, height: 26), pullsDown: false)
       for (index, parent) in mergeCommit.parents.enumerated() {
-        popup.addItem(withTitle: "父提交 \\(index + 1) · \\(String(parent.prefix(8)))")
+        popup.addItem(withTitle: "父提交 \(index + 1) · \(String(parent.prefix(8)))")
       }
       popup.selectItem(at: 0)
       let row = NSStackView(views: [
-        NSTextField(labelWithString: "\\(mergeCommit.shortHash) 主线父提交"),
+        NSTextField(labelWithString: "\(mergeCommit.shortHash) 主线父提交"),
         popup
       ])
       row.orientation = .horizontal
@@ -1247,7 +1247,7 @@ private struct GitReferenceTreeNode: Identifiable {
 
     let alert = NSAlert()
     alert.messageText = "遴选提交"
-    alert.informativeText = "将按从旧到新的顺序，把以下 \\(commits.count) 个提交应用到当前分支。\n\n\\(preview)\\(remainder)"
+    alert.informativeText = "将按从旧到新的顺序，把以下 \(commits.count) 个提交应用到当前分支。\n\n\(preview)\(remainder)"
     alert.accessoryView = accessory
     alert.addButton(withTitle: "遴选")
     alert.addButton(withTitle: "取消")
@@ -1256,10 +1256,10 @@ private struct GitReferenceTreeNode: Identifiable {
     let mainlineParents = Dictionary(uniqueKeysWithValues: parentSelectors.map {
       ($0.commit.hash, $0.popup.indexOfSelectedItem + 1)
     })
-    let hashes = commits.map(\\.hash)
+    let hashes = commits.map(\.hash)
     let autoCommit = autoCommitOption.state == .on
     let includeCommitIDs = autoCommit && includeCommitIDOption.state == .on
-    let title = autoCommit ? "遴选 \\(commits.count) 个提交" : "遴选 \\(commits.count) 个提交（保留在暂存区）"
+    let title = autoCommit ? "遴选 \(commits.count) 个提交" : "遴选 \(commits.count) 个提交（保留在暂存区）"
     run(title) {
       try await GitManager.cherryPickSelection(
         directory: directory,
