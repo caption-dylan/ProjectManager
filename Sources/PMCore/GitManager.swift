@@ -660,7 +660,7 @@ public enum GitManager {
         ).output
         if !patch.isEmpty { patches.append(patch.hasSuffix("\n") ? patch : patch + "\n") }
       }
-      return patches.joined(separator: "\n")
+      return patches.joined()
     }.value
   }
 
