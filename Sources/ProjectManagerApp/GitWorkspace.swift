@@ -204,7 +204,7 @@ private struct GitRemoteBranchGroup: Identifiable {
           .padding(.bottom, WorkspaceDesign.page)
       }
     }
-    .task(id: directory.path) { refresh() }
+    .task(id: directory.path) { if snapshot == nil { refresh(forceFull: true) } }
     .onChange(of: historySearchText) { _ in rebuildCommitGraphCache() }
     .alert("Git 操作失败", isPresented: Binding(
       get: { errorMessage != nil },
@@ -346,7 +346,7 @@ private struct GitRemoteBranchGroup: Identifiable {
       }
       .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
       if isBusy { ProgressView().controlSize(.small) }
-      WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新 Git 状态") { refresh() }
+      WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新 Git 状态") { refresh(forceFull: true) }
         .disabled(isBusy)
       Menu {
         Button("Fetch", systemImage: "arrow.down.to.line") {
@@ -1741,6 +1741,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   }
 
   private func select(_ change: GitChange, staged: Bool) {
+    model.selectionRevision += 1
     selectedPath = change.path
     selectedDiffIsStaged = staged
     selectedDiffRowIDs.removeAll()
@@ -1756,6 +1757,8 @@ private struct GitRemoteBranchGroup: Identifiable {
     }
     let path = selectedPath
     let staged = selectedDiffIsStaged
+    model.diffRequestID += 1
+    let requestID = model.diffRequestID
     diff = ""
     diffRowsCache = []
     isLoadingDiff = true
@@ -1765,14 +1768,17 @@ private struct GitRemoteBranchGroup: Identifiable {
           directory: directory, executable: gitExecutable,
           path: path, staged: staged
         )
-        guard self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
+        guard !model.isClosed, model.diffRequestID == requestID,
+              self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
         let rows = await GitManager.diffRowsAsync(value)
-        guard self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
+        guard !model.isClosed, model.diffRequestID == requestID,
+              self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
         diff = value
         diffRowsCache = rows
         isLoadingDiff = false
       } catch {
-        guard self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
+        guard !model.isClosed, model.diffRequestID == requestID,
+              self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
         diff = error.localizedDescription
         diffRowsCache = []
         isLoadingDiff = false
@@ -1780,41 +1786,64 @@ private struct GitRemoteBranchGroup: Identifiable {
     }
   }
 
-  private func refresh() {
-    guard !isBusy else { return }
+  private func refresh(forceFull: Bool = false) {
+    guard !isBusy, !model.isClosed else { return }
+    model.refreshRequestID += 1
+    let requestID = model.refreshRequestID
+    let selectionRevision = model.selectionRevision
+    let selectedPathAtStart = selectedPath
+    let selectedStageAtStart = selectedDiffIsStaged
+    let existingSnapshot = snapshot
+    let shouldLoadMetadata = forceFull || existingSnapshot == nil || model.metadataInvalidated
+
     isBusy = true
-    busyTitle = "正在读取 Git 状态…"
+    busyTitle = shouldLoadMetadata ? "正在读取仓库信息…" : "正在刷新文件状态…"
     Task {
       do {
-        snapshot = try await GitManager.snapshot(directory: directory, executable: gitExecutable, includeHistory: false)
+        let fresh: GitRepositorySnapshot
+        if shouldLoadMetadata {
+          fresh = try await GitManager.snapshot(
+            directory: directory, executable: gitExecutable, includeHistory: false
+          )
+        } else if let existingSnapshot {
+          let changes = try await GitManager.workingTreeChanges(
+            directory: directory, executable: gitExecutable
+          )
+          fresh = existingSnapshot.replacingChanges(changes)
+        } else {
+          return
+        }
+
         let operation = try await GitManager.operationState(directory: directory, executable: gitExecutable)
+        guard !model.isClosed, model.refreshRequestID == requestID else { return }
+        snapshot = fresh
+        if shouldLoadMetadata { model.metadataInvalidated = false }
         rebaseInProgress = operation.rebase
         cherryPickInProgress = operation.cherryPick
         if !showingWorkingCopy { loadHistory(ref: historySelectedRef) }
         isBusy = false
         busyTitle = ""
-        if let selectedPath {
-          let hasUnstaged = snapshot?.unstaged.contains(where: { $0.path == selectedPath }) == true
-          let hasStaged = snapshot?.staged.contains(where: { $0.path == selectedPath }) == true
-          if selectedDiffIsStaged && hasStaged {
-            loadDiff()
-          } else if hasUnstaged {
-            selectedDiffIsStaged = false
-            loadDiff()
-          } else if hasStaged {
-            selectedDiffIsStaged = true
-            loadDiff()
-          } else {
-            self.selectedPath = nil
-            diff = ""
-            diffRowsCache = []
-            isLoadingDiff = false
-          }
+
+        // A refresh may update repository data, but it must never replace a newer
+        // user selection made while the background Git commands were running.
+        guard model.selectionRevision == selectionRevision,
+              selectedPath == selectedPathAtStart,
+              selectedDiffIsStaged == selectedStageAtStart,
+              let path = selectedPathAtStart else { return }
+        let stillPresent = selectedStageAtStart
+          ? fresh.staged.contains(where: { $0.path == path })
+          : fresh.unstaged.contains(where: { $0.path == path })
+        if stillPresent {
+          loadDiff()
+        } else {
+          diff = "此文件在当前暂存状态下已没有差异。请在左侧选择另一个状态或文件。"
+          diffRowsCache = []
+          isLoadingDiff = false
         }
       } catch {
+        guard !model.isClosed, model.refreshRequestID == requestID else { return }
         isBusy = false
         busyTitle = ""
-        snapshot = nil
         errorMessage = error.localizedDescription
       }
     }
@@ -1829,11 +1858,13 @@ private struct GitRemoteBranchGroup: Identifiable {
         try await action()
         isBusy = false
         busyTitle = ""
+        model.invalidateMetadata()
         refresh()
       } catch {
         isBusy = false
         busyTitle = ""
         errorMessage = error.localizedDescription
+        model.invalidateMetadata()
         refresh()
       }
     }
