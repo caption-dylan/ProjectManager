@@ -61,7 +61,6 @@
     @Published var buildActions = Set<Int64>()
     @Published var buildActionErrors: [Int64: String] = [:]
     @Published var processes: [Int64: JenkinsProcess] = [:]
-    @Published var buildNotice = ""
   }
 
   @MainActor final class AppModel: ObservableObject {
@@ -177,6 +176,7 @@
     private var bindingProjectIDs: [Int64: Int64] = [:]
     let buildHistory = BuildHistoryState()
     @Published private(set) var buildRevision = 0
+    @Published var buildNotice = ""
     private var dashboardBuildRecords: [DashboardBuildRecord] = []
     var builds: [BuildRecord] {
       get { buildHistory.records }
@@ -1312,7 +1312,6 @@
         },
         onConfigure: { m.recordSearchSelection($0.id); configuringProject = $0 }, onRemove: { remove = $0 },
         onOpenLog: { projectID, route in buildLog = DashboardLogSession(projectID: projectID, route: route) })
-        .equatable()
     }
     private var dashboardHome: some View {
       let filtered = m.filteredProjects(appliedQuery)
@@ -1358,8 +1357,8 @@
           }
         }.foregroundStyle(.secondary).font(.caption.monospacedDigit())
           .padding(.horizontal, margin).padding(.vertical, WorkspaceDesign.compact)
-        if !m.buildActionsState.buildNotice.isEmpty {
-          Text(m.buildActionsState.buildNotice).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
+        if !m.buildNotice.isEmpty {
+          Text(m.buildNotice).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
         }
       }
     }
@@ -1469,7 +1468,7 @@
 
   /// A stable, equatable grid boundary. Presenting a sheet, typing in a form,
   /// changing settings unrelated to the grid, or logging must not rebuild it.
-  @MainActor private struct DashboardGrid: View, Equatable {
+  @MainActor private struct DashboardGrid: View {
     let m: AppModel
     let projects: [Project]
     let mode: ProjectGridMode
@@ -1484,16 +1483,6 @@
     let onConfigure: (Project) -> Void
     let onRemove: (Project) -> Void
     let onOpenLog: (Int64, BuildLogRoute) -> Void
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-      lhs.m === rhs.m && lhs.projects == rhs.projects && lhs.mode == rhs.mode
-        && lhs.layoutWidth == rhs.layoutWidth
-        && lhs.availability == rhs.availability && lhs.tools == rhs.tools
-        && lhs.bindingsRevision == rhs.bindingsRevision && lhs.buildRevision == rhs.buildRevision
-        && lhs.launchState === rhs.launchState
-        && lhs.launchState.launching == rhs.launchState.launching
-        && lhs.launchState.failedLaunchIDs == rhs.launchState.failedLaunchIDs
-        && lhs.exportEnabled == rhs.exportEnabled
-    }
     var body: some View {
       // Reuse the window's measured width instead of nesting another GeometryReader.
       let spacing = CGFloat(ProjectGridMode.spacing)
