@@ -34,6 +34,7 @@ final class PerformanceDiagnostics {
       NSWindow.didBecomeKeyNotification,
       NSWindow.didResignKeyNotification,
       NSWindow.didResizeNotification,
+      NSWindow.didEndLiveResizeNotification,
       NSWindow.didMiniaturizeNotification,
       NSWindow.didDeminiaturizeNotification,
       NSApplication.didBecomeActiveNotification,
@@ -81,7 +82,12 @@ final class PerformanceDiagnostics {
       record(note.name.rawValue, ["active": NSApp.isActive])
       return
     }
-    if note.name == NSWindow.didResizeNotification {
+    if note.name == NSWindow.didEndLiveResizeNotification {
+      let now = DispatchTime.now().uptimeNanoseconds
+      let duration = resizeStartedAt.map { Double(now - $0) / 1_000_000 } ?? 0
+      resizeStartedAt = nil
+      record("window_resize_ended", windowInfo(window).merging(["duration_ms": duration], uniquingKeysWith: { _, new in new }))
+    } else if note.name == NSWindow.didResizeNotification {
       let now = DispatchTime.now().uptimeNanoseconds
       if resizeStartedAt == nil {
         resizeStartedAt = now
