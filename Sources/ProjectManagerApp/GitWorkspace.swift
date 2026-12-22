@@ -1040,8 +1040,23 @@ private struct GitRemoteBranchGroup: Identifiable {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 10) {
         VStack(alignment: .leading, spacing: 3) {
-          Text(selectedCommit?.message ?? "选择一条提交记录")
-            .font(.callout.weight(.semibold)).lineLimit(1)
+          HStack(spacing: 6) {
+            Text(selectedCommit?.message ?? "选择一条提交记录")
+              .font(.callout.weight(.semibold))
+              .lineLimit(1)
+              .textSelection(.enabled)
+            if let commit = selectedCommit {
+              Button {
+                copyToPasteboard(commit.message)
+              } label: {
+                Image(systemName: "doc.on.doc")
+                  .font(.caption2)
+                  .foregroundStyle(.secondary)
+              }
+              .buttonStyle(.plain)
+              .help("复制提交说明")
+            }
+          }
           if let commit = selectedCommit {
             HStack(spacing: 5) {
               Text("Commit").foregroundStyle(.secondary)
@@ -1391,14 +1406,6 @@ private struct GitRemoteBranchGroup: Identifiable {
   private func changeSection(_ title: String, changes: [GitChange], staged: Bool) -> some View {
     VStack(spacing: 0) {
       HStack(spacing: 7) {
-        if !staged && !model.selectedDiscardPaths.isEmpty {
-          Button("丢弃所选 \(model.selectedDiscardPaths.count) 个") {
-            model.pendingDiscardChanges = changes.filter { model.selectedDiscardPaths.contains($0.path) }
-          }
-          .font(.caption2)
-          .foregroundStyle(.red)
-          .disabled(model.isBusy)
-        }
         Button {
           run(staged ? "取消全部暂存" : "暂存全部") {
             if staged {
@@ -1419,6 +1426,14 @@ private struct GitRemoteBranchGroup: Identifiable {
         Text("\(changes.count)")
           .font(.system(.caption2, design: .monospaced))
           .foregroundStyle(.secondary)
+        if !staged && !model.selectedDiscardPaths.isEmpty {
+          Button("丢弃所选 \(model.selectedDiscardPaths.count) 个") {
+            model.pendingDiscardChanges = changes.filter { model.selectedDiscardPaths.contains($0.path) }
+          }
+          .font(.caption2)
+          .foregroundStyle(.red)
+          .disabled(model.isBusy)
+        }
         Button(staged ? "全部取消" : "全部暂存") {
           run(staged ? "取消全部暂存" : "暂存全部") {
             if staged {
