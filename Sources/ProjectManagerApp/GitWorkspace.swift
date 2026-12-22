@@ -1562,13 +1562,19 @@ private struct GitRemoteBranchGroup: Identifiable {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(WorkspaceDesign.row)
         }
+      } else if let selectedChange {
+        ContentUnavailableView(
+          "Git 已报告文件变更，但补丁为空",
+          systemImage: "exclamationmark.triangle",
+          description: Text("文件：\(selectedChange.path)\n状态：\(selectedChange.statusLabel)\n视图：\(model.selectedDiffIsStaged ? "已暂存" : "未暂存")\n\n请刷新状态；如果仍出现此提示，请检查 Git 属性、文件模式或合并冲突。")
+        )
       } else {
         ContentUnavailableView(
-          model.selectedPath == nil ? "选择一个文件" : "当前视图没有差异",
+          model.selectedPath == nil ? "选择一个文件" : "文件状态已变化",
           systemImage: "doc.text.magnifyingglass",
           description: Text(model.selectedPath == nil
-            ? "选择左侧文件，查看具体修改内容。"
-            : (model.selectedDiffIsStaged ? "暂存区没有可比较的改动；可切换到工作区视图检查。" : "工作区没有可比较的改动；可切换到暂存区视图检查。"))
+            ? "从中间的已暂存文件或未暂存文件列表中选择文件。"
+            : "当前文件已不在所选状态列表中，请重新选择文件。")
         )
       }
     }
