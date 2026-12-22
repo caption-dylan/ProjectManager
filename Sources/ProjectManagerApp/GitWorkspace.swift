@@ -805,15 +805,17 @@ private struct GitRemoteBranchGroup: Identifiable {
       symbol: branch == value.branch ? "checkmark.circle.fill" : "arrow.branch",
       detail: branch == value.branch ? "当前" : nil,
       selected: model.historySelectedRef == "refs/heads/\(branch)" || (model.historySelectedRef == nil && branch == value.branch),
+      action: {
+        model.showingWorkingCopy = false
+        loadHistory(ref: "refs/heads/\(branch)")
+      },
+      doubleClick: {
+        run("切换分支 \(branch)") {
+          try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
+        }
+      },
       treeDepth: max(0, branch.split(separator: "/").count - 1)
-    ) {
-      model.showingWorkingCopy = false
-      loadHistory(ref: "refs/heads/\(branch)")
-    } doubleClick: {
-      run("切换分支 \(branch)") {
-        try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
-      }
-    }
+    )
     .contextMenu {
       Button("切换到此分支", systemImage: "arrow.triangle.branch") {
         run("切换分支") {
@@ -855,17 +857,19 @@ private struct GitRemoteBranchGroup: Identifiable {
       symbol: "arrow.branch",
       detail: nil,
       selected: model.historySelectedRef == "refs/remotes/\(branch)",
+      action: {
+        model.showingWorkingCopy = false
+        loadHistory(ref: "refs/remotes/\(branch)")
+      },
+      doubleClick: {
+        run("检出远程分支 \(branch)") {
+          try await GitManager.checkoutRemoteBranch(
+            directory: directory, executable: gitExecutable, remoteBranch: branch
+          )
+        }
+      },
       treeDepth: 1
-    ) {
-      model.showingWorkingCopy = false
-      loadHistory(ref: "refs/remotes/\(branch)")
-    } doubleClick: {
-      run("检出远程分支 \(branch)") {
-        try await GitManager.checkoutRemoteBranch(
-          directory: directory, executable: gitExecutable, remoteBranch: branch
-        )
-      }
-    }
+    )
     .contextMenu {
       Button("检出远程分支", systemImage: "arrow.down.to.branch") {
         run("检出远程分支") {
@@ -907,11 +911,12 @@ private struct GitRemoteBranchGroup: Identifiable {
       symbol: "tag",
       detail: nil,
       selected: model.historySelectedRef == "refs/tags/\(tag)",
+      action: {
+        model.showingWorkingCopy = false
+        loadHistory(ref: "refs/tags/\(tag)")
+      },
       treeDepth: 1
-    ) {
-      model.showingWorkingCopy = false
-      loadHistory(ref: "refs/tags/\(tag)")
-    }
+    )
     .contextMenu {
       Button("检出此标签（分离 HEAD）", systemImage: "tag") {
         run("检出标签") {
