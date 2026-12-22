@@ -10,12 +10,6 @@ private struct GitReferenceTreeNode: Identifiable {
   var id: String { fullPath }
 }
 
-private struct GitRemoteBranchGroup: Identifiable {
-  let remote: String
-  let branches: [String]
-  var id: String { remote }
-}
-
 @MainActor final class GitWorkspaceModel: ObservableObject {
   @Published var snapshot: GitRepositorySnapshot?
   @Published var selectedPath: String?
@@ -2172,15 +2166,6 @@ private struct GitRemoteBranchGroup: Identifiable {
   private func saveStash() {
     model.showStashPanel = true
     loadStashes()
-  }
-
-  private var remoteBranchGroups: [GitRemoteBranchGroup] {
-    let grouped = Dictionary(grouping: model.snapshot?.remoteBranches ?? []) { branch in
-      String(branch.split(separator: "/", maxSplits: 1).first ?? Substring(branch))
-    }
-    return grouped.keys.sorted().map { remote in
-      GitRemoteBranchGroup(remote: remote, branches: (grouped[remote] ?? []).sorted())
-    }
   }
 
   private func rowsInHunk(startingAt headerID: Int) -> [GitDiffRow] {
