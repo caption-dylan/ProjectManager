@@ -1031,6 +1031,8 @@ private struct GitReferenceTreeNode: Identifiable {
       Button {
         if title == "工作副本" {
           model.showingWorkingCopy = true
+          model.selectedCommitHashes.removeAll()
+          model.commitSelectionAnchorHash = nil
         }
         if model.collapsedReferenceSections.contains(title) {
           model.collapsedReferenceSections.remove(title)
