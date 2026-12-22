@@ -1186,10 +1186,10 @@ private struct GitReferenceTreeNode: Identifiable {
       }
       .disabled(model.isBusy)
       Divider()
-      Button("Cherry-pick 此提交", systemImage: "arrow.turn.down.right") {
-        run("Cherry-pick \\(commit.shortHash)") {
-          try await GitManager.cherryPick(directory: directory, executable: gitExecutable, commit: commit.hash)
-        }
+      Button(model.selectedCommitHashes.contains(commit.hash) && model.selectedCommitHashes.count > 1
+             ? "遴选所选 \\(model.selectedCommitHashes.count) 个提交…"
+             : "遴选此提交…", systemImage: "arrow.turn.down.right") {
+        presentCherryPickDialog(for: commit)
       }
       .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
       Divider()
@@ -1200,6 +1200,76 @@ private struct GitReferenceTreeNode: Identifiable {
       }
     }
     .disabled(model.isBusy)
+  }
+
+  private func presentCherryPickDialog(for contextCommit: GitCommit) {
+    let commits: [GitCommit] = model.selectedCommitHashes.contains(contextCommit.hash)
+      ? model.historyCommits.filter { model.selectedCommitHashes.contains($0.hash) }.reversed().map { $0 }
+      : [contextCommit]
+    guard !commits.isEmpty else { return }
+
+    let preview = commits.prefix(10).map { "• \\($0.shortHash)  \\($0.message)" }.joined(separator: "\\n")
+    let remainder = commits.count > 10 ? "\\n…以及另外 \\(commits.count - 10) 个提交" : ""
+    let autoCommitOption = NSButton(checkboxWithTitle: "遴选成功后自动创建提交", target: nil, action: nil)
+    autoCommitOption.state = .on
+    let includeCommitIDOption = NSButton(checkboxWithTitle: "在提交说明中附加原始 Commit SHA", target: nil, action: nil)
+    includeCommitIDOption.state = .off
+
+    let accessory = NSStackView()
+    accessory.orientation = .vertical
+    accessory.alignment = .leading
+    accessory.spacing = 9
+    accessory.translatesAutoresizingMaskIntoConstraints = false
+    accessory.addArrangedSubview(autoCommitOption)
+    accessory.addArrangedSubview(includeCommitIDOption)
+
+    var parentSelectors: [(commit: GitCommit, popup: NSPopUpButton)] = []
+    for mergeCommit in commits where mergeCommit.isMerge {
+      let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 270, height: 26), pullsDown: false)
+      for (index, parent) in mergeCommit.parents.enumerated() {
+        popup.addItem(withTitle: "父提交 \\(index + 1) · \\(String(parent.prefix(8)))")
+      }
+      popup.selectItem(at: 0)
+      let row = NSStackView(views: [
+        NSTextField(labelWithString: "\\(mergeCommit.shortHash) 主线父提交"),
+        popup
+      ])
+      row.orientation = .horizontal
+      row.alignment = .centerY
+      row.spacing = 8
+      accessory.addArrangedSubview(row)
+      parentSelectors.append((mergeCommit, popup))
+    }
+
+    let accessoryHeight = 58 + CGFloat(parentSelectors.count) * 36
+    accessory.frame = NSRect(x: 0, y: 0, width: 450, height: accessoryHeight)
+    accessory.widthAnchor.constraint(equalToConstant: 450).isActive = true
+
+    let alert = NSAlert()
+    alert.messageText = "遴选提交"
+    alert.informativeText = "将按从旧到新的顺序，把以下 \\(commits.count) 个提交应用到当前分支。\n\n\\(preview)\\(remainder)"
+    alert.accessoryView = accessory
+    alert.addButton(withTitle: "遴选")
+    alert.addButton(withTitle: "取消")
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+    let mainlineParents = Dictionary(uniqueKeysWithValues: parentSelectors.map {
+      ($0.commit.hash, $0.popup.indexOfSelectedItem + 1)
+    })
+    let hashes = commits.map(\\.hash)
+    let autoCommit = autoCommitOption.state == .on
+    let includeCommitIDs = includeCommitIDOption.state == .on
+    let title = autoCommit ? "遴选 \\(commits.count) 个提交" : "遴选 \\(commits.count) 个提交（保留在暂存区）"
+    run(title) {
+      try await GitManager.cherryPickSelection(
+        directory: directory,
+        executable: gitExecutable,
+        commits: hashes,
+        mainlineParents: mainlineParents,
+        autoCommit: autoCommit,
+        includeCommitIDs: includeCommitIDs
+      )
+    }
   }
 
   private func selectCommit(_ row: GitCommitGraphRow) {
