@@ -1070,7 +1070,8 @@
         GeometryReader { geometry in
           Dashboard().environment(\.workspaceSize, geometry.size)
         }.frame(minWidth: CGFloat(WorkspaceWindowLayout.minimumWidth), minHeight: 520)
-          .environmentObject(model).environmentObject(model.buildHistory).environmentObject(model.cloneHistory)
+          .environmentObject(model).environmentObject(model.buildRuntime)
+          .environmentObject(model.buildHistory).environmentObject(model.cloneHistory)
           .preferredColorScheme(model.colorScheme).task {
           delegate.model = model
           await model.start()
