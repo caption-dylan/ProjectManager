@@ -82,12 +82,14 @@
     /// parent body evaluation.
     private(set) var projectsRevision = 0
     private(set) var searchIndex = DashboardSearchIndex()
+    private(set) var searchIndexRevision = 0
     let detailTabs = ProjectDetailTabs()
     private var searchCounts: [Int64: Int64] = [:]
     private var searchSessionQuery = ""
     private var countedSearchIDs = Set<Int64>()
     private func rebuildSearchIndex() {
       searchIndex = DashboardSearchIndex(projects, searchCounts: searchCounts)
+      searchIndexRevision &+= 1
       cachedQuery = nil
     }
     func updateSearchSession(_ query: String) {
@@ -1375,6 +1377,8 @@
         availability: m.directoryAvailability,
         availabilityRevision: m.directoryAvailabilityRevision,
         projectsRevision: m.projectsRevision,
+        searchIndexRevision: m.searchIndexRevision,
+        filterQuery: appliedQuery,
         tools: m.repositoryTools,
         bindingsRevision: m.bindingsRevision, buildRevision: buildLaunch.buildRevision,
         launching: buildLaunch.launching, failed: buildLaunch.failedLaunchIDs,
@@ -1550,6 +1554,8 @@
     let availability: [Int64: ProjectDirectoryAvailability]
     let availabilityRevision: Int
     let projectsRevision: Int
+    let searchIndexRevision: Int
+    let filterQuery: String
     let tools: RepositoryToolAvailability
     let bindingsRevision: Int
     let buildRevision: Int
@@ -1562,7 +1568,8 @@
     let onOpenLog: (Int64, BuildLogRoute) -> Void
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
       lhs.m === rhs.m && lhs.projectsRevision == rhs.projectsRevision
-        && lhs.projects == rhs.projects && lhs.mode == rhs.mode
+        && lhs.searchIndexRevision == rhs.searchIndexRevision
+        && lhs.filterQuery == rhs.filterQuery && lhs.mode == rhs.mode
         && lhs.layoutWidth == rhs.layoutWidth
         && lhs.availabilityRevision == rhs.availabilityRevision && lhs.tools == rhs.tools
         && lhs.bindingsRevision == rhs.bindingsRevision && lhs.buildRevision == rhs.buildRevision
