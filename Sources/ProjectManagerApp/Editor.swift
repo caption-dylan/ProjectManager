@@ -1465,7 +1465,8 @@
         selectedWorkspaceTabID: $selectedWorkspaceTabID,
         gitTabs: $gitTabs,
         projectID: projectID,
-        store: m.store
+        store: m.store,
+        repositoryTools: m.repositoryTools
       )
       .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
     }
