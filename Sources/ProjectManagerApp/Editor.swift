@@ -1667,7 +1667,7 @@
           }
         ).workspaceContentSurface()
         if !m.buildRuntime.buildNotice.isEmpty {
-          Text(m.buildNotice).font(.caption).foregroundStyle(.secondary)
+          Text(m.buildRuntime.buildNotice).font(.caption).foregroundStyle(.secondary)
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
     }
