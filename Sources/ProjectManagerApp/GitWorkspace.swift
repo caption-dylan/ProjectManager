@@ -763,7 +763,8 @@ private struct GitRemoteBranchGroup: Identifiable {
             ForEach(value.branches, id: \.self) { branch in
               referenceItem(branch, symbol: branch == value.branch ? "checkmark.circle.fill" : "arrow.branch",
                             detail: branch == value.branch ? "当前" : nil,
-                            selected: model.historySelectedRef == "refs/heads/\(branch)" || (model.historySelectedRef == nil && branch == value.branch)) {
+                            selected: model.historySelectedRef == "refs/heads/\(branch)" || (model.historySelectedRef == nil && branch == value.branch),
+                            treeDepth: branch.split(separator: "/").count > 1 ? branch.split(separator: "/").count - 1 : 0) {
                 model.showingWorkingCopy = false
                 loadHistory(ref: "refs/heads/\(branch)")
               } doubleClick: {
@@ -802,7 +803,8 @@ private struct GitRemoteBranchGroup: Identifiable {
                 referenceItem(
                   branch.replacingOccurrences(of: "\(group.remote)/", with: ""),
                   symbol: "arrow.branch", detail: nil,
-                  selected: model.historySelectedRef == "refs/remotes/\(branch)"
+                  selected: model.historySelectedRef == "refs/remotes/\(branch)",
+                  treeDepth: 1
                 ) {
                   model.showingWorkingCopy = false
                   loadHistory(ref: "refs/remotes/\(branch)")
@@ -840,7 +842,8 @@ private struct GitRemoteBranchGroup: Identifiable {
             } else {
               ForEach(value.tags, id: \.self) { tag in
                 referenceItem(tag, symbol: "tag", detail: nil,
-                              selected: model.historySelectedRef == "refs/tags/\(tag)") {
+                              selected: model.historySelectedRef == "refs/tags/\(tag)",
+                              treeDepth: 1) {
                 model.showingWorkingCopy = false
                 loadHistory(ref: "refs/tags/\(tag)")
               }
@@ -907,10 +910,17 @@ private struct GitRemoteBranchGroup: Identifiable {
 
   private func referenceItem(
     _ title: String, symbol: String, detail: String?, selected: Bool,
-    action: @escaping () -> Void, doubleClick: (() -> Void)? = nil
+    action: @escaping () -> Void, doubleClick: (() -> Void)? = nil,
+    treeDepth: Int = 0
   ) -> some View {
     Button(action: action) {
       HStack(spacing: 7) {
+        if treeDepth > 0 {
+          Text(String(repeating: "│   ", count: max(0, treeDepth - 1)) + "└─")
+            .font(.system(size: 10, design: .monospaced))
+            .foregroundStyle(Color.secondary.opacity(0.7))
+            .fixedSize(horizontal: true, vertical: false)
+        }
         Image(systemName: symbol).frame(width: 15)
         Text(title).lineLimit(1).truncationMode(.middle)
         Spacer(minLength: 2)
