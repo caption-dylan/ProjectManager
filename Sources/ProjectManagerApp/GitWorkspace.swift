@@ -35,6 +35,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   @State private var isLoadingMoreHistory = false
   @State private var historyRequestID = 0
   @State private var historySelectedRef: String?
+  @State private var showingWorkingCopy = true
   @State private var collapsedReferenceSections: Set<String> = ["远程分支"]
   @State private var copiedSHAKey: String?
   @State private var pendingDiscardChange: GitChange?
@@ -133,8 +134,14 @@ private struct GitRemoteBranchGroup: Identifiable {
             referenceSidebar(snapshot)
               .frame(width: 270)
             Rectangle().fill(.quaternary).frame(width: 1)
-            commitHistoryWorkspace(snapshot)
-              .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Group {
+              if showingWorkingCopy {
+                fileStatusWorkspace(snapshot)
+              } else {
+                commitHistoryWorkspace(snapshot)
+              }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           Divider()
@@ -371,6 +378,41 @@ private struct GitRemoteBranchGroup: Identifiable {
   }
 
 
+  /// SourceTree-style working copy: changed files on the left, selected file diff on the right.
+  private func fileStatusWorkspace(_ value: GitRepositorySnapshot) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 8) {
+        Image(systemName: "doc.text.magnifyingglass")
+          .foregroundStyle(.secondary)
+        Text("文件差异")
+          .font(.headline)
+        Spacer()
+        Text("\(value.staged.count) 已暂存 · \(value.unstaged.count) 未暂存")
+          .font(.caption).foregroundStyle(.secondary)
+        WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新 Git 状态") {
+          refresh()
+        }
+        .disabled(isBusy)
+      }
+      .padding(.horizontal, WorkspaceDesign.page)
+      .padding(.vertical, 10)
+      Divider()
+      if selectedPath != nil {
+        diffPanel
+      } else {
+        ContentUnavailableView(
+          value.isClean ? "工作区干净" : "选择一个文件查看差异",
+          systemImage: value.isClean ? "checkmark.circle" : "doc.text.magnifyingglass",
+          description: Text(value.isClean
+            ? "当前没有待提交的文件更改。"
+            : "从左侧工作副本的暂存区或未暂存列表中选择文件。")
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
   private func commitHistoryWorkspace(_ value: GitRepositorySnapshot) -> some View {
     VStack(spacing: 0) {
       HStack(spacing: 10) {
@@ -471,13 +513,15 @@ private struct GitRemoteBranchGroup: Identifiable {
           }
           referenceSection("本地分支", symbol: "arrow.triangle.branch") {
             referenceItem("所有分支", symbol: "point.3.connected.trianglepath.dotted",
-                          detail: nil, selected: historySelectedRef == nil) {
+                          detail: nil, selected: !showingWorkingCopy && historySelectedRef == nil) {
+              showingWorkingCopy = false
               loadHistory(ref: nil)
             }
             ForEach(value.branches, id: \.self) { branch in
               referenceItem(branch, symbol: branch == value.branch ? "checkmark.circle.fill" : "arrow.branch",
                             detail: branch == value.branch ? "当前" : nil,
                             selected: historySelectedRef == "refs/heads/\(branch)" || (historySelectedRef == nil && branch == value.branch)) {
+                showingWorkingCopy = false
                 loadHistory(ref: "refs/heads/\(branch)")
               } doubleClick: {
                 run("切换分支 \(branch)") {
@@ -517,6 +561,7 @@ private struct GitRemoteBranchGroup: Identifiable {
                   symbol: "arrow.branch", detail: nil,
                   selected: historySelectedRef == "refs/remotes/\(branch)"
                 ) {
+                  showingWorkingCopy = false
                   loadHistory(ref: "refs/remotes/\(branch)")
                 } doubleClick: {
                   run("检出远程分支 \(branch)") {
@@ -553,6 +598,7 @@ private struct GitRemoteBranchGroup: Identifiable {
               ForEach(value.tags, id: \.self) { tag in
                 referenceItem(tag, symbol: "tag", detail: nil,
                               selected: historySelectedRef == "refs/tags/\(tag)") {
+                showingWorkingCopy = false
                 loadHistory(ref: "refs/tags/\(tag)")
               }
                 .contextMenu {
@@ -586,6 +632,9 @@ private struct GitRemoteBranchGroup: Identifiable {
   ) -> some View {
     VStack(alignment: .leading, spacing: 5) {
       Button {
+        if title == "工作副本" {
+          showingWorkingCopy = true
+        }
         if collapsedReferenceSections.contains(title) {
           collapsedReferenceSections.remove(title)
         } else {
@@ -595,10 +644,18 @@ private struct GitRemoteBranchGroup: Identifiable {
         HStack(spacing: 7) {
           Image(systemName: collapsedReferenceSections.contains(title) ? "chevron.right" : "chevron.down")
             .font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary).frame(width: 10)
-          Label(title, systemImage: symbol).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+          Label(title, systemImage: symbol)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(title == "工作副本" && showingWorkingCopy ? Color.accentColor : Color.secondary)
           Spacer(minLength: 0)
+          if title == "工作副本" && showingWorkingCopy {
+            Circle().fill(Color.accentColor).frame(width: 5, height: 5)
+          }
         }
-        .padding(.horizontal, 7).padding(.vertical, 4).contentShape(Rectangle())
+        .padding(.horizontal, 7).padding(.vertical, 4)
+        .background(title == "工作副本" && showingWorkingCopy ? Color.accentColor.opacity(0.09) : .clear,
+                    in: RoundedRectangle(cornerRadius: 5))
+        .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       if !collapsedReferenceSections.contains(title) { content() }
