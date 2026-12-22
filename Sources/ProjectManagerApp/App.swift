@@ -1359,7 +1359,7 @@
         }.foregroundStyle(.secondary).font(.caption.monospacedDigit())
           .padding(.horizontal, margin).padding(.vertical, WorkspaceDesign.compact)
         if !m.buildActionsState.buildNotice.isEmpty {
-          Text(m.buildRuntime.buildNotice).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
+          Text(m.buildActionsState.buildNotice).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
         }
       }
     }
