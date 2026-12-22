@@ -1412,6 +1412,10 @@ private struct GitReferenceTreeNode: Identifiable {
           let pointX = x(column)
           switch glyph {
           case "*":
+            var incoming = Path()
+            incoming.move(to: CGPoint(x: pointX, y: 0))
+            incoming.addLine(to: CGPoint(x: pointX, y: centerY))
+            context.stroke(incoming, with: .color(graphColor(column / 2)), lineWidth: 2)
             let radius: CGFloat = 4.2
             let node = CGRect(x: pointX - radius, y: centerY - radius,
                               width: radius * 2, height: radius * 2)
@@ -1444,6 +1448,14 @@ private struct GitReferenceTreeNode: Identifiable {
         }
 
         let connectorLines = Array(graphLines.dropFirst())
+        if connectorLines.isEmpty,
+           let nodeColumn = firstLine.firstIndex(of: "*") {
+          let pointX = x(nodeColumn)
+          var outgoing = Path()
+          outgoing.move(to: CGPoint(x: pointX, y: centerY))
+          outgoing.addLine(to: CGPoint(x: pointX, y: size.height))
+          context.stroke(outgoing, with: .color(graphColor(nodeColumn / 2)), lineWidth: 2)
+        }
         if !connectorLines.isEmpty {
           let step = (size.height - centerY) / CGFloat(connectorLines.count)
           for (lineIndex, line) in connectorLines.enumerated() {
@@ -1459,9 +1471,13 @@ private struct GitReferenceTreeNode: Identifiable {
               case "/":
                 path.move(to: CGPoint(x: pointX + 8, y: y1))
                 path.addLine(to: CGPoint(x: pointX - 8, y: y2))
+                context.stroke(path, with: .color(graphColor((column + 1) / 2)), lineWidth: 2)
+                continue
               case "\\":
                 path.move(to: CGPoint(x: pointX - 8, y: y1))
                 path.addLine(to: CGPoint(x: pointX + 8, y: y2))
+                context.stroke(path, with: .color(graphColor((column + 1) / 2)), lineWidth: 2)
+                continue
               case "_":
                 path.move(to: CGPoint(x: pointX - 8, y: y2))
                 path.addLine(to: CGPoint(x: pointX + 8, y: y2))
