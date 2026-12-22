@@ -185,8 +185,8 @@ import SwiftUI
         }
         .disabled(rebaseInProgress || cherryPickInProgress)
         Button("Rebase…", systemImage: "arrow.trianglehead.branch") {
-          rebaseTarget = snapshot.branches.first(where: { $0 != snapshot.branch })
-            ?? snapshot.remoteBranches.first ?? ""
+          rebaseTarget = snapshot?.branches.first(where: { $0 != snapshot?.branch })
+            ?? snapshot?.remoteBranches.first ?? ""
           showRebasePanel = true
         }
         .disabled(cherryPickInProgress)
