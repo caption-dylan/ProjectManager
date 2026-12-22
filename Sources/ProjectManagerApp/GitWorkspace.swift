@@ -695,13 +695,13 @@ private struct GitReferenceTreeNode: Identifiable {
           Divider()
           Button {
             model.showingWorkingCopy = false
-            loadHistory(ref: "refs/heads/\\(value.branch)")
+            loadHistory(ref: "refs/heads/\(value.branch)")
           } label: {
             if !model.historyShowsAllBranches,
-               model.historySelectedRef == "refs/heads/\\(value.branch)" {
-              Label("当前分支（\\(value.branch)）", systemImage: "checkmark")
+               model.historySelectedRef == "refs/heads/\(value.branch)" {
+              Label("当前分支（\(value.branch)）", systemImage: "checkmark")
             } else {
-              Text("当前分支（\\(value.branch)）")
+              Text("当前分支（\(value.branch)）")
             }
           }
         } label: {
@@ -1429,7 +1429,7 @@ private struct GitReferenceTreeNode: Identifiable {
       model.selectedCommitHashes.contains(row.commit.hash)
     return Canvas { context, size in
       let laneSpacing: CGFloat = 16
-      func x(_ column: Int) -> CGFloat { 8 + CGFloat(column) * 8 }
+      func x(_ column: Int) -> CGFloat { 8 + CGFloat(column) * 6 }
       let graphLines = row.commit.graphLines
 
       if !graphLines.isEmpty {
@@ -1464,13 +1464,13 @@ private struct GitReferenceTreeNode: Identifiable {
                            style: StrokeStyle(lineWidth: 2, lineCap: .round))
           case "/":
             var path = Path()
-            path.move(to: CGPoint(x: pointX + 8, y: centerY))
-            path.addLine(to: CGPoint(x: pointX - 8, y: size.height))
+            path.move(to: CGPoint(x: pointX + 6, y: centerY))
+            path.addLine(to: CGPoint(x: pointX - 6, y: size.height))
             context.stroke(path, with: .color(graphColor(column / 2)), lineWidth: 2)
           case "\\":
             var path = Path()
-            path.move(to: CGPoint(x: pointX - 8, y: centerY))
-            path.addLine(to: CGPoint(x: pointX + 8, y: size.height))
+            path.move(to: CGPoint(x: pointX - 6, y: centerY))
+            path.addLine(to: CGPoint(x: pointX + 6, y: size.height))
             context.stroke(path, with: .color(graphColor(column / 2)), lineWidth: 2)
           default:
             break
@@ -1499,18 +1499,18 @@ private struct GitReferenceTreeNode: Identifiable {
                 path.move(to: CGPoint(x: pointX, y: y1))
                 path.addLine(to: CGPoint(x: pointX, y: y2))
               case "/":
-                path.move(to: CGPoint(x: pointX + 8, y: y1))
-                path.addLine(to: CGPoint(x: pointX - 8, y: y2))
+                path.move(to: CGPoint(x: pointX + 6, y: y1))
+                path.addLine(to: CGPoint(x: pointX - 6, y: y2))
                 context.stroke(path, with: .color(graphColor((column + 1) / 2)), lineWidth: 2)
                 continue
               case "\\":
-                path.move(to: CGPoint(x: pointX - 8, y: y1))
-                path.addLine(to: CGPoint(x: pointX + 8, y: y2))
+                path.move(to: CGPoint(x: pointX - 6, y: y1))
+                path.addLine(to: CGPoint(x: pointX + 6, y: y2))
                 context.stroke(path, with: .color(graphColor((column + 1) / 2)), lineWidth: 2)
                 continue
               case "_", "-":
-                path.move(to: CGPoint(x: pointX - 8, y: y2))
-                path.addLine(to: CGPoint(x: pointX + 8, y: y2))
+                path.move(to: CGPoint(x: pointX - 6, y: y2))
+                path.addLine(to: CGPoint(x: pointX + 6, y: y2))
               default:
                 break
               }
@@ -1561,7 +1561,7 @@ private struct GitReferenceTreeNode: Identifiable {
       .flatMap { $0.graphLines }
       .map { $0.count }
       .max() ?? 10
-    return max(92, CGFloat(graphWidth) * 8 + 16)
+    return max(92, CGFloat(graphWidth) * 6 + 16)
   }
 
   private func branchGraphColor(_ branch: String) -> Color {
