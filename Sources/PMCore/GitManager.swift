@@ -60,6 +60,23 @@ public struct GitRepositorySnapshot: Sendable {
   public var changeCount: Int { Set(staged.map(\.path) + unstaged.map(\.path)).count }
 }
 
+public struct GitCommitFile: Identifiable, Hashable, Sendable {
+  public let status: String
+  public let path: String
+  public let previousPath: String?
+  public var id: String { "\(status):\(path)" }
+  public var statusLabel: String {
+    switch status.first {
+    case "A": return "新增"
+    case "D": return "删除"
+    case "R": return "重命名"
+    case "C": return "复制"
+    case "T": return "类型变更"
+    default: return "修改"
+    }
+  }
+}
+
 public struct GitDiffRow: Identifiable, Hashable, Sendable {
   public enum Kind: String, Hashable, Sendable { case context, addition, deletion, change, header }
   public let id: Int
@@ -166,6 +183,92 @@ public enum GitManager {
     return rows
   }
 
+  public static func commitHistory(
+    directory: URL, executable: String, ref: String?, includeRemoteBranches: Bool = true
+  ) async throws -> [GitCommit] {
+    try await Task.detached(priority: .utility) {
+      var target: String?
+      if let ref {
+        guard !ref.isEmpty, !ref.hasPrefix("-"),
+              !ref.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+          throw PMError("Git 历史引用无效")
+        }
+        target = try run(directory, executable,
+                         ["rev-parse", "--verify", "--end-of-options", "\(ref)^{commit}"]).output
+      }
+      var arguments = ["log", "--topo-order", "-n", "500", "--date=short", "--decorate=short",
+                       "--pretty=format:%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%ad%x1f%D"]
+      if let target {
+        arguments.append(target)
+      } else if includeRemoteBranches {
+        arguments.insert("--all", at: 1)
+      } else {
+        arguments.insert(contentsOf: ["--branches", "--tags"], at: 1)
+      }
+      let output = try run(directory, executable, arguments, allowFailure: true).output
+      return parseCommitLog(output)
+    }.value
+  }
+
+  public static func commitFiles(directory: URL, executable: String, commit: String) async throws -> [GitCommitFile] {
+    try validateCommit(commit)
+    return try await Task.detached(priority: .utility) {
+      let result = try run(directory, executable,
+                           ["diff-tree", "--root", "--no-commit-id", "-r", "-m", "-M",
+                            "--name-status", "-z", commit],
+                           trimOutput: false)
+      return parseCommitFiles(result.output)
+    }.value
+  }
+
+  public static func parseCommitFiles(_ output: String) -> [GitCommitFile] {
+    let fields = output.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
+    var files: [GitCommitFile] = []
+    var seen = Set<String>()
+    var index = 0
+    while index < fields.count {
+      let status = fields[index]
+      index += 1
+      guard let code = status.first, index < fields.count else { break }
+      let previousPath: String?
+      let path: String
+      if code == "R" || code == "C" {
+        previousPath = fields[index]
+        index += 1
+        guard index < fields.count else { break }
+        path = fields[index]
+        index += 1
+      } else {
+        previousPath = nil
+        path = fields[index]
+        index += 1
+      }
+      guard !path.isEmpty, seen.insert(path).inserted else { continue }
+      files.append(GitCommitFile(status: status, path: path, previousPath: previousPath))
+    }
+    return files
+  }
+
+  public static func commitFileDiff(
+    directory: URL, executable: String, commit: String, path: String
+  ) async throws -> String {
+    try validateCommit(commit)
+    try validatePath(path)
+    return try await Task.detached(priority: .utility) {
+      let result = try run(directory, executable,
+                           ["show", "-m", "--format=", "--no-ext-diff", "--no-color",
+                            "--binary", "--text", "--find-renames", commit, "--", literalPath(path)],
+                           allowFailure: true, trimOutput: false)
+      if !result.output.isEmpty { return result.output }
+      let summary = try run(directory, executable,
+                            ["diff-tree", "--root", "--no-commit-id", "-r", "-m",
+                             "--summary", commit, "--", literalPath(path)],
+                            allowFailure: true, trimOutput: false).output
+      if !summary.isEmpty { return summary }
+      return "Git 没有为该文件生成文本补丁。可能是空变更、子模块或文件元数据变化。\n文件：\(path)"
+    }.value
+  }
+
   public static func commitDiff(directory: URL, executable: String, commit: String) async throws -> String {
     try validateCommit(commit)
     return try await Task.detached(priority: .utility) {
@@ -181,14 +284,34 @@ public enum GitManager {
       if !staged {
         let tracked = try run(directory, executable, ["ls-files", "--error-unmatch", "--", literalPath(path)], allowFailure: true)
         if tracked.status != 0 {
-          return try run(directory, executable, ["diff", "--no-index", "--no-ext-diff", "--no-color", "--", "/dev/null", path],
+          return try run(directory, executable, ["diff", "--no-index", "--no-ext-diff", "--no-color", "--binary", "--text", "--", "/dev/null", path],
                          allowFailure: true, trimOutput: false).output
         }
       }
-      var arguments = ["diff", "--no-ext-diff", "--no-color"]
+      var arguments = ["diff", "--no-ext-diff", "--no-color", "--binary", "--text", "--find-renames"]
       if staged { arguments.append("--cached") }
       arguments += ["--", literalPath(path)]
-      return try run(directory, executable, arguments, trimOutput: false).output
+      let result = try run(directory, executable, arguments, allowFailure: true, trimOutput: false)
+      if !result.output.isEmpty { return result.output }
+      let status = try run(directory, executable,
+                           ["status", "--short", "--", literalPath(path)],
+                           allowFailure: true).output
+      let raw = try run(directory, executable,
+                        staged
+                          ? ["diff", "--cached", "--raw", "--", literalPath(path)]
+                          : ["diff", "--raw", "--", literalPath(path)],
+                        allowFailure: true).output
+      if status.isEmpty && raw.isEmpty { return "" }
+      return """
+      Git 已识别文件状态，但没有生成可显示的文本补丁。
+
+      文件：\(path)
+      当前视图：\(staged ? "暂存区" : "工作区")
+      状态：\(status.isEmpty ? "无" : status)
+      原始差异：\(raw.isEmpty ? "无" : raw)
+
+      已尝试使用 --text 强制文本比较；若仍无行级差异，通常是文件模式、子模块或对象元数据变化。
+      """
     }.value
   }
 
@@ -259,7 +382,7 @@ public enum GitManager {
     try validateBranch(localBranch, directory: directory, executable: executable)
     try await Task.detached(priority: .userInitiated) {
       let localRef = try run(directory, executable,
-                             ["show-ref", "--verify", "--quiet", "refs/heads/\\(localBranch)"],
+                             ["show-ref", "--verify", "--quiet", "refs/heads/\(localBranch)"],
                              allowFailure: true)
       if localRef.status == 0 {
         _ = try run(directory, executable, ["switch", localBranch])
@@ -280,8 +403,8 @@ public enum GitManager {
       throw PMError("标签名称无效")
     }
     try await Task.detached(priority: .userInitiated) {
-      _ = try run(directory, executable, ["check-ref-format", "refs/tags/\\(tag)"])
-      _ = try run(directory, executable, ["rev-parse", "--verify", "refs/tags/\\(tag)"])
+      _ = try run(directory, executable, ["check-ref-format", "refs/tags/\(tag)"])
+      _ = try run(directory, executable, ["rev-parse", "--verify", "refs/tags/\(tag)"])
       _ = try run(directory, executable, ["switch", "--detach", tag])
     }.value
   }

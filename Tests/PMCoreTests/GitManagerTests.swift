@@ -100,6 +100,20 @@ final class GitManagerTests: XCTestCase {
     XCTAssertEqual(rows[2].newLine, 10)
   }
 
+  func testParsesCommitFileListIncludingRenames() {
+    let output = ["M", "Sources/App.swift", "A", "Sources/New.swift",
+                  "R100", "Sources/Old.swift", "Sources/Renamed.swift", "D", "README.md"]
+      .joined(separator: "\0") + "\0"
+    let files = GitManager.parseCommitFiles(output)
+    XCTAssertEqual(files.count, 4)
+    XCTAssertEqual(files[0].statusLabel, "修改")
+    XCTAssertEqual(files[1].statusLabel, "新增")
+    XCTAssertEqual(files[2].statusLabel, "重命名")
+    XCTAssertEqual(files[2].previousPath, "Sources/Old.swift")
+    XCTAssertEqual(files[2].path, "Sources/Renamed.swift")
+    XCTAssertEqual(files[3].statusLabel, "删除")
+  }
+
   func testParsesCommitHistoryDecorationsAndParents() {
     let output = [
       "merge\u{1f}left right\u{1f}merge\u{1f}Merge feature\u{1f}Dylan\u{1f}2026-12-22\u{1f}HEAD -> main, origin/main",
