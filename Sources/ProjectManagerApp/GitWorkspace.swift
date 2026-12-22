@@ -110,8 +110,6 @@ private struct GitReferenceTreeNode: Identifiable {
   let isActive: Bool
 
   @ObservedObject var model: GitWorkspaceModel
-  @State private var workingCopyDragStartWidth: CGFloat?
-  @State private var workingCopyDragWidth: CGFloat?
   @State private var commitDetailDragStartHeight: CGFloat?
   @State private var commitDetailHeight: CGFloat = 260
   private var snapshot: GitRepositorySnapshot? {
@@ -357,36 +355,12 @@ private struct GitReferenceTreeNode: Identifiable {
               .frame(width: 230)
             Rectangle().fill(.quaternary).frame(width: 1)
             if model.showingWorkingCopy {
-              workingCopyFileList(snapshot)
-                .frame(width: workingCopyDragWidth ?? model.workingCopyListWidth)
-              Rectangle()
-                .fill(.quaternary)
-                .frame(width: 5)
-                .overlay {
-                  Rectangle().fill(.clear).frame(width: 9)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 2)
-                      .onChanged { value in
-                        if workingCopyDragStartWidth == nil {
-                          workingCopyDragStartWidth = model.workingCopyListWidth
-                        }
-                        let startWidth = workingCopyDragStartWidth ?? model.workingCopyListWidth
-                        workingCopyDragWidth = min(620, max(240, startWidth + value.translation.width))
-                      }
-                      .onEnded { _ in
-                        if let finalWidth = workingCopyDragWidth {
-                          model.workingCopyListWidth = finalWidth
-                        }
-                        workingCopyDragWidth = nil
-                        workingCopyDragStartWidth = nil
-                      })
-                    .onHover { hovering in
-                      if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-                    }
-                }
-              fileStatusWorkspace(snapshot)
-                .frame(maxWidth: 900, maxHeight: .infinity)
-                .frame(maxWidth: .infinity, alignment: .leading)
+              WorkingCopyResizableColumns(
+                width: model.workingCopyListWidth,
+                onResize: { model.workingCopyListWidth = $0 },
+                leading: { workingCopyFileList(snapshot) },
+                trailing: { fileStatusWorkspace(snapshot) }
+              )
             } else {
               commitHistoryWorkspace(snapshot)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2986,3 +2960,65 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 }
 #endif
+
+
+/// Keeps high-frequency divider drag state out of GitWorkspace so resizing the
+/// working-copy file list does not invalidate the repository sidebar, header,
+/// commit bar, and other expensive workspace content on every mouse event.
+private struct WorkingCopyResizableColumns<Leading: View, Trailing: View>: View {
+  let width: CGFloat
+  let onResize: (CGFloat) -> Void
+  @ViewBuilder let leading: () -> Leading
+  @ViewBuilder let trailing: () -> Trailing
+
+  @State private var dragStartWidth: CGFloat?
+  @State private var dragWidth: CGFloat?
+
+  var body: some View {
+    HStack(spacing: 0) {
+      leading()
+        .frame(width: dragWidth ?? width)
+        .clipped()
+
+      Rectangle()
+        .fill(.quaternary)
+        .frame(width: 5)
+        .overlay {
+          Rectangle()
+            .fill(.clear)
+            .frame(width: 11)
+            .contentShape(Rectangle())
+            .gesture(
+              DragGesture(minimumDistance: 3)
+                .onChanged { value in
+                  let start = dragStartWidth ?? width
+                  if dragStartWidth == nil { dragStartWidth = width }
+                  let next = min(620, max(240, start + value.translation.width))
+                  var transaction = Transaction()
+                  transaction.animation = nil
+                  withTransaction(transaction) {
+                    dragWidth = next
+                  }
+                }
+                .onEnded { _ in
+                  if let dragWidth {
+                    onResize(dragWidth)
+                  }
+                  dragWidth = nil
+                  dragStartWidth = nil
+                }
+            )
+            .onHover { hovering in
+              if hovering { NSCursor.resizeLeftRight.push() }
+              else { NSCursor.pop() }
+            }
+        }
+
+      trailing()
+        .frame(maxWidth: 900, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
