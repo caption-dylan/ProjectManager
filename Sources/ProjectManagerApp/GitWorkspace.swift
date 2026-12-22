@@ -1138,8 +1138,58 @@ private struct GitReferenceTreeNode: Identifiable {
     }
     .buttonStyle(.plain)
     .contextMenu {
+      Button("检出此提交（分离 HEAD）", systemImage: "arrow.down.to.line") {
+        run("检出提交 \\(commit.shortHash)") {
+          try await GitManager.checkoutCommit(directory: directory, executable: gitExecutable, commit: commit.hash)
+        }
+      }
+      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
+      Button("合并到当前分支", systemImage: "arrow.triangle.merge") {
+        run("合并提交 \\(commit.shortHash)") {
+          try await GitManager.mergeCommit(directory: directory, executable: gitExecutable, commit: commit.hash)
+        }
+      }
+      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
+      Button("变基到此提交…", systemImage: "arrow.trianglehead.branch") {
+        guard confirmGitAction("将当前分支变基到提交 \\(commit.shortHash)。此操作会重写当前分支后续提交历史。") else { return }
+        run("变基到提交 \\(commit.shortHash)") {
+          try await GitManager.rebaseCommit(directory: directory, executable: gitExecutable, commit: commit.hash)
+        }
+      }
+      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
+      Divider()
+      Button("在此提交创建标签…", systemImage: "tag") {
+        guard let name = promptForGitName(title: "创建标签", message: "输入标签名称") else { return }
+        run("创建标签 \\(name)") {
+          try await GitManager.createTag(directory: directory, executable: gitExecutable, name: name, commit: commit.hash)
+        }
+      }
+      .disabled(model.isBusy)
+      Button("在此提交创建书签…", systemImage: "bookmark") {
+        guard let name = promptForGitName(title: "创建书签", message: "输入本地分支名称") else { return }
+        run("创建书签 \\(name)") {
+          try await GitManager.createBookmark(directory: directory, executable: gitExecutable, name: name, commit: commit.hash)
+        }
+      }
+      .disabled(model.isBusy)
+      Button("回滚此提交（Revert）…", systemImage: "arrow.uturn.backward", role: .destructive) {
+        guard !commit.isMerge else {
+          model.errorMessage = "合并提交暂不支持直接回滚，请先选择主线父提交策略。"
+          return
+        }
+        guard confirmGitAction("将创建一个新提交，反向撤销 \\(commit.shortHash) 的更改，不会删除原提交。") else { return }
+        run("回滚提交 \\(commit.shortHash)") {
+          try await GitManager.revertCommit(directory: directory, executable: gitExecutable, commit: commit.hash)
+        }
+      }
+      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
+      Button("创建补丁…", systemImage: "doc.badge.plus") {
+        exportCommitPatch(commit)
+      }
+      .disabled(model.isBusy)
+      Divider()
       Button("Cherry-pick 此提交", systemImage: "arrow.turn.down.right") {
-        run("Cherry-pick \(commit.shortHash)") {
+        run("Cherry-pick \\(commit.shortHash)") {
           try await GitManager.cherryPick(directory: directory, executable: gitExecutable, commit: commit.hash)
         }
       }
@@ -1152,6 +1202,42 @@ private struct GitReferenceTreeNode: Identifiable {
       }
     }
     .disabled(model.isBusy)
+  }
+
+  private func confirmGitAction(_ message: String) -> Bool {
+    let alert = NSAlert()
+    alert.messageText = "确认 Git 操作"
+    alert.informativeText = message
+    alert.alertStyle = .warning
+    alert.addButton(withTitle: "继续")
+    alert.addButton(withTitle: "取消")
+    return alert.runModal() == .alertFirstButtonReturn
+  }
+
+  private func promptForGitName(title: String, message: String) -> String? {
+    let alert = NSAlert()
+    alert.messageText = title
+    alert.informativeText = message
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+    field.placeholderString = "输入名称"
+    alert.accessoryView = field
+    alert.addButton(withTitle: "创建")
+    alert.addButton(withTitle: "取消")
+    guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+    let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    return value.isEmpty ? nil : value
+  }
+
+  private func exportCommitPatch(_ commit: GitCommit) {
+    let panel = NSSavePanel()
+    panel.title = "导出提交补丁"
+    panel.nameFieldStringValue = "\(commit.shortHash).patch"
+    panel.allowedFileTypes = ["patch"]
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    run("导出补丁 \\(commit.shortHash)") {
+      let patch = try await GitManager.commitPatch(directory: directory, executable: gitExecutable, commit: commit.hash)
+      try Data(patch.utf8).write(to: url, options: .atomic)
+    }
   }
 
   private func commitGraph(_ row: GitCommitGraphRow) -> some View {
