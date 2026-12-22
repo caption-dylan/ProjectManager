@@ -1184,7 +1184,10 @@ private struct GitRemoteBranchGroup: Identifiable {
     model.selectedCommitFiles = []
     model.selectedCommitFilePath = nil
     setSelectedCommitFileDiff("")
+    let diagnosticsStartedAt = DispatchTime.now().uptimeNanoseconds
+    PerformanceDiagnostics.shared.updateContext(["screen": "git", "operation": "history", "repository": directory.lastPathComponent])
     Task {
+      defer { PerformanceDiagnostics.shared.recordDuration("git_history_completed", startedAt: diagnosticsStartedAt, fields: ["repository": directory.lastPathComponent]) }
       do {
         let commits = try await GitManager.commitHistoryPage(
           directory: directory, executable: gitExecutable, ref: ref,
@@ -1988,7 +1991,10 @@ private struct GitRemoteBranchGroup: Identifiable {
     model.diff = ""
     model.diffRowsCache = []
     model.isLoadingDiff = true
+    let diagnosticsStartedAt = DispatchTime.now().uptimeNanoseconds
+    PerformanceDiagnostics.shared.updateContext(["screen": "git", "operation": "diff", "repository": directory.lastPathComponent, "path": path])
     Task {
+      defer { PerformanceDiagnostics.shared.recordDuration("git_diff_completed", startedAt: diagnosticsStartedAt, fields: ["repository": directory.lastPathComponent]) }
       do {
         let value = try await GitManager.diff(
           directory: directory, executable: gitExecutable,
@@ -2024,7 +2030,10 @@ private struct GitRemoteBranchGroup: Identifiable {
 
     model.isBusy = true
     model.busyTitle = shouldLoadMetadata ? "正在读取仓库信息…" : "正在刷新文件状态…"
+    let diagnosticsStartedAt = DispatchTime.now().uptimeNanoseconds
+    PerformanceDiagnostics.shared.updateContext(["screen": "git", "operation": shouldLoadMetadata ? "repository-snapshot" : "working-tree-refresh", "repository": directory.lastPathComponent])
     Task {
+      defer { PerformanceDiagnostics.shared.recordDuration("git_refresh_completed", startedAt: diagnosticsStartedAt, fields: ["repository": directory.lastPathComponent, "full": shouldLoadMetadata]) }
       do {
         let fresh: GitRepositorySnapshot
         if shouldLoadMetadata {
