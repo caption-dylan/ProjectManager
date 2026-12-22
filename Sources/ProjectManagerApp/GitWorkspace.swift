@@ -37,6 +37,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   @Published var collapsedReferenceSections: Set<String> = ["远程分支"]
   @Published var copiedSHAKey: String?
   @Published var pendingDiscardChange: GitChange?
+  @Published var pendingDiscardChanges: [GitChange] = []
   @Published var pendingDropStashReference: String?
   @Published var pendingDeleteBranch: String?
   @Published var selectedCommitFiles: [GitCommitFile] = []
@@ -344,10 +345,26 @@ private struct GitRemoteBranchGroup: Identifiable {
             Rectangle().fill(.quaternary).frame(width: 1)
             if model.showingWorkingCopy {
               workingCopyFileList(snapshot)
-                .frame(width: 345)
-              Rectangle().fill(.quaternary).frame(width: 1)
+                .frame(width: model.workingCopyListWidth)
+              Rectangle()
+                .fill(.quaternary)
+                .frame(width: 5)
+                .overlay {
+                  Rectangle().fill(.clear).frame(width: 9)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                      .onChanged { value in
+                        if workingCopyDragStartWidth == nil { workingCopyDragStartWidth = model.workingCopyListWidth }
+                        model.workingCopyListWidth = min(620, max(240, (workingCopyDragStartWidth ?? model.workingCopyListWidth) + value.translation.width))
+                      }
+                      .onEnded { _ in workingCopyDragStartWidth = nil })
+                    .onHover { hovering in
+                      if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                    }
+                }
               fileStatusWorkspace(snapshot)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: 900, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
               commitHistoryWorkspace(snapshot)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -388,14 +405,27 @@ private struct GitRemoteBranchGroup: Identifiable {
       Text(model.errorMessage ?? "")
     }
     .confirmationDialog(
-      model.pendingDiscardChange != nil ? "丢弃未暂存的文件更改？" : (model.pendingDropStashReference != nil ? "删除此 Stash？" : "删除本地分支？"),
+      !model.pendingDiscardChanges.isEmpty ? "丢弃所选的 \(model.pendingDiscardChanges.count) 个文件？" : (model.pendingDiscardChange != nil ? "丢弃未暂存的文件更改？" : (model.pendingDropStashReference != nil ? "删除此 Stash？" : "删除本地分支？")),
       isPresented: Binding(
-        get: { model.pendingDiscardChange != nil || model.pendingDropStashReference != nil || model.pendingDeleteBranch != nil },
-        set: { if !$0 { model.pendingDiscardChange = nil; model.pendingDropStashReference = nil; model.pendingDeleteBranch = nil } }
+        get: { model.pendingDiscardChange != nil || !model.pendingDiscardChanges.isEmpty || model.pendingDropStashReference != nil || model.pendingDeleteBranch != nil },
+        set: { if !$0 { model.pendingDiscardChange = nil; model.pendingDiscardChanges = []; model.pendingDropStashReference = nil; model.pendingDeleteBranch = nil } }
       ),
       titleVisibility: .visible
     ) {
-      if let change = model.pendingDiscardChange {
+      if !model.pendingDiscardChanges.isEmpty {
+        Button("丢弃所选 \(model.pendingDiscardChanges.count) 个文件", role: .destructive) {
+          let changes = model.pendingDiscardChanges
+          model.pendingDiscardChanges = []
+          run("批量丢弃文件更改") {
+            for change in changes {
+              try await GitManager.discardWorktreeChanges(
+                directory: directory, executable: gitExecutable, path: change.path, untracked: change.isUntracked
+              )
+            }
+            model.selectedDiscardPaths.subtract(changes.map(\.path))
+          }
+        }
+      } else if let change = model.pendingDiscardChange {
         Button("丢弃更改", role: .destructive) {
           let path = change.path
           let untracked = change.isUntracked
