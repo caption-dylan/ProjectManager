@@ -1550,22 +1550,26 @@ private struct GitReferenceTreeNode: Identifiable {
         for lane in 0..<row.lanesBefore where lane != row.lane {
           guard lane < row.laneColorsBefore.count else { continue }
           var path = Path()
-          path.move(to: CGPoint(x: laneX(lane), y: 0))
-          path.addLine(to: CGPoint(x: laneX(lane), y: size.height))
+          path.move(to: CGPoint(x: laneX(lane), y: isFirstRow ? centerY : 0))
+          path.addLine(to: CGPoint(x: laneX(lane), y: isLastRow ? centerY : size.height))
           context.stroke(path, with: .color(graphColor(row.laneColorsBefore[lane])), lineWidth: 2)
         }
-        var incoming = Path()
-        incoming.move(to: CGPoint(x: laneX(row.lane), y: 0))
-        incoming.addLine(to: CGPoint(x: laneX(row.lane), y: centerY))
-        context.stroke(incoming, with: .color(graphColor(row.laneColor)), lineWidth: 2)
-        for (index, parentLane) in row.parentLanes.enumerated() {
+        if !isFirstRow {
+          var incoming = Path()
+          incoming.move(to: CGPoint(x: laneX(row.lane), y: 0))
+          incoming.addLine(to: CGPoint(x: laneX(row.lane), y: centerY))
+          context.stroke(incoming, with: .color(graphColor(row.laneColor)), lineWidth: 2)
+        }
+        if !isLastRow {
+          for (index, parentLane) in row.parentLanes.enumerated() {
           let color = index < row.parentLaneColors.count ? row.parentLaneColors[index] : row.laneColor
           var outgoing = Path()
           outgoing.move(to: CGPoint(x: laneX(row.lane), y: centerY))
           outgoing.addCurve(to: CGPoint(x: laneX(parentLane), y: size.height),
                             control1: CGPoint(x: laneX(row.lane), y: centerY + 7),
                             control2: CGPoint(x: laneX(parentLane), y: size.height - 7))
-          context.stroke(outgoing, with: .color(graphColor(color)), lineWidth: 2)
+            context.stroke(outgoing, with: .color(graphColor(color)), lineWidth: 2)
+          }
         }
         let radius: CGFloat = 4.2
         let node = CGRect(x: laneX(row.lane) - radius, y: centerY - radius,
