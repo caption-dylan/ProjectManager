@@ -1666,8 +1666,8 @@
             showResources = workspaceSize.width >= 800
           }
         ).workspaceContentSurface()
-        if !m.buildActionsState.buildNotice.isEmpty {
-          Text(m.buildActionsState.buildNotice).font(.caption).foregroundStyle(.secondary)
+        if !m.buildNotice.isEmpty {
+          Text(m.buildNotice).font(.caption).foregroundStyle(.secondary)
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
     }
