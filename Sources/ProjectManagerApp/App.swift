@@ -230,7 +230,12 @@
     func start() async {
       guard !started else { return }
       started = true
-      defer { initializing = false }
+      let diagnosticsStartedAt = DispatchTime.now().uptimeNanoseconds
+      PerformanceDiagnostics.shared.updateContext(["phase": "app_startup"])
+      defer {
+        initializing = false
+        PerformanceDiagnostics.shared.recordDuration("app_startup_completed", startedAt: diagnosticsStartedAt)
+      }
       await refreshRepositoryTools()
       do {
         let dir = try FileManager.default.url(
@@ -1333,6 +1338,12 @@
       }
     }
     private func projectGrid(_ filtered: [Project]) -> some View {
+      let _ = PerformanceDiagnostics.shared.updateContext([
+        "screen": "dashboard",
+        "tab": "all-projects",
+        "project_count": m.projects.count,
+        "visible_project_count": filtered.count
+      ])
       DashboardGrid(m: m, projects: filtered, mode: m.gridMode,
         layoutWidth: workspaceSize.width,
         availability: m.directoryAvailability, tools: m.repositoryTools,
