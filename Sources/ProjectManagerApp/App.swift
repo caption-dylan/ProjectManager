@@ -45,6 +45,7 @@
       }
     }
     @Published private(set) var buildRevision = 0
+    func advanceBuildRevision() { buildRevision &+= 1 }
     @Published var buildLaunchErrors: [Int64: String] = [:] {
       didSet {
         let next = Set(buildLaunchErrors.keys)
@@ -186,7 +187,7 @@
           dashboardBuildRecords = projection
           buildIndex = BuildRecordIndex(newValue)
           dashboardRowsCache.removeAll(keepingCapacity: true)
-          buildLaunch.buildRevision &+= 1
+          buildLaunch.advanceBuildRevision()
         }
         buildHistory.replace(newValue)
       }
