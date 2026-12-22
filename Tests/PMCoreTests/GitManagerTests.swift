@@ -461,6 +461,15 @@ final class GitManagerTests: XCTestCase {
     XCTAssertEqual(changes.map(\.path), ["Sources/New.swift", "README.md"])
     XCTAssertEqual(changes.first?.statusLabel, "重命名")
   }
+
+  func testUnstagedModificationIsNotClassifiedAsStaged() {
+    let changes = GitManager.parseStatusOutput(" M Activity.java\\0")
+    XCTAssertEqual(changes.count, 1)
+    XCTAssertEqual(changes[0].path, "Activity.java")
+    XCTAssertFalse(changes[0].isStaged)
+    XCTAssertTrue(changes[0].isUnstaged)
+    XCTAssertEqual(GitManager.parseStatusOutput("M  Activity.java\\0").first?.isStaged, true)
+  }
   func testIncrementalWorkingTreeRefreshPreservesRepositoryMetadata() async throws {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("ProjectManager-GitIncremental-\(UUID().uuidString)", isDirectory: true)
