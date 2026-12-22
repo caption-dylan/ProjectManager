@@ -122,7 +122,14 @@ public enum GitManager {
     directory: URL, executable: String, includeHistory: Bool = true
   ) async throws -> GitRepositorySnapshot {
     try await Task.detached(priority: .utility) {
-      let statusOutput = try run(directory, executable, ["-c", "core.untrackedCache=true", "status", "--porcelain=v1", "-z", "--untracked-files=all"]).output
+      // Porcelain status uses leading/trailing spaces as the two XY state
+      // columns. Never trim this output: trimming corrupts the first/last entry
+      // and can classify an unstaged file as staged.
+      let statusOutput = try run(
+        directory, executable,
+        ["-c", "core.untrackedCache=true", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        trimOutput: false
+      ).output
       let branchResult = try run(directory, executable, ["rev-parse", "--abbrev-ref", "HEAD"])
       let branch = branchResult.output.isEmpty ? "HEAD" : branchResult.output
       let upstreamResult = try run(directory, executable, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], allowFailure: true)
@@ -167,7 +174,8 @@ public enum GitManager {
     try await Task.detached(priority: .utility) {
       let output = try run(
         directory, executable,
-        ["-c", "core.untrackedCache=true", "status", "--porcelain=v1", "-z", "--untracked-files=all"]
+        ["-c", "core.untrackedCache=true", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        trimOutput: false
       ).output
       return parseStatusOutput(output)
     }.value
