@@ -263,14 +263,31 @@ public enum GitManager {
                            ["show", "-m", "--format=", "--no-ext-diff", "--no-color",
                             "--binary", "--text", "--find-renames", commit, "--", literalPath(path)],
                            allowFailure: true, trimOutput: false)
-      if !result.output.isEmpty { return result.output }
+      return result.output
+    }.value
+  }
+
+  /// Returns the staged or working-tree diff for one path.
+  public static func diff(
+    directory: URL, executable: String, path: String, staged: Bool
+  ) async throws -> String {
+    try validatePath(path)
+    return try await Task.detached(priority: .utility) {
       let status = try run(directory, executable,
                            ["status", "--porcelain=v1", "--", literalPath(path)],
                            allowFailure: true).output
       let statusCode = String(status.prefix(2))
+      if !staged && statusCode == "??" {
+        return try untrackedFileDiff(directory: directory, executable: executable, path: path)
+      }
       let relevantSideChanged = staged
         ? (statusCode.first.map { $0 != " " && $0 != "?" } ?? false)
         : (statusCode.dropFirst().first.map { $0 != " " && $0 != "?" } ?? false)
+      let arguments = staged
+        ? ["diff", "--cached", "--no-ext-diff", "--no-color", "--binary", "--text", "--", literalPath(path)]
+        : ["diff", "--no-ext-diff", "--no-color", "--binary", "--text", "--", literalPath(path)]
+      let result = try run(directory, executable, arguments, allowFailure: true, trimOutput: false)
+      if !result.output.isEmpty { return result.output }
       if relevantSideChanged {
         let fallbackArguments = staged
           ? ["diff-index", "--cached", "--patch", "--no-ext-diff", "--no-color", "--text", "HEAD", "--", literalPath(path)]
@@ -278,19 +295,18 @@ public enum GitManager {
         let fallback = try run(directory, executable, fallbackArguments, allowFailure: true, trimOutput: false)
         if !fallback.output.isEmpty { return fallback.output }
       }
-      let raw = try run(directory, executable,
-                        staged
-                          ? ["diff", "--cached", "--raw", "--", literalPath(path)]
-                          : ["diff", "--raw", "--", literalPath(path)],
-                        allowFailure: true).output
+      let rawArguments = staged
+        ? ["diff", "--cached", "--raw", "--", literalPath(path)]
+        : ["diff", "--raw", "--", literalPath(path)]
+      let raw = try run(directory, executable, rawArguments, allowFailure: true).output
       if status.isEmpty && raw.isEmpty { return "" }
       return """
       Git 已识别文件状态，但没有生成可显示的文本补丁。
 
-      文件：\(path)
-      当前视图：\(staged ? "暂存区" : "工作区")
-      状态：\(status.isEmpty ? "无" : status)
-      原始差异：\(raw.isEmpty ? "无" : raw)
+      文件：\\(path)
+      当前视图：\\(staged ? "暂存区" : "工作区")
+      状态：\\(status.isEmpty ? "无" : status)
+      原始差异：\\(raw.isEmpty ? "无" : raw)
 
       已尝试使用 --text 强制文本比较；若仍无行级差异，通常是文件模式、子模块或对象元数据变化。
       """
