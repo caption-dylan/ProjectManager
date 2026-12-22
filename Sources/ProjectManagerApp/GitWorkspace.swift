@@ -1237,14 +1237,14 @@ private struct GitReferenceTreeNode: Identifiable {
       : [contextCommit]
     guard !commits.isEmpty else { return }
 
-    let preview = commits.prefix(8).map { "• \\($0.shortHash)  \\($0.message)" }.joined(separator: "\n")
-    let remainder = commits.count > 8 ? "\n…以及另外 \\(commits.count - 8) 个提交" : ""
+    let preview = commits.prefix(8).map { "• \($0.shortHash)  \($0.message)" }.joined(separator: "\n")
+    let remainder = commits.count > 8 ? "\n…以及另外 \(commits.count - 8) 个提交" : ""
     let separateOption = NSButton(checkboxWithTitle: "每个提交单独生成补丁（按顺序编号）", target: nil, action: nil)
     separateOption.state = .off
 
     let alert = NSAlert()
     alert.messageText = "创建补丁"
-    alert.informativeText = "已选择 \\(commits.count) 个提交。\n\n\\(preview)\\(remainder)\n\n选择生成方式："
+    alert.informativeText = "已选择 \(commits.count) 个提交。\n\n\(preview)\(remainder)\n\n选择生成方式："
     alert.accessoryView = separateOption
     alert.addButton(withTitle: "继续")
     alert.addButton(withTitle: "取消")
@@ -1258,7 +1258,7 @@ private struct GitReferenceTreeNode: Identifiable {
       panel.canChooseFiles = false
       panel.allowsMultipleSelection = false
       guard panel.runModal() == .OK, let folder = panel.url else { return }
-      run("生成 \\(commits.count) 个独立补丁") {
+      run("生成 \(commits.count) 个独立补丁") {
         for (index, commit) in commits.enumerated() {
           let patch = try await GitManager.commitPatches(
             directory: directory, executable: gitExecutable, commits: [commit.hash]
@@ -1271,12 +1271,12 @@ private struct GitReferenceTreeNode: Identifiable {
     } else {
       let panel = NSSavePanel()
       panel.title = "保存合并补丁"
-      panel.nameFieldStringValue = commits.count == 1 ? "\\(commits[0].shortHash).patch" : "selected-commits.patch"
+      panel.nameFieldStringValue = commits.count == 1 ? "\(commits[0].shortHash).patch" : "selected-commits.patch"
       panel.allowedFileTypes = ["patch"]
       guard panel.runModal() == .OK, let url = panel.url else { return }
-      run("生成 \\(commits.count) 个提交的补丁") {
+      run("生成 \(commits.count) 个提交的补丁") {
         let patch = try await GitManager.commitPatches(
-          directory: directory, executable: gitExecutable, commits: commits.map(\\.hash)
+          directory: directory, executable: gitExecutable, commits: commits.map(\.hash)
         )
         try Data(patch.utf8).write(to: url, options: .atomic)
       }
