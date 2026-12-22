@@ -104,13 +104,18 @@
     let repositoryID: Int64
     let repositoryName: String
     let directoryPath: String
+    let model: GitWorkspaceModel
 
-    init(repository: Repository, directory: URL) {
+    init(repository: Repository, directory: URL, model: GitWorkspaceModel = GitWorkspaceModel()) {
       id = "git:\(repository.id)"
       repositoryID = repository.id
       repositoryName = repository.displayName
       directoryPath = directory.path
+      self.model = model
     }
+
+    static func == (lhs: ProjectGitTab, rhs: ProjectGitTab) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
   }
 
   @MainActor struct TerminalPanel: View {
@@ -145,6 +150,7 @@
                   }
                   .buttonStyle(.plain)
                   Button {
+                    gitTab.model.close()
                     gitTabs.removeAll { $0.id == gitTab.id }
                     if selectedWorkspaceTabID == gitTab.id {
                       selectedWorkspaceTabID = active.map(terminalTabID) ?? "terminal-home"
@@ -206,17 +212,33 @@
           }
         }.padding(WorkspaceDesign.compact)
         if let failure { Text(failure).font(.callout).foregroundStyle(.orange) }
-        if let selectedGitTab = gitTabs.first(where: { $0.id == selectedWorkspaceTabID }),
-           let project,
-           let repository = project.repositories.first(where: { $0.id == selectedGitTab.repositoryID }),
+        if !gitTabs.isEmpty, let project,
            let gitExecutable = m.repositoryTools.gitExecutable {
-          GitWorkspace(
-            projectName: project.name,
-            repository: repository,
-            directory: URL(fileURLWithPath: selectedGitTab.directoryPath, isDirectory: true),
-            gitExecutable: gitExecutable
-          )
-          .id(selectedGitTab.id)
+          ZStack {
+            ForEach(gitTabs) { gitTab in
+              if let repository = project.repositories.first(where: { $0.id == gitTab.repositoryID }) {
+                GitWorkspace(
+                  projectName: project.name,
+                  repository: repository,
+                  directory: URL(fileURLWithPath: gitTab.directoryPath, isDirectory: true),
+                  gitExecutable: gitExecutable,
+                  model: gitTab.model
+                )
+                .id(gitTab.id)
+                .opacity(selectedWorkspaceTabID == gitTab.id ? 1 : 0)
+                .allowsHitTesting(selectedWorkspaceTabID == gitTab.id)
+                .accessibilityHidden(selectedWorkspaceTabID != gitTab.id)
+              } else {
+                WorkspaceEmptySection(
+                  title: "Git 仓库不可用",
+                  detail: "当前项目中已找不到对应仓库。",
+                  symbol: "point.3.connected.trianglepath.dotted"
+                )
+                .opacity(selectedWorkspaceTabID == gitTab.id ? 1 : 0)
+                .allowsHitTesting(selectedWorkspaceTabID == gitTab.id)
+              }
+            }
+          }
         } else if gitTabs.contains(where: { $0.id == selectedWorkspaceTabID }) {
           WorkspaceEmptySection(
             title: "Git 仓库不可用",
@@ -288,7 +310,10 @@
         let directory = try CLILaunchPlan.directory(project: project, repository: repository)
         let newTab = ProjectGitTab(repository: repository, directory: directory)
         if let index = gitTabs.firstIndex(where: { $0.id == newTab.id }) {
-          gitTabs[index] = newTab
+          if gitTabs[index].directoryPath != newTab.directoryPath {
+            gitTabs[index].model.close()
+            gitTabs[index] = newTab
+          }
         } else {
           gitTabs.append(newTab)
         }
