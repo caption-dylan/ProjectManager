@@ -38,6 +38,8 @@ private struct GitRemoteBranchGroup: Identifiable {
   @Published var copiedSHAKey: String?
   @Published var pendingDiscardChange: GitChange?
   @Published var pendingDiscardChanges: [GitChange] = []
+  @Published var selectedDiscardPaths: Set<String> = []
+  @Published var workingCopyListWidth: CGFloat = 345
   @Published var pendingDropStashReference: String?
   @Published var pendingDeleteBranch: String?
   @Published var selectedCommitFiles: [GitCommitFile] = []
