@@ -327,7 +327,7 @@ public enum GitManager {
     let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
     let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
     if size == 0 {
-      return "diff --git a/\(path) b/\(path)\nnew file mode 100644\n新增空文件（0 bytes），没有文本行可展示。"
+      return "新增空文件（0 bytes），没有文本行可展示。\n\n文件：\(path)"
     }
 
     let gitResult = try run(
