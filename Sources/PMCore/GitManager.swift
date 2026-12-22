@@ -343,6 +343,60 @@ public enum GitManager {
     return "新增文件已识别，但 Git 和系统 Diff 均未能生成补丁。\n\n文件：\(path)\n大小：\(size) bytes"
   }
 
+  /// Applies only the selected changed lines to the index. `reverse` unstages the selected lines.
+  public static func stageDiffRows(
+    directory: URL, executable: String, path: String, rows: [GitDiffRow], reverse: Bool = false
+  ) async throws {
+    try validatePath(path)
+    let changedRows = rows.filter { $0.kind == .addition || $0.kind == .deletion || $0.kind == .change }
+    guard !changedRows.isEmpty else { throw PMError("请选择至少一行代码差异") }
+    try await Task.detached(priority: .userInitiated) {
+      let tracked = try run(directory, executable,
+                            ["ls-files", "--error-unmatch", "--", literalPath(path)],
+                            allowFailure: true)
+      let isNewFile = !reverse && tracked.status != 0
+      var patch = "diff --git a/\(path) b/\(path)\n"
+      if isNewFile { patch += "new file mode 100644\n--- /dev/null\n" }
+      else { patch += "--- a/\(path)\n" }
+      patch += "+++ b/\(path)\n"
+      for row in changedRows {
+        let oldStart: Int
+        let oldCount: Int
+        let newStart: Int
+        let newCount: Int
+        let body: String
+        switch row.kind {
+        case .change:
+          guard let oldLine = row.oldLine, let newLine = row.newLine else { continue }
+          oldStart = oldLine; oldCount = 1
+          newStart = newLine; newCount = 1
+          body = "-\(row.leftText)\n+\(row.rightText)\n"
+        case .deletion:
+          guard let oldLine = row.oldLine else { continue }
+          oldStart = oldLine; oldCount = 1
+          newStart = max(0, oldLine - 1); newCount = 0
+          body = "-\(row.leftText)\n"
+        case .addition:
+          guard let newLine = row.newLine else { continue }
+          oldStart = max(0, newLine - 1); oldCount = 0
+          newStart = newLine; newCount = 1
+          body = "+\(row.rightText)\n"
+        default:
+          continue
+        }
+        patch += "@@ -\(oldStart),\(oldCount) +\(newStart),\(newCount) @@\n" + body
+      }
+      let temporaryPatch = FileManager.default.temporaryDirectory
+        .appendingPathComponent("ProjectManager-PartialStage-\(UUID().uuidString).patch")
+      defer { try? FileManager.default.removeItem(at: temporaryPatch) }
+      try patch.write(to: temporaryPatch, atomically: true, encoding: .utf8)
+      var arguments = ["apply", "--cached", "--unidiff-zero"]
+      if reverse { arguments.append("--reverse") }
+      arguments.append(temporaryPatch.path)
+      _ = try run(directory, executable, arguments)
+    }.value
+  }
+
   public static func stage(directory: URL, executable: String, paths: [String]) async throws {
     guard !paths.isEmpty else { return }
     try paths.forEach(validatePath)

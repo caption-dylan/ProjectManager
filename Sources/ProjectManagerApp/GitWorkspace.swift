@@ -3,6 +3,12 @@ import AppKit
 import PMCore
 import SwiftUI
 
+private struct GitRemoteBranchGroup: Identifiable {
+  let remote: String
+  let branches: [String]
+  var id: String { remote }
+}
+
 @MainActor struct GitWorkspace: View {
   let projectName: String
   let repository: Repository
@@ -12,6 +18,7 @@ import SwiftUI
   @State private var snapshot: GitRepositorySnapshot?
   @State private var selectedPath: String?
   @State private var selectedDiffIsStaged = false
+  @State private var selectedDiffRowIDs: Set<Int> = []
   @State private var diff = ""
   @State private var isLoadingDiff = false
   @State private var commitMessage = ""
@@ -472,6 +479,10 @@ import SwiftUI
                             detail: branch == value.branch ? "当前" : nil,
                             selected: historySelectedRef == "refs/heads/\(branch)" || (historySelectedRef == nil && branch == value.branch)) {
                 loadHistory(ref: "refs/heads/\(branch)")
+              } doubleClick: {
+                run("切换分支 \(branch)") {
+                  try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
+                }
               }
               .contextMenu {
                 Button("切换到此分支", systemImage: "arrow.triangle.branch") {
@@ -498,29 +509,40 @@ import SwiftUI
               }
             }
           }
-          referenceSection("远程分支", symbol: "network") {
-            ForEach(value.remoteBranches, id: \.self) { branch in
-              referenceItem(branch, symbol: "arrow.triangle.branch", detail: nil,
-                            selected: historySelectedRef == "refs/remotes/\(branch)") {
-                loadHistory(ref: "refs/remotes/\(branch)")
-              }
-              .contextMenu {
-                Button("检出远程分支", systemImage: "arrow.down.to.branch") {
-                  run("检出远程分支") {
+          ForEach(remoteBranchGroups) { group in
+            referenceSection(group.remote, symbol: "network") {
+              ForEach(group.branches, id: \.self) { branch in
+                referenceItem(
+                  branch.replacingOccurrences(of: "\(group.remote)/", with: ""),
+                  symbol: "arrow.branch", detail: nil,
+                  selected: historySelectedRef == "refs/remotes/\(branch)"
+                ) {
+                  loadHistory(ref: "refs/remotes/\(branch)")
+                } doubleClick: {
+                  run("检出远程分支 \(branch)") {
                     try await GitManager.checkoutRemoteBranch(
                       directory: directory, executable: gitExecutable, remoteBranch: branch
                     )
                   }
                 }
-                .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
-                Button("合并到当前分支", systemImage: "arrow.triangle.merge") {
-                  run("合并远程分支 \(branch)") {
-                    try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
+                .contextMenu {
+                  Button("检出远程分支", systemImage: "arrow.down.to.branch") {
+                    run("检出远程分支") {
+                      try await GitManager.checkoutRemoteBranch(
+                        directory: directory, executable: gitExecutable, remoteBranch: branch
+                      )
+                    }
                   }
+                  .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+                  Button("合并到当前分支", systemImage: "arrow.triangle.merge") {
+                    run("合并分支 \(branch)") {
+                      try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
+                    }
+                  }
+                  .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+                  Divider()
+                  Button("复制远程分支名称", systemImage: "doc.on.doc") { copyToPasteboard(branch) }
                 }
-                .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
-                Divider()
-                Button("复制远程分支名称", systemImage: "doc.on.doc") { copyToPasteboard(branch) }
               }
             }
           }
@@ -585,7 +607,7 @@ import SwiftUI
 
   private func referenceItem(
     _ title: String, symbol: String, detail: String?, selected: Bool,
-    action: @escaping () -> Void
+    action: @escaping () -> Void, doubleClick: (() -> Void)? = nil
   ) -> some View {
     Button(action: action) {
       HStack(spacing: 7) {
@@ -605,6 +627,7 @@ import SwiftUI
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .onTapGesture(count: 2) { doubleClick?() }
   }
 
   private func commitGraphItem(_ row: GitCommitGraphRow) -> some View {
@@ -1158,6 +1181,40 @@ import SwiftUI
           VStack(spacing: 1) {
             ForEach(diffRows) { row in
               diffLine(row)
+                .background(selectedDiffRowIDs.contains(row.id) ? Color.accentColor.opacity(0.18) : .clear)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                  if selectedDiffRowIDs.contains(row.id) {
+                    selectedDiffRowIDs.remove(row.id)
+                  } else if row.kind != .header {
+                    selectedDiffRowIDs.insert(row.id)
+                  }
+                }
+                .contextMenu {
+                  if row.kind == .header && row.leftText.hasPrefix("@@") {
+                    Button(selectedDiffIsStaged ? "取消暂存此代码块" : "暂存此代码块",
+                           systemImage: selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
+                      stageDiffRows(rowsInHunk(startingAt: row.id))
+                    }
+                    .disabled(isBusy)
+                  } else if row.kind != .header {
+                    Button(selectedDiffIsStaged ? "取消暂存此行" : "暂存此行",
+                           systemImage: selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
+                      let rows = selectedDiffRowIDs.contains(row.id)
+                        ? diffRows.filter { selectedDiffRowIDs.contains($0.id) }
+                        : [row]
+                      stageDiffRows(rows)
+                    }
+                    .disabled(isBusy)
+                  }
+                  if !selectedDiffRowIDs.isEmpty {
+                    Button(selectedDiffIsStaged ? "取消暂存所选行" : "暂存所选行",
+                           systemImage: "checkmark.circle") {
+                      stageDiffRows(diffRows.filter { selectedDiffRowIDs.contains($0.id) })
+                    }
+                    .disabled(isBusy)
+                  }
+                }
             }
           }
           .textSelection(.enabled)
@@ -1514,9 +1571,42 @@ import SwiftUI
     loadStashes()
   }
 
+  private var remoteBranchGroups: [GitRemoteBranchGroup] {
+    let grouped = Dictionary(grouping: snapshot?.remoteBranches ?? []) { branch in
+      String(branch.split(separator: "/", maxSplits: 1).first ?? Substring(branch))
+    }
+    return grouped.keys.sorted().map { remote in
+      GitRemoteBranchGroup(remote: remote, branches: (grouped[remote] ?? []).sorted())
+    }
+  }
+
+  private func rowsInHunk(startingAt headerID: Int) -> [GitDiffRow] {
+    guard let start = diffRows.firstIndex(where: { $0.id == headerID }) else { return [] }
+    var result: [GitDiffRow] = []
+    for row in diffRows.dropFirst(start + 1) {
+      if row.kind == .header { break }
+      if row.kind != .context { result.append(row) }
+    }
+    return result
+  }
+
+  private func stageDiffRows(_ rows: [GitDiffRow]) {
+    guard let selectedPath, !rows.isEmpty, !isBusy else { return }
+    let path = selectedPath
+    let staged = selectedDiffIsStaged
+    selectedDiffRowIDs.removeAll()
+    run(staged ? "取消暂存所选代码" : "暂存所选代码") {
+      try await GitManager.stageDiffRows(
+        directory: directory, executable: gitExecutable, path: path,
+        rows: rows, reverse: staged
+      )
+    }
+  }
+
   private func select(_ change: GitChange, staged: Bool) {
     selectedPath = change.path
     selectedDiffIsStaged = staged
+    selectedDiffRowIDs.removeAll()
     loadDiff()
   }
 

@@ -49,6 +49,71 @@ final class GitManagerTests: XCTestCase {
     XCTAssertTrue(unstaged.contains("-staged content"), unstaged)
     XCTAssertTrue(unstaged.contains("+unstaged content"), unstaged)
   }
+  func testPartialStageAndUnstageOnlySelectedDiffRow() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ProjectManager-GitPartialStage-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    func git(_ arguments: [String]) throws {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+      process.arguments = ["-C", root.path] + arguments
+      process.environment = ProcessInfo.processInfo.environment.merging([
+        "GIT_AUTHOR_NAME": "ProjectManager Test",
+        "GIT_AUTHOR_EMAIL": "pm-test@example.invalid",
+        "GIT_COMMITTER_NAME": "ProjectManager Test",
+        "GIT_COMMITTER_EMAIL": "pm-test@example.invalid"
+      ]) { _, new in new }
+      let pipe = Pipe()
+      process.standardOutput = pipe
+      process.standardError = pipe
+      try process.run()
+      let output = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      XCTAssertEqual(process.terminationStatus, 0, String(decoding: output, as: UTF8.self))
+    }
+
+    try git(["init", "-q"])
+    try git(["config", "user.name", "ProjectManager Test"])
+    try git(["config", "user.email", "pm-test@example.invalid"])
+    let file = root.appendingPathComponent("New File.txt")
+    try "first\nsecond\nthird\n".write(to: file, atomically: true, encoding: .utf8)
+    try git(["add", "--", "New File.txt"])
+    try git(["commit", "-q", "-m", "initial"])
+    try "FIRST\nsecond\nTHIRD\n".write(to: file, atomically: true, encoding: .utf8)
+
+    let originalDiff = try await GitManager.diff(
+      directory: root, executable: "/usr/bin/git", path: "New File.txt", staged: false
+    )
+    let changedRows = GitManager.diffRows(originalDiff).filter { $0.kind == .change }
+    XCTAssertEqual(changedRows.count, 2, originalDiff)
+
+    try await GitManager.stageDiffRows(
+      directory: root, executable: "/usr/bin/git", path: "New File.txt", rows: [changedRows[0]]
+    )
+    var stagedDiff = try await GitManager.diff(
+      directory: root, executable: "/usr/bin/git", path: "New File.txt", staged: true
+    )
+    var worktreeDiff = try await GitManager.diff(
+      directory: root, executable: "/usr/bin/git", path: "New File.txt", staged: false
+    )
+    XCTAssertTrue(stagedDiff.contains("+FIRST"), stagedDiff)
+    XCTAssertFalse(stagedDiff.contains("+THIRD"), stagedDiff)
+    XCTAssertTrue(worktreeDiff.contains("+THIRD"), worktreeDiff)
+
+    let stagedRows = GitManager.diffRows(stagedDiff).filter { $0.kind == .change }
+    XCTAssertEqual(stagedRows.count, 1, stagedDiff)
+    try await GitManager.stageDiffRows(
+      directory: root, executable: "/usr/bin/git", path: "New File.txt",
+      rows: [stagedRows[0]], reverse: true
+    )
+    stagedDiff = try await GitManager.diff(
+      directory: root, executable: "/usr/bin/git", path: "New File.txt", staged: true
+    )
+    XCTAssertFalse(stagedDiff.contains("+FIRST"), stagedDiff)
+    XCTAssertTrue(stagedDiff.isEmpty, stagedDiff)
+  }
   func testUntrackedFileDiffIncludesAddedLines() async throws {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("ProjectManager-GitDiff-\(UUID().uuidString)", isDirectory: true)
