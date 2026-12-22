@@ -846,13 +846,10 @@ private struct GitRemoteBranchGroup: Identifiable {
   ) -> AnyView {
     if node.children.isEmpty {
       return AnyView(
-        HStack(spacing: 0) {
-          treeDepthGuide(depth, isLast: true)
-          leaf(node.fullPath)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-        .contentShape(Rectangle())
+        leaf(node.fullPath)
+          .padding(.leading, CGFloat(depth) * 22)
+          .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+          .contentShape(Rectangle())
       )
     }
 
@@ -860,7 +857,6 @@ private struct GitRemoteBranchGroup: Identifiable {
     return AnyView(
       VStack(alignment: .leading, spacing: 1) {
         HStack(spacing: 0) {
-          treeDepthGuide(depth, isLast: false)
           Button {
             if expanded {
               model.expandedReferenceFolders.remove(node.fullPath)
@@ -890,6 +886,7 @@ private struct GitRemoteBranchGroup: Identifiable {
           .buttonStyle(.plain)
           .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.leading, CGFloat(depth) * 22)
 
         if expanded {
           ForEach(node.children) { child in
@@ -899,30 +896,6 @@ private struct GitRemoteBranchGroup: Identifiable {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     )
-  }
-
-  private func treeDepthGuide(_ depth: Int, isLast: Bool) -> some View {
-    HStack(spacing: 0) {
-      ForEach(0..<max(0, depth), id: \.self) { level in
-        ZStack(alignment: .leading) {
-          // Vertical ancestor rail.
-          Rectangle()
-            .fill(Color.secondary.opacity(0.24))
-            .frame(width: 1, height: 28)
-            .offset(x: 8)
-          // Horizontal branch connector at the current depth.
-          if level == depth - 1 {
-            Rectangle()
-              .fill(Color.secondary.opacity(0.30))
-              .frame(width: 9, height: 1)
-              .offset(x: 8, y: 0)
-          }
-        }
-        .frame(width: 18, height: 28, alignment: .leading)
-      }
-    }
-    .frame(width: CGFloat(max(0, depth)) * 18, height: 28, alignment: .leading)
-    .accessibilityHidden(true)
   }
 
   private func localBranchReferenceItem(_ branch: String, snapshot value: GitRepositorySnapshot) -> some View {
