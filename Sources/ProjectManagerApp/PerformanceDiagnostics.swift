@@ -1,0 +1,175 @@
+#if os(macOS)
+import AppKit
+import Foundation
+
+/// Lightweight diagnostics for window and main-thread stalls.
+/// Writes JSONL off the main thread and never publishes SwiftUI state.
+@MainActor
+final class PerformanceDiagnostics {
+  static let shared = PerformanceDiagnostics()
+
+  private let queue = DispatchQueue(label: "com.captiondylan.ProjectManager.performance-log", qos: .utility)
+  private var timer: DispatchSourceTimer?
+  private var observers: [NSObjectProtocol] = []
+  private var lastHeartbeat = DispatchTime.now().uptimeNanoseconds
+  private var resizeStartedAt: UInt64?
+  private var geometryUpdateCount = 0
+  private var lastGeometryLogAt: UInt64 = 0
+  private var started = false
+
+  private var logURL: URL {
+    let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("ProjectManager/Diagnostics", isDirectory: true)
+    return base.appendingPathComponent("performance.jsonl")
+  }
+
+  private init() {}
+
+  func start() {
+    guard !started else { return }
+    started = true
+    let center = NotificationCenter.default
+    let names: [Notification.Name] = [
+      NSWindow.didBecomeKeyNotification,
+      NSWindow.didResignKeyNotification,
+      NSWindow.didResizeNotification,
+      NSWindow.didMiniaturizeNotification,
+      NSWindow.didDeminiaturizeNotification,
+      NSApplication.didBecomeActiveNotification,
+      NSApplication.didResignActiveNotification
+    ]
+    for name in names {
+      observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+        Task { @MainActor in self?.recordWindowEvent(note) }
+      })
+    }
+    let source = DispatchSource.makeTimerSource(queue: .main)
+    source.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100), leeway: .milliseconds(20))
+    source.setEventHandler { [weak self] in self?.heartbeat() }
+    timer = source
+    source.resume()
+    record("diagnostics_started", ["version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
+                                   "os": ProcessInfo.processInfo.operatingSystemVersionString,
+                                   "processors": ProcessInfo.processInfo.processorCount])
+  }
+
+  func recordGeometryUpdate(_ size: CGSize) {
+    geometryUpdateCount += 1
+    let now = DispatchTime.now().uptimeNanoseconds
+    guard now - lastGeometryLogAt >= 1_000_000_000 else { return }
+    lastGeometryLogAt = now
+    record("geometry", ["updates_per_second": geometryUpdateCount,
+                        "width": Int(size.width), "height": Int(size.height)])
+    geometryUpdateCount = 0
+  }
+
+  private func heartbeat() {
+    let now = DispatchTime.now().uptimeNanoseconds
+    let elapsed = now >= lastHeartbeat ? now - lastHeartbeat : 0
+    lastHeartbeat = now
+    // A 100ms heartbeat delayed beyond 250ms is a useful approximation of
+    // main-run-loop blockage; log only meaningful stalls to keep overhead low.
+    if elapsed > 250_000_000 {
+      record("main_thread_stall", ["delay_ms": Double(elapsed) / 1_000_000,
+                                   "window": NSApp.keyWindow.map(windowInfo) ?? [:]])
+    }
+  }
+
+  private func recordWindowEvent(_ note: Notification) {
+    guard let window = note.object as? NSWindow else {
+      record(note.name.rawValue, ["active": NSApp.isActive])
+      return
+    }
+    if note.name == NSWindow.didResizeNotification {
+      let now = DispatchTime.now().uptimeNanoseconds
+      if resizeStartedAt == nil { resizeStartedAt = now }
+      record("window_resize", windowInfo(window))
+    } else {
+      if note.name == NSWindow.didBecomeKeyNotification {
+        resizeStartedAt = nil
+      }
+      record(note.name.rawValue, windowInfo(window))
+    }
+  }
+
+  private func windowInfo(_ window: NSWindow) -> [String: Any] {
+    ["width": Int(window.frame.width), "height": Int(window.frame.height),
+     "zoomed": window.isZoomed, "visible": window.isVisible,
+     "content_width": Int(window.contentView?.bounds.width ?? 0),
+     "content_height": Int(window.contentView?.bounds.height ?? 0)]
+  }
+
+  private func record(_ event: String, _ fields: [String: Any] = [:]) {
+    var item: [String: Any] = [
+      "time": ISO8601DateFormatter().string(from: Date()),
+      "uptime": ProcessInfo.processInfo.systemUptime,
+      "event": event
+    ]
+    fields.forEach { item[$0.key] = $0.value }
+    guard JSONSerialization.isValidJSONObject(item),
+          let data = try? JSONSerialization.data(withJSONObject: item, options: [.sortedKeys]),
+          let line = String(data: data, encoding: .utf8) else { return }
+    queue.async { [logURL] in
+      do {
+        let directory = logURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: logURL.path),
+           (attributes[.size] as? NSNumber)?.intValue ?? 0 > 5 * 1024 * 1024 {
+          let backup = directory.appendingPathComponent("performance.previous.jsonl")
+          try? FileManager.default.removeItem(at: backup)
+          try? FileManager.default.moveItem(at: logURL, to: backup)
+        }
+        let data = Data((line + "\n").utf8)
+        if FileManager.default.fileExists(atPath: logURL.path) {
+          let handle = try FileHandle(forWritingTo: logURL)
+          try handle.seekToEnd()
+          try handle.write(contentsOf: data)
+          try handle.close()
+        } else {
+          try data.write(to: logURL, options: .atomic)
+        }
+      } catch {
+        NSLog("ProjectManager performance log write failed: %@", error.localizedDescription)
+      }
+    }
+  }
+
+  func exportLog() {
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = "ProjectManager-performance.jsonl"
+    panel.allowedContentTypes = [.json]
+    panel.canCreateDirectories = true
+    guard panel.runModal() == .OK, let destination = panel.url else { return }
+    let source = logURL
+    let backup = source.deletingLastPathComponent().appendingPathComponent("performance.previous.jsonl")
+    queue.async {
+      do {
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: source.path) {
+          try FileManager.default.copyItem(at: source, to: destination)
+        }
+        let previousDestination = destination.deletingPathExtension().appendingPathExtension("previous.jsonl")
+        if FileManager.default.fileExists(atPath: backup.path) {
+          try? FileManager.default.removeItem(at: previousDestination)
+          try FileManager.default.copyItem(at: backup, to: previousDestination)
+        }
+        DispatchQueue.main.async {
+          let alert = NSAlert()
+          alert.messageText = "性能日志已导出"
+          alert.informativeText = destination.path
+          alert.addButton(withTitle: "好")
+          alert.runModal()
+        }
+      } catch {
+        DispatchQueue.main.async {
+          let alert = NSAlert()
+          alert.messageText = "导出性能日志失败"
+          alert.informativeText = error.localizedDescription
+          alert.addButton(withTitle: "好")
+          alert.runModal()
+        }
+      }
+    }
+  }
+}
+#endif
