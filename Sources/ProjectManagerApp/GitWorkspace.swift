@@ -93,6 +93,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   let repository: Repository
   let directory: URL
   let gitExecutable: String
+  let isActive: Bool
 
   @ObservedObject var model: GitWorkspaceModel
   private var snapshot: GitRepositorySnapshot? {
@@ -364,7 +365,13 @@ private struct GitRemoteBranchGroup: Identifiable {
           .padding(.bottom, WorkspaceDesign.page)
       }
     }
-    .task(id: directory.path) { if snapshot == nil { refresh(forceFull: true) } }
+    .task(id: directory.path) {
+      if isActive && snapshot == nil { refresh(forceFull: true) }
+    }
+    .onChange(of: isActive) { _, active in
+      guard active, !model.isClosed else { return }
+      if snapshot == nil { refresh(forceFull: true) } else { refresh() }
+    }
     .onChange(of: historySearchText) { _ in rebuildCommitGraphCache() }
     .alert("Git 操作失败", isPresented: Binding(
       get: { errorMessage != nil },
