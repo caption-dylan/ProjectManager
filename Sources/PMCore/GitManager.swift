@@ -114,7 +114,7 @@ public enum GitManager {
         .split(separator: "\n").map(String.init)
       let remoteBranches = try run(directory, executable, ["for-each-ref", "--format=%(refname:short)", "refs/remotes"]).output
         .split(separator: "\n").map(String.init).filter { !$0.hasSuffix("/HEAD") }
-      let log = try run(directory, executable, ["log", "--all", "--topo-order", "-n", "200", "--date=short", "--decorate=short", "--pretty=format:%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%ad%x1f%D"], allowFailure: true)
+      let log = try run(directory, executable, ["log", "--all", "--topo-order", "-n", "500", "--date=short", "--decorate=short", "--pretty=format:%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%ad%x1f%D"], allowFailure: true)
       let commits = parseCommitLog(log.output)
       let tags = try run(directory, executable, ["for-each-ref", "--format=%(refname:short)", "refs/tags"]).output
         .split(separator: "\n").map(String.init)
@@ -170,7 +170,7 @@ public enum GitManager {
     try validateCommit(commit)
     return try await Task.detached(priority: .utility) {
       try run(directory, executable,
-              ["show", "--format=fuller", "--no-ext-diff", "--no-color", "--find-renames", commit],
+              ["show", "-m", "--format=fuller", "--no-ext-diff", "--no-color", "--find-renames", commit],
               trimOutput: false).output
     }.value
   }
