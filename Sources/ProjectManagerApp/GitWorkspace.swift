@@ -845,34 +845,73 @@ private struct GitRemoteBranchGroup: Identifiable {
     leaf: @escaping (String) -> AnyView
   ) -> AnyView {
     if node.children.isEmpty {
-      return AnyView(leaf(node.fullPath).padding(.leading, CGFloat(depth) * 16))
+      return AnyView(
+        HStack(spacing: 0) {
+          treeDepthGuide(depth)
+          leaf(node.fullPath)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      )
     }
+
     let expanded = model.expandedReferenceFolders.contains(node.fullPath)
-    return AnyView(VStack(alignment: .leading, spacing: 2) {
-      Button {
-        if expanded { model.expandedReferenceFolders.remove(node.fullPath) }
-        else { model.expandedReferenceFolders.insert(node.fullPath) }
-      } label: {
-        HStack(spacing: 6) {
-          Image(systemName: expanded ? "chevron.down" : "chevron.right")
-            .font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary).frame(width: 10)
-          Image(systemName: expanded ? "folder.fill" : "folder")
-            .foregroundStyle(.secondary).frame(width: 15)
-          Text(node.name).font(.system(.caption, weight: .medium))
-          Spacer(minLength: 0)
-          Text("\(node.children.count)").font(.caption2).foregroundStyle(.tertiary)
+    return AnyView(
+      VStack(alignment: .leading, spacing: 1) {
+        HStack(spacing: 0) {
+          treeDepthGuide(depth)
+          Button {
+            if expanded {
+              model.expandedReferenceFolders.remove(node.fullPath)
+            } else {
+              model.expandedReferenceFolders.insert(node.fullPath)
+            }
+          } label: {
+            HStack(spacing: 6) {
+              Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.tertiary)
+                .frame(width: 10)
+              Image(systemName: expanded ? "folder.fill" : "folder")
+                .foregroundStyle(.secondary)
+                .frame(width: 15)
+              Text(node.name)
+                .font(.system(.caption, weight: .medium))
+              Spacer(minLength: 0)
+              Text("\(node.children.count)")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.leading, CGFloat(depth) * 16 + 7)
-        .padding(.vertical, 5)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      if expanded {
-        ForEach(node.children) { child in
-          referenceTreeNode(child, depth: depth + 1, leaf: leaf)
+
+        if expanded {
+          ForEach(node.children) { child in
+            referenceTreeNode(child, depth: depth + 1, leaf: leaf)
+          }
         }
       }
-    })
+      .frame(maxWidth: .infinity, alignment: .leading)
+    )
+  }
+
+  private func treeDepthGuide(_ depth: Int) -> some View {
+    HStack(spacing: 0) {
+      ForEach(0..<max(0, depth), id: \.self) { _ in
+        Rectangle()
+          .fill(Color.secondary.opacity(0.22))
+          .frame(width: 1)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.leading, 8)
+      }
+    }
+    .frame(width: CGFloat(depth) * 18, alignment: .leading)
+    .frame(maxHeight: .infinity)
+    .accessibilityHidden(true)
   }
 
   private func localBranchReferenceItem(_ branch: String, snapshot value: GitRepositorySnapshot) -> some View {
