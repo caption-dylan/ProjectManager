@@ -70,6 +70,17 @@ private struct GitRemoteBranchGroup: Identifiable {
     isClosed = true
     refreshRequestID += 1
     diffRequestID += 1
+    snapshot = nil
+    selectedPath = nil
+    selectedDiffRowIDs.removeAll()
+    diff = ""
+    diffRowsCache.removeAll()
+    historyCommits.removeAll()
+    filteredCommitGraphRows.removeAll()
+    selectedCommitFiles.removeAll()
+    selectedCommitFileDiff = ""
+    selectedCommitFileDiffRowsCache.removeAll()
+    stashes.removeAll()
   }
 }
 
@@ -879,6 +890,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   private func commitGraphItem(_ row: GitCommitGraphRow) -> some View {
     let commit = row.commit
     return Button {
+      model.selectionRevision += 1
       selectedPath = nil
       diff = ""
       diffRowsCache = []
@@ -1996,6 +2008,10 @@ private struct GitRemoteBranchGroup: Identifiable {
 
   private func run(_ title: String, action: @escaping () async throws -> Void) {
     guard !isBusy else { return }
+    let invalidatesMetadata = [
+      "Fetch", "Pull", "Push", "Commit", "切换分支", "创建分支", "删除分支",
+      "合并分支", "Rebase", "Cherry-pick"
+    ].contains { title.localizedCaseInsensitiveContains($0) }
     isBusy = true
     busyTitle = title
     Task {
@@ -2003,14 +2019,14 @@ private struct GitRemoteBranchGroup: Identifiable {
         try await action()
         isBusy = false
         busyTitle = ""
-        model.invalidateMetadata()
-        refresh()
+        if invalidatesMetadata { model.invalidateMetadata() }
+        refresh(forceFull: invalidatesMetadata)
       } catch {
         isBusy = false
         busyTitle = ""
         errorMessage = error.localizedDescription
-        model.invalidateMetadata()
-        refresh()
+        if invalidatesMetadata { model.invalidateMetadata() }
+        refresh(forceFull: invalidatesMetadata)
       }
     }
   }
