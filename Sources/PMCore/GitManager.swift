@@ -319,7 +319,7 @@ public enum GitManager {
         _ = try run(directory, executable,
                     ["rev-parse", "--verify", "--end-of-options", "\(ref)^{commit}"])
       }
-      var arguments = ["log", "--graph", "--date-order", "--skip=\(offset)", "-n", "\(limit)",
+      var arguments = ["log", "--graph", "--no-color", "--date-order", "--skip=\(offset)", "-n", "\(limit)",
                        "--date=iso-strict", "--decorate=short",
                        "--pretty=format:%x1e%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D"]
       if let ref {
