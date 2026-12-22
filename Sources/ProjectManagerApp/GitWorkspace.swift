@@ -895,7 +895,7 @@ private struct GitReferenceTreeNode: Identifiable {
       symbol: branch == value.branch ? "checkmark.circle.fill" : "arrow.branch",
       detail: branch == value.branch ? "当前" : nil,
       selected: model.historySelectedRef == "refs/heads/\(branch)" || (model.historySelectedRef == nil && branch == value.branch),
-      selectedColor: branch == value.branch ? graphColor(0) : .accentColor,
+      selectedColor: branch == value.branch ? branchGraphColor(branch) : .accentColor,
       action: {
         model.showingWorkingCopy = false
         loadHistory(ref: "refs/heads/\(branch)")
@@ -1091,7 +1091,7 @@ private struct GitReferenceTreeNode: Identifiable {
     } label: {
       HStack(spacing: 8) {
         commitGraph(row)
-          .frame(width: 92, height: 40, alignment: .leading)
+          .frame(width: commitGraphColumnWidth, height: 40, alignment: .leading)
         HStack(spacing: 6) {
           Text(commit.message)
             .font(.system(.callout, weight: model.selectedCommitHash == commit.hash ? .semibold : .regular))
@@ -1470,6 +1470,20 @@ private struct GitReferenceTreeNode: Identifiable {
       }
     }
     .accessibilityLabel(row.commit.isMerge ? "合并提交图形" : "提交图形")
+  }
+
+  private var commitGraphColumnWidth: CGFloat {
+    let laneCount = model.filteredCommitGraphRows.map(\\.laneCount).max() ?? 5
+    return max(92, CGFloat(laneCount) * 16 + 16)
+  }
+
+  private func branchGraphColor(_ branch: String) -> Color {
+    let matchingRow = model.filteredCommitGraphRows.first { row in
+      row.commit.decorations.contains { decoration in
+        decoration == branch || decoration.hasSuffix("-> \\(branch)")
+      }
+    }
+    return graphColor(matchingRow?.laneColor ?? 0)
   }
 
   private func graphColor(_ laneColor: Int) -> Color {
