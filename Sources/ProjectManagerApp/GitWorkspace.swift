@@ -2994,7 +2994,6 @@ private struct NativeWorkingCopySplit<Leading: View, Trailing: View>: NSViewRepr
     splitView.dividerStyle = .thin
     splitView.delegate = context.coordinator
     splitView.autosaveName = NSSplitView.AutosaveName("ProjectManager.WorkingCopy")
-    splitView.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
 
     let leadingHost = NSHostingView(rootView: leading)
     let trailingHost = NSHostingView(rootView: trailing)
@@ -3002,6 +3001,7 @@ private struct NativeWorkingCopySplit<Leading: View, Trailing: View>: NSViewRepr
     trailingHost.sizingOptions = []
     splitView.addArrangedSubview(leadingHost)
     splitView.addArrangedSubview(trailingHost)
+    splitView.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
 
     context.coordinator.splitView = splitView
     context.coordinator.leadingHost = leadingHost
