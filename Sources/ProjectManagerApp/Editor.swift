@@ -1097,6 +1097,7 @@
     var initialTrailingWidth: CGFloat = 320
     var didSetInitialPosition = false
     var onResizeEnded: ((CGFloat) -> Void)?
+    var onLiveResizeEnded: (() -> Void)?
     private var pendingDividerPosition: CGFloat?
     private var dividerPreview: NSView?
     private var isDraggingDivider = false
@@ -1106,6 +1107,13 @@
       guard !didSetInitialPosition, bounds.width > 0 else { return }
       didSetInitialPosition = true
       setPosition(max(300, bounds.width - initialTrailingWidth), ofDividerAt: 0)
+    }
+
+    // Window live-resize changes only native pane frames. Defer replacing the
+    // hosted SwiftUI roots until the resize gesture ends.
+    override func viewDidEndLiveResize() {
+      super.viewDidEndLiveResize()
+      onLiveResizeEnded?()
     }
 
     private var dividerHitRect: NSRect {
@@ -1210,17 +1218,22 @@
       split.onResizeEnded = { [weak coordinator = context.coordinator] width in
         coordinator?.onResize(width)
       }
+      split.onLiveResizeEnded = { [weak coordinator = context.coordinator] in
+        coordinator?.applyPendingRootViews()
+      }
       return split
     }
 
     func updateNSView(_ split: ProjectDetailNSSplitView, context: Context) {
-      context.coordinator.onResize = onResize
-      // Do not rebuild either SwiftUI hosting tree while the divider is being dragged.
-      // The divider is a lightweight preview; actual pane layout happens on mouse-up.
-      if !split.isDividerBeingDragged && context.coordinator.contentRevision != contentRevision {
-        context.coordinator.leadingHost?.rootView = leading
-        context.coordinator.trailingHost?.rootView = trailing
-        context.coordinator.contentRevision = contentRevision
+      let coordinator = context.coordinator
+      coordinator.onResize = onResize
+      // Keep the newest SwiftUI values, but do not install them during live
+      // window resizing or divider dragging. NSHostingView root replacement can
+      // invalidate a large subtree and cause visible resize stutter.
+      coordinator.stageRootViews(leading: leading, trailing: trailing, revision: contentRevision)
+      if !split.isDividerBeingDragged && !split.inLiveResize
+          && coordinator.contentRevision != contentRevision {
+        coordinator.applyPendingRootViews()
       }
       if !split.didSetInitialPosition {
         split.initialTrailingWidth = trailingWidth
@@ -1234,10 +1247,30 @@
       weak var splitView: ProjectDetailNSSplitView?
       var leadingHost: NSHostingView<AnyView>?
       var trailingHost: NSHostingView<AnyView>?
+      private var pendingLeadingRootView: AnyView?
+      private var pendingTrailingRootView: AnyView?
+      private var pendingContentRevision: String?
 
       init(onResize: @escaping (CGFloat) -> Void, contentRevision: String) {
         self.onResize = onResize
         self.contentRevision = contentRevision
+      }
+
+      func stageRootViews(leading: AnyView, trailing: AnyView, revision: String) {
+        pendingLeadingRootView = leading
+        pendingTrailingRootView = trailing
+        pendingContentRevision = revision
+      }
+
+      func applyPendingRootViews() {
+        guard let revision = pendingContentRevision,
+              let leading = pendingLeadingRootView,
+              let trailing = pendingTrailingRootView,
+              let leadingHost, let trailingHost else { return }
+        guard contentRevision != revision else { return }
+        leadingHost.rootView = leading
+        trailingHost.rootView = trailing
+        contentRevision = revision
       }
 
       func splitView(_ splitView: NSSplitView,
@@ -1406,20 +1439,21 @@
     }
     private var splitContentRevision: String {
       let widthClass = workspaceSize.width < 420 ? "compact" : (workspaceSize.width < 800 ? "medium" : "wide")
-      let widthBucket = Int(workspaceSize.width / 160)
-      let heightBucket = Int(workspaceSize.height / 160)
+      // This key describes structural content only. Exact pixel dimensions
+      // are included so the newest environment is applied once after live resize,
+      // not every time a 160px bucket is crossed.
       return [
         String(projectID),
         String(describing: session.revision),
-        p?.repositories.map { "\($0.id):\($0.displayName):\($0.effectivePath)" }.joined(separator: ",") ?? "",
+        String(m.detailRevision),
         section,
         selectedWorkspaceTabID,
-        gitTabs.map { "\($0.id):\($0.repositoryName):\($0.directoryPath)" }.joined(separator: ","),
-        internationalizationTabs.map { "\($0.id):\($0.name):\($0.rootPath)" }.joined(separator: ","),
+        gitTabs.map(\.id).joined(separator: ","),
+        internationalizationTabs.map(\.id).joined(separator: ","),
         resourceWidth < 420 ? "resource-compact" : "resource-regular",
         widthClass,
-        String(widthBucket),
-        String(heightBucket)
+        String(Int(workspaceSize.width)),
+        String(Int(workspaceSize.height))
       ].joined(separator: "|")
     }
 
