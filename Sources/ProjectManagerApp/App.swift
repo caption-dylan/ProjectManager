@@ -1570,6 +1570,7 @@
         && lhs.exportEnabled == rhs.exportEnabled
     }
     var body: some View {
+      let startedAt = DispatchTime.now().uptimeNanoseconds
       // Reuse the window's measured width instead of nesting another GeometryReader.
       let spacing = CGFloat(ProjectGridMode.spacing)
       let margin = CGFloat(WorkspaceWindowLayout.dashboardMargin)
@@ -1577,7 +1578,7 @@
       let count = mode.columnCount(contentWidth: Double(available))
       let cardWidth = floor((available - CGFloat(count - 1) * spacing) / CGFloat(count))
       let columns = Array(repeating: GridItem(.fixed(cardWidth), spacing: spacing, alignment: .top), count: count)
-      ScrollView {
+      let content = ScrollView {
         LazyVGrid(columns: columns, alignment: .leading, spacing: spacing) {
           ForEach(projects) { p in
             DashboardCard(m: m, p: p, rows: m.dashboardRows(projectID: p.id),
@@ -1591,6 +1592,9 @@
       }
       .workspaceFastControls()
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      PerformanceDiagnostics.shared.recordDuration("dashboard_grid_body_build", startedAt: startedAt,
+        fields: ["project_count": projects.count, "column_count": count, "layout_width": Int(layoutWidth)])
+      return content
     }
   }
 
