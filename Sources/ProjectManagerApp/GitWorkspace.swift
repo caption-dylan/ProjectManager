@@ -1527,8 +1527,8 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private var commitGraphColumnWidth: CGFloat {
-    let graphWidth = model.filteredCommitGraphRows
-      .flatMap { $0.commit.graphLines }
+    let graphWidth = model.historyCommits
+      .flatMap { $0.graphLines }
       .map { $0.count }
       .max() ?? 10
     return max(92, CGFloat(graphWidth) * 8 + 16)
