@@ -2456,8 +2456,9 @@ private struct GitReferenceTreeNode: Identifiable {
   private func run(_ title: String, action: @escaping () async throws -> Void) {
     guard !model.isBusy else { return }
     let invalidatesMetadata = [
-      "Fetch", "Pull", "Push", "Commit", "切换分支", "创建分支", "删除分支",
-      "合并分支", "Rebase", "Cherry-pick"
+      "Fetch", "Pull", "Push", "Commit", "提交并推送", "检出提交", "切换分支",
+      "创建分支", "创建书签", "创建标签", "删除分支", "合并分支", "合并提交",
+      "变基到提交", "回滚提交", "Rebase", "Cherry-pick"
     ].contains { title.localizedCaseInsensitiveContains($0) }
     model.isBusy = true
     model.busyTitle = title
