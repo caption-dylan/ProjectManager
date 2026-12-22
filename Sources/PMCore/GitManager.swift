@@ -606,6 +606,47 @@ public enum GitManager {
     }.value
   }
 
+  public static func checkoutCommit(directory: URL, executable: String, commit: String) async throws {
+    try validateCommit(commit)
+    try await perform(directory, executable, ["switch", "--detach", commit])
+  }
+
+  public static func mergeCommit(directory: URL, executable: String, commit: String) async throws {
+    try validateCommit(commit)
+    try await perform(directory, executable, ["merge", "--no-edit", commit])
+  }
+
+  public static func rebaseCommit(directory: URL, executable: String, commit: String) async throws {
+    try validateCommit(commit)
+    try await perform(directory, executable, ["-c", "core.editor=true", "rebase", commit])
+  }
+
+  public static func createTag(directory: URL, executable: String, name: String, commit: String) async throws {
+    try validateCommit(commit)
+    guard !name.isEmpty else { throw PMError("请输入标签名称") }
+    try await perform(directory, executable, ["check-ref-format", "refs/tags/\(name)"])
+    try await perform(directory, executable, ["tag", "-a", name, commit, "-m", name])
+  }
+
+  public static func createBookmark(directory: URL, executable: String, name: String, commit: String) async throws {
+    try validateCommit(commit)
+    guard !name.isEmpty else { throw PMError("请输入书签名称") }
+    try await perform(directory, executable, ["check-ref-format", "refs/heads/\(name)"])
+    try await perform(directory, executable, ["branch", name, commit])
+  }
+
+  public static func revertCommit(directory: URL, executable: String, commit: String) async throws {
+    try validateCommit(commit)
+    try await perform(directory, executable, ["-c", "core.editor=true", "revert", "--no-edit", commit])
+  }
+
+  public static func commitPatch(directory: URL, executable: String, commit: String) async throws -> String {
+    try validateCommit(commit)
+    return try await Task.detached(priority: .userInitiated) {
+      try run(directory, executable, ["format-patch", "-1", "--stdout", commit], trimOutput: false).output
+    }.value
+  }
+
   public static func createBranch(directory: URL, executable: String, branch: String) async throws {
     try await Task.detached(priority: .userInitiated) {
       try validateBranch(branch, directory: directory, executable: executable)
