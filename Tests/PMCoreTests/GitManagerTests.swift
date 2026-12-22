@@ -3,6 +3,52 @@ import XCTest
 @testable import PMCore
 
 final class GitManagerTests: XCTestCase {
+  func testDiffShowsStagedAndUnstagedChangesForSameFile() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ProjectManager-GitDiff-Staged-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    func git(_ arguments: [String]) throws {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+      process.arguments = ["-C", root.path] + arguments
+      process.environment = ProcessInfo.processInfo.environment.merging([
+        "GIT_AUTHOR_NAME": "ProjectManager Test",
+        "GIT_AUTHOR_EMAIL": "pm-test@example.invalid",
+        "GIT_COMMITTER_NAME": "ProjectManager Test",
+        "GIT_COMMITTER_EMAIL": "pm-test@example.invalid"
+      ]) { _, new in new }
+      let pipe = Pipe()
+      process.standardOutput = pipe
+      process.standardError = pipe
+      try process.run()
+      let output = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      XCTAssertEqual(process.terminationStatus, 0, String(decoding: output, as: UTF8.self))
+    }
+
+    try git(["init", "-q"])
+    try git(["config", "user.name", "ProjectManager Test"])
+    try git(["config", "user.email", "pm-test@example.invalid"])
+    let file = root.appendingPathComponent("Activity.java")
+    try "original\n".write(to: file, atomically: true, encoding: .utf8)
+    try git(["add", "Activity.java"])
+    try git(["commit", "-q", "-m", "initial"])
+    try "staged content\n".write(to: file, atomically: true, encoding: .utf8)
+    try git(["add", "Activity.java"])
+    try "unstaged content\n".write(to: file, atomically: true, encoding: .utf8)
+
+    let staged = try await GitManager.diff(
+      directory: root, executable: "/usr/bin/git", path: "Activity.java", staged: true
+    )
+    let unstaged = try await GitManager.diff(
+      directory: root, executable: "/usr/bin/git", path: "Activity.java", staged: false
+    )
+    XCTAssertTrue(staged.contains("+staged content"), staged)
+    XCTAssertTrue(unstaged.contains("-staged content"), unstaged)
+    XCTAssertTrue(unstaged.contains("+unstaged content"), unstaged)
+  }
   func testUntrackedFileDiffIncludesAddedLines() async throws {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("ProjectManager-GitDiff-\(UUID().uuidString)", isDirectory: true)
@@ -52,7 +98,7 @@ final class GitManagerTests: XCTestCase {
 
   func testDiscardWorktreeChangesRestoresTrackedAndRemovesUntrackedFiles() async throws {
     let root = FileManager.default.temporaryDirectory
-      .appendingPathComponent("ProjectManager-GitDiscard-\\(UUID().uuidString)", isDirectory: true)
+      .appendingPathComponent("ProjectManager-GitDiscard-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
 
@@ -77,12 +123,12 @@ final class GitManagerTests: XCTestCase {
 
     try git(["init", "-q"])
     let tracked = root.appendingPathComponent("tracked file.txt")
-    try "original\\n".write(to: tracked, atomically: true, encoding: .utf8)
+    try "original\n".write(to: tracked, atomically: true, encoding: .utf8)
     try git(["add", "--", "tracked file.txt"])
     try git(["commit", "-q", "-m", "initial"])
-    try "modified\\n".write(to: tracked, atomically: true, encoding: .utf8)
+    try "modified\n".write(to: tracked, atomically: true, encoding: .utf8)
     let untracked = root.appendingPathComponent("new file.txt")
-    try "untracked\\n".write(to: untracked, atomically: true, encoding: .utf8)
+    try "untracked\n".write(to: untracked, atomically: true, encoding: .utf8)
 
     try await GitManager.discardWorktreeChanges(
       directory: root, executable: "/usr/bin/git", path: "tracked file.txt", untracked: false
@@ -91,7 +137,7 @@ final class GitManagerTests: XCTestCase {
       directory: root, executable: "/usr/bin/git", path: "new file.txt", untracked: true
     )
 
-    XCTAssertEqual(try String(contentsOf: tracked, encoding: .utf8), "original\\n")
+    XCTAssertEqual(try String(contentsOf: tracked, encoding: .utf8), "original\n")
     XCTAssertFalse(FileManager.default.fileExists(atPath: untracked.path))
   }
 

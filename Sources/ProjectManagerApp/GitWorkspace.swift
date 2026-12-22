@@ -20,7 +20,7 @@ import SwiftUI
   @State private var errorMessage: String?
   @State private var showCreateBranch = false
   @State private var newBranchName = ""
-  @State private var showHistory = false
+  private var showHistory: Bool { true }
   @State private var selectedCommitHash: String?
   @State private var historyCommits: [GitCommit] = []
   @State private var historyHasLoaded = false
@@ -111,8 +111,10 @@ import SwiftUI
 
   private var selectedChange: GitChange? {
     guard let selectedPath else { return nil }
-    return (snapshot?.unstaged.first { $0.path == selectedPath })
-      ?? (snapshot?.staged.first { $0.path == selectedPath })
+    let preferred = selectedDiffIsStaged ? snapshot?.staged : snapshot?.unstaged
+    let fallback = selectedDiffIsStaged ? snapshot?.unstaged : snapshot?.staged
+    return preferred?.first { $0.path == selectedPath }
+      ?? fallback?.first { $0.path == selectedPath }
   }
 
   var body: some View {
@@ -120,21 +122,13 @@ import SwiftUI
       header
       Divider()
       if let snapshot {
-        if showHistory {
+        VStack(spacing: 0) {
           HStack(spacing: 0) {
             referenceSidebar(snapshot)
-              .frame(width: 220)
+              .frame(width: 270)
             Rectangle().fill(.quaternary).frame(width: 1)
             commitHistoryWorkspace(snapshot)
               .frame(maxWidth: .infinity, maxHeight: .infinity)
-          }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-          HStack(spacing: 0) {
-            changeSidebar(snapshot)
-              .frame(width: 270)
-            Rectangle().fill(.quaternary).frame(width: 1)
-            diffPanel
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           Divider()
@@ -254,15 +248,6 @@ import SwiftUI
         Text("\(projectName) · \(repository.displayName)").font(.headline).lineLimit(1)
         Text(directory.path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }
-      HStack(spacing: 4) {
-        modeButton("文件状态", symbol: "doc.text.magnifyingglass", selected: !showHistory) {
-          showHistory = false
-        }
-        modeButton("提交历史", symbol: "point.3.connected.trianglepath.dotted", selected: showHistory) {
-          showHistory = true
-          loadHistory(ref: nil)
-        }
-      }
       Spacer()
       if let snapshot {
         Menu {
@@ -365,12 +350,6 @@ import SwiftUI
             run("终止 Cherry-pick") { try await GitManager.cherryPickAbort(directory: directory, executable: gitExecutable) }
           }
         }
-        Divider()
-        Button("文件状态", systemImage: "doc.text.magnifyingglass") { showHistory = false }
-        Button("提交历史", systemImage: "point.3.connected.trianglepath.dotted") {
-          showHistory = true
-          loadHistory(ref: nil)
-        }
       } label: {
         Image(systemName: "ellipsis.circle")
           .font(.system(size: 16, weight: .medium))
@@ -385,19 +364,6 @@ import SwiftUI
     .background(.bar)
   }
 
-
-  private func modeButton(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Label(title, systemImage: symbol)
-        .font(.caption.weight(selected ? .semibold : .regular))
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .background(selected ? Color.accentColor.opacity(0.13) : .clear,
-                    in: RoundedRectangle(cornerRadius: 7))
-        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-    }
-    .buttonStyle(.plain)
-  }
 
   private func commitHistoryWorkspace(_ value: GitRepositorySnapshot) -> some View {
     VStack(spacing: 0) {
@@ -467,7 +433,11 @@ import SwiftUI
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       Divider()
-      selectedCommitDetail.frame(height: 260)
+      if selectedChange != nil {
+        diffPanel.frame(height: 260)
+      } else {
+        selectedCommitDetail.frame(height: 260)
+      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
@@ -485,8 +455,12 @@ import SwiftUI
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
           referenceSection("工作副本", symbol: "tray.full") {
-            referenceItem("文件状态", symbol: "doc.text", detail: "\(value.changeCount)", selected: false) {
-              showHistory = false
+            changeSection("暂存区", changes: value.staged, staged: true)
+            changeSection("未暂存", changes: value.unstaged, staged: false)
+            if value.isClean {
+              Text("工作区干净")
+                .font(.caption).foregroundStyle(.tertiary)
+                .padding(.leading, 26).padding(.vertical, 4)
             }
           }
           referenceSection("本地分支", symbol: "arrow.triangle.branch") {
@@ -637,6 +611,9 @@ import SwiftUI
   private func commitGraphItem(_ row: GitCommitGraphRow) -> some View {
     let commit = row.commit
     return Button {
+      selectedPath = nil
+      diff = ""
+      isLoadingDiff = false
       selectedCommitHash = commit.hash
       loadSelectedCommitDiff()
     } label: {

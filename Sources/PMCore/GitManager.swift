@@ -264,41 +264,20 @@ public enum GitManager {
                             "--binary", "--text", "--find-renames", commit, "--", literalPath(path)],
                            allowFailure: true, trimOutput: false)
       if !result.output.isEmpty { return result.output }
-      let summary = try run(directory, executable,
-                            ["diff-tree", "--root", "--no-commit-id", "-r", "-m",
-                             "--summary", commit, "--", literalPath(path)],
-                            allowFailure: true, trimOutput: false).output
-      if !summary.isEmpty { return summary }
-      return "Git 没有为该文件生成文本补丁。可能是空变更、子模块或文件元数据变化。\n文件：\(path)"
-    }.value
-  }
-
-  public static func commitDiff(directory: URL, executable: String, commit: String) async throws -> String {
-    try validateCommit(commit)
-    return try await Task.detached(priority: .utility) {
-      try run(directory, executable,
-              ["show", "-m", "--format=fuller", "--no-ext-diff", "--no-color", "--find-renames", commit],
-              trimOutput: false).output
-    }.value
-  }
-
-  public static func diff(directory: URL, executable: String, path: String, staged: Bool) async throws -> String {
-    try validatePath(path)
-    return try await Task.detached(priority: .utility) {
-      if !staged {
-        let tracked = try run(directory, executable, ["ls-files", "--error-unmatch", "--", literalPath(path)], allowFailure: true)
-        if tracked.status != 0 {
-          return try untrackedFileDiff(directory: directory, executable: executable, path: path)
-        }
-      }
-      var arguments = ["diff", "--no-ext-diff", "--no-color", "--binary", "--text", "--find-renames"]
-      if staged { arguments.append("--cached") }
-      arguments += ["--", literalPath(path)]
-      let result = try run(directory, executable, arguments, allowFailure: true, trimOutput: false)
-      if !result.output.isEmpty { return result.output }
       let status = try run(directory, executable,
-                           ["status", "--short", "--", literalPath(path)],
+                           ["status", "--porcelain=v1", "--", literalPath(path)],
                            allowFailure: true).output
+      let statusCode = String(status.prefix(2))
+      let relevantSideChanged = staged
+        ? (statusCode.first.map { $0 != " " && $0 != "?" } ?? false)
+        : (statusCode.dropFirst().first.map { $0 != " " && $0 != "?" } ?? false)
+      if relevantSideChanged {
+        let fallbackArguments = staged
+          ? ["diff-index", "--cached", "--patch", "--no-ext-diff", "--no-color", "--text", "HEAD", "--", literalPath(path)]
+          : ["diff-files", "--patch", "--no-ext-diff", "--no-color", "--text", "--", literalPath(path)]
+        let fallback = try run(directory, executable, fallbackArguments, allowFailure: true, trimOutput: false)
+        if !fallback.output.isEmpty { return fallback.output }
+      }
       let raw = try run(directory, executable,
                         staged
                           ? ["diff", "--cached", "--raw", "--", literalPath(path)]
