@@ -1130,7 +1130,8 @@ private struct GitReferenceTreeNode: Identifiable {
       }
       .padding(.horizontal, 8)
       .frame(height: 40)
-      .background(model.selectedCommitHashes.contains(commit.hash) ? Color.accentColor.opacity(0.16) : .clear,
+      .background((model.selectedCommitHash == commit.hash || model.selectedCommitHashes.contains(commit.hash))
+                    ? Color.accentColor.opacity(0.16) : .clear,
                   in: RoundedRectangle(cornerRadius: 6))
       .contentShape(Rectangle())
     }
@@ -1394,7 +1395,8 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private func commitGraph(_ row: GitCommitGraphRow) -> some View {
-    let isSelected = model.selectedCommitHashes.contains(row.commit.hash)
+    let isSelected = model.selectedCommitHash == row.commit.hash ||
+      model.selectedCommitHashes.contains(row.commit.hash)
     return Canvas { context, size in
       let laneSpacing: CGFloat = 16
       let centerY = size.height / 2
