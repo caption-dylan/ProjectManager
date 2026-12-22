@@ -182,10 +182,18 @@
     var dataDirectory: URL?
     @Published var bindings: [JenkinsBinding] = [] {
       didSet {
-        bindingsByProject = Dictionary(grouping: bindings, by: \.projectID)
+        let nextByProject = Dictionary(grouping: bindings, by: \.projectID)
+        let affectedProjects = Set(bindingsByProject.keys).union(nextByProject.keys).filter {
+          bindingsByProject[$0] != nextByProject[$0]
+        }
+        bindingsByProject = nextByProject
         bindingProjectIDs = Dictionary(bindings.map { ($0.id, $0.projectID) }, uniquingKeysWith: { first, _ in first })
         bindingsRevision &+= 1
-        dashboardRowsCache.removeAll(keepingCapacity: true)
+        // Binding edits affect only the owning project's build rows. Keep
+        // unaffected row projections cached instead of flushing all 188 cards.
+        for projectID in affectedProjects {
+          dashboardRowsCache.removeValue(forKey: projectID)
+        }
       }
     }
     private(set) var bindingsRevision = 0
