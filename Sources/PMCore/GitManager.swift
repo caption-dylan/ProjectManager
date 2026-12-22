@@ -541,6 +541,12 @@ public enum GitManager {
     }.value
   }
 
+  public static func diffRowsAsync(_ diff: String) async -> [GitDiffRow] {
+    await Task.detached(priority: .userInitiated) {
+      diffRows(diff)
+    }.value
+  }
+
   public static func diffRows(_ diff: String) -> [GitDiffRow] {
     var rows: [GitDiffRow] = []
     var oldLine = 0

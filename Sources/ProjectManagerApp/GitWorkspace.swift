@@ -31,6 +31,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   @State private var selectedCommitHash: String?
   @State private var historyCommits: [GitCommit] = []
   @State private var filteredCommitGraphRows: [GitCommitGraphRow] = []
+  @State private var graphRequestID = 0
   @State private var historyHasLoaded = false
   @State private var historyOffset = 0
   @State private var historyCanLoadMore = true
@@ -45,7 +46,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   @State private var pendingDeleteBranch: String?
   @State private var selectedCommitFiles: [GitCommitFile] = []
   @State private var selectedCommitFilePath: String?
-  @State private var setSelectedCommitFileDiff("")
+  @State private var selectedCommitFileDiff = ""
   @State private var selectedCommitFileDiffRowsCache: [GitDiffRow] = []
   @State private var isLoadingCommitDiff = false
   @State private var isLoadingSelectedCommitFileDiff = false
@@ -1048,16 +1049,25 @@ private struct GitRemoteBranchGroup: Identifiable {
   }
 
   private func rebuildCommitGraphCache() {
-    let rows = GitManager.commitGraphRows(historyCommits)
+    graphRequestID += 1
+    let requestID = graphRequestID
+    let commits = historyCommits
     let query = historySearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    filteredCommitGraphRows = rows.filter { row in
-      let commit = row.commit
-      let labels = visibleDecorations(for: commit)
-      return query.isEmpty ||
-        commit.message.localizedCaseInsensitiveContains(query) ||
-        commit.author.localizedCaseInsensitiveContains(query) ||
-        commit.hash.localizedCaseInsensitiveContains(query) ||
-        labels.contains { $0.localizedCaseInsensitiveContains(query) }
+    Task {
+      let rows = await Task.detached(priority: .utility) {
+        GitManager.commitGraphRows(commits)
+      }.value
+      guard graphRequestID == requestID,
+            historySearchText.trimmingCharacters(in: .whitespacesAndNewlines) == query else { return }
+      filteredCommitGraphRows = rows.filter { row in
+        let commit = row.commit
+        let labels = visibleDecorations(for: commit)
+        return query.isEmpty ||
+          commit.message.localizedCaseInsensitiveContains(query) ||
+          commit.author.localizedCaseInsensitiveContains(query) ||
+          commit.hash.localizedCaseInsensitiveContains(query) ||
+          labels.contains { $0.localizedCaseInsensitiveContains(query) }
+      }
     }
   }
 
@@ -1102,7 +1112,10 @@ private struct GitRemoteBranchGroup: Identifiable {
           directory: directory, executable: gitExecutable, commit: hash, path: path
         )
         guard selectedCommitHash == hash, selectedCommitFilePath == path else { return }
-        setSelectedCommitFileDiff(value)
+        let rows = await GitManager.diffRowsAsync(value)
+        guard selectedCommitHash == hash, selectedCommitFilePath == path else { return }
+        selectedCommitFileDiff = value
+        selectedCommitFileDiffRowsCache = rows
         isLoadingSelectedCommitFileDiff = false
       } catch {
         guard selectedCommitHash == hash, selectedCommitFilePath == path else { return }
@@ -1246,7 +1259,7 @@ private struct GitRemoteBranchGroup: Identifiable {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if !diffRows.isEmpty {
         ScrollView([.vertical, .horizontal]) {
-          VStack(spacing: 1) {
+          LazyVStack(spacing: 1) {
             ForEach(diffRows) { row in
               diffLine(row)
                 .background(selectedDiffRowIDs.contains(row.id) ? Color.accentColor.opacity(0.18) : .clear)
@@ -1697,8 +1710,10 @@ private struct GitRemoteBranchGroup: Identifiable {
           path: path, staged: staged
         )
         guard self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
+        let rows = await GitManager.diffRowsAsync(value)
+        guard self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
         diff = value
-        diffRowsCache = GitManager.diffRows(value)
+        diffRowsCache = rows
         isLoadingDiff = false
       } catch {
         guard self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
