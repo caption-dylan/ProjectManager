@@ -649,7 +649,7 @@ public enum GitManager {
 
   public static func commitPatches(directory: URL, executable: String, commits: [String]) async throws -> String {
     guard !commits.isEmpty else { throw PMError("请至少选择一个提交") }
-    try commits.forEach(validateCommit)
+    for commit in commits { try validateCommit(commit) }
     return try await Task.detached(priority: .userInitiated) {
       var patches: [String] = []
       for commit in commits {
