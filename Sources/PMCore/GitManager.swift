@@ -58,6 +58,15 @@ public struct GitRepositorySnapshot: Sendable {
   public let commits: [GitCommit]
   public var isClean: Bool { staged.isEmpty && unstaged.isEmpty }
   public var changeCount: Int { Set(staged.map(\.path) + unstaged.map(\.path)).count }
+
+  public func replacingChanges(_ changes: [GitChange]) -> GitRepositorySnapshot {
+    GitRepositorySnapshot(
+      branch: branch, upstream: upstream, ahead: ahead, behind: behind,
+      remoteURL: remoteURL, staged: changes.filter(\.isStaged),
+      unstaged: changes.filter(\.isUnstaged), branches: branches,
+      remoteBranches: remoteBranches, tags: tags, commits: commits
+    )
+  }
 }
 
 public struct GitCommitFile: Identifiable, Hashable, Sendable {
@@ -149,6 +158,18 @@ public enum GitManager {
         staged: changes.filter(\.isStaged), unstaged: changes.filter(\.isUnstaged),
         branches: branches, remoteBranches: remoteBranches, tags: tags, commits: commits
       )
+    }.value
+  }
+
+  /// Lightweight working-copy refresh. It avoids re-reading branch refs, remotes,
+  /// tags and commit metadata on every status refresh.
+  public static func workingTreeChanges(directory: URL, executable: String) async throws -> [GitChange] {
+    try await Task.detached(priority: .utility) {
+      let output = try run(
+        directory, executable,
+        ["status", "--porcelain=v1", "-z", "--untracked-files=all"]
+      ).output
+      return parseStatusOutput(output)
     }.value
   }
 
@@ -280,42 +301,44 @@ public enum GitManager {
   ) async throws -> String {
     try validatePath(path)
     return try await Task.detached(priority: .utility) {
-      let status = try run(directory, executable,
-                           ["status", "--porcelain=v1", "--", literalPath(path)],
-                           allowFailure: true).output
-      let statusCode = String(status.prefix(2))
-      if !staged && statusCode == "??" {
+      // Determine whether the path exists in the index instead of interpreting
+      // porcelain text (which is quoted/escaped for unusual file names).
+      let tracked = try run(
+        directory, executable,
+        ["ls-files", "--error-unmatch", "--", literalPath(path)],
+        allowFailure: true
+      )
+      if !staged && tracked.status != 0 {
         return try untrackedFileDiff(directory: directory, executable: executable, path: path)
       }
-      let relevantSideChanged = staged
-        ? (statusCode.first.map { $0 != " " && $0 != "?" } ?? false)
-        : (statusCode.dropFirst().first.map { $0 != " " && $0 != "?" } ?? false)
+
       let arguments = staged
-        ? ["diff", "--cached", "--no-ext-diff", "--no-color", "--binary", "--text", "--", literalPath(path)]
-        : ["diff", "--no-ext-diff", "--no-color", "--binary", "--text", "--", literalPath(path)]
+        ? ["diff", "--cached", "--no-ext-diff", "--no-color", "--text", "--submodule=diff", "--", literalPath(path)]
+        : ["diff", "--no-ext-diff", "--no-color", "--text", "--submodule=diff", "--", literalPath(path)]
       let result = try run(directory, executable, arguments, allowFailure: true, trimOutput: false)
       if !result.output.isEmpty { return result.output }
-      if relevantSideChanged {
-        let fallbackArguments = staged
-          ? ["diff-index", "--cached", "--patch", "--no-ext-diff", "--no-color", "--text", "HEAD", "--", literalPath(path)]
-          : ["diff-files", "--patch", "--no-ext-diff", "--no-color", "--text", "--", literalPath(path)]
-        let fallback = try run(directory, executable, fallbackArguments, allowFailure: true, trimOutput: false)
-        if !fallback.output.isEmpty { return fallback.output }
-      }
+
+      // Fallback to lower-level comparisons for index/worktree edge cases.
+      let fallbackArguments = staged
+        ? ["diff-index", "--cached", "--patch", "--no-ext-diff", "--no-color", "--text", "HEAD", "--", literalPath(path)]
+        : ["diff-files", "--patch", "--no-ext-diff", "--no-color", "--text", "--", literalPath(path)]
+      let fallback = try run(directory, executable, fallbackArguments, allowFailure: true, trimOutput: false)
+      if !fallback.output.isEmpty { return fallback.output }
+
       let rawArguments = staged
         ? ["diff", "--cached", "--raw", "--", literalPath(path)]
         : ["diff", "--raw", "--", literalPath(path)]
       let raw = try run(directory, executable, rawArguments, allowFailure: true).output
-      if status.isEmpty && raw.isEmpty { return "" }
+      if tracked.status != 0 && raw.isEmpty { return "" }
+      if raw.isEmpty { return "" }
       return """
-      Git 已识别文件状态，但没有生成可显示的文本补丁。
+      Git 已识别文件状态，但没有生成可显示的行级补丁。
 
-      文件：\\(path)
-      当前视图：\\(staged ? "暂存区" : "工作区")
-      状态：\\(status.isEmpty ? "无" : status)
-      原始差异：\\(raw.isEmpty ? "无" : raw)
+      文件：\(path)
+      当前视图：\(staged ? "暂存区" : "工作区")
+      原始差异：\(raw)
 
-      已尝试使用 --text 强制文本比较；若仍无行级差异，通常是文件模式、子模块或对象元数据变化。
+      这通常是文件模式、子模块或对象元数据变化；请检查文件类型及 Git 属性。
       """
     }.value
   }
