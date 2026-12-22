@@ -902,11 +902,14 @@ private struct GitRemoteBranchGroup: Identifiable {
   private func treeDepthGuide(_ depth: Int) -> some View {
     HStack(spacing: 0) {
       ForEach(0..<max(0, depth), id: \.self) { _ in
-        Rectangle()
-          .fill(Color.secondary.opacity(0.22))
-          .frame(width: 1)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.leading, 8)
+        HStack(spacing: 0) {
+          Rectangle()
+            .fill(Color.secondary.opacity(0.22))
+            .frame(width: 1)
+            .padding(.leading, 8)
+          Spacer(minLength: 0)
+        }
+        .frame(width: 18, alignment: .leading)
       }
     }
     .frame(width: CGFloat(depth) * 18, alignment: .leading)
