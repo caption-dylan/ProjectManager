@@ -119,8 +119,8 @@
   }
 
   @MainActor struct TerminalPanel: View {
-    @EnvironmentObject var m: AppModel
     @ObservedObject var tab: ProjectDetailSession
+    let repositoryTools: RepositoryToolAvailability
     let project: Project?
     @Binding var internationalizationTabs: [ProjectInternationalizationTab]
     @Binding var selectedWorkspaceTabID: String
@@ -199,7 +199,7 @@
                   Button("Git 管理", systemImage: "point.3.connected.trianglepath.dotted") {
                     openGit(project, repository)
                   }
-                  .disabled(repository.status != "SUCCESS" || m.repositoryTools.gitExecutable == nil)
+                  .disabled(repository.status != "SUCCESS" || repositoryTools.gitExecutable == nil)
                   Button("打开 Shell") { open(project, repository) }
                   Button("测试 · test → 拉取 → Codex") { open(project, repository, mode: .test, codex: true) }
                     .disabled(repository.status != "SUCCESS")
@@ -215,7 +215,7 @@
         ZStack {
           ForEach(gitTabs) { gitTab in
             if let project,
-               let gitExecutable = m.repositoryTools.gitExecutable,
+               let gitExecutable = repositoryTools.gitExecutable,
                let repository = project.repositories.first(where: { $0.id == gitTab.repositoryID }) {
               GitWorkspace(
                 projectName: project.name,
@@ -326,7 +326,7 @@
     private func open(_ project: Project, _ repository: Repository?, mode: CLILaunchMode = .current, codex: Bool = false) {
       do {
         try tab.openTerminal(project: project, repository: repository, mode: mode, codex: codex,
-          gitExecutable: m.repositoryTools.gitExecutable)
+          gitExecutable: repositoryTools.gitExecutable)
         if let active { selectedWorkspaceTabID = terminalTabID(active) }
         failure = nil
       } catch { failure = error.localizedDescription }
