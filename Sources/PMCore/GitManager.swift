@@ -301,45 +301,86 @@ public enum GitManager {
   ) async throws -> String {
     try validatePath(path)
     return try await Task.detached(priority: .utility) {
-      // Determine whether the path exists in the index instead of interpreting
-      // porcelain text (which is quoted/escaped for unusual file names).
+      // Use Git's literal-pathspec mode. This avoids path interpretation bugs
+      // for names containing brackets, colons, wildcard characters or spaces.
       let tracked = try run(
         directory, executable,
-        ["ls-files", "--error-unmatch", "--", literalPath(path)],
+        ["--literal-pathspecs", "ls-files", "--error-unmatch", "--", path],
         allowFailure: true
       )
-      if !staged && tracked.status != 0 {
+
+      if tracked.status != 0 {
+        if staged {
+          throw PMError("该文件尚未进入 Git 暂存区，无法读取已暂存差异：\(path)")
+        }
         return try untrackedFileDiff(directory: directory, executable: executable, path: path)
       }
 
-      let arguments = staged
-        ? ["diff", "--cached", "--no-ext-diff", "--no-color", "--text", "--submodule=diff", "--", literalPath(path)]
-        : ["diff", "--no-ext-diff", "--no-color", "--text", "--submodule=diff", "--", literalPath(path)]
-      let result = try run(directory, executable, arguments, allowFailure: true, trimOutput: false)
-      if !result.output.isEmpty { return result.output }
+      let diffArguments = [
+        "--literal-pathspecs", "diff",
+        staged ? "--cached" : "--no-ext-diff",
+        "--no-ext-diff", "--no-textconv", "--no-color",
+        "--text", "--binary", "--no-renames", "--submodule=diff",
+        "--unified=3", "--", path
+      ]
+      let primary = try run(
+        directory, executable, diffArguments,
+        allowFailure: false, trimOutput: false
+      )
+      if !primary.output.isEmpty { return primary.output }
 
-      // Fallback to lower-level comparisons for index/worktree edge cases.
+      // A status entry without a patch can occur for mode-only changes,
+      // submodules, conflicts, or index/worktree edge cases. Ask Git's lower
+      // level diff commands and preserve their diagnostics rather than
+      // silently treating command failures as "no differences".
       let fallbackArguments = staged
-        ? ["diff-index", "--cached", "--patch", "--no-ext-diff", "--no-color", "--text", "HEAD", "--", literalPath(path)]
-        : ["diff-files", "--patch", "--no-ext-diff", "--no-color", "--text", "--", literalPath(path)]
-      let fallback = try run(directory, executable, fallbackArguments, allowFailure: true, trimOutput: false)
-      if !fallback.output.isEmpty { return fallback.output }
+        ? ["--literal-pathspecs", "diff-index", "--cached", "--patch", "--no-ext-diff",
+           "--no-textconv", "--no-color", "--text", "--binary", "HEAD", "--", path]
+        : ["--literal-pathspecs", "diff-files", "--patch", "--no-ext-diff",
+           "--no-textconv", "--no-color", "--text", "--binary", "--", path]
+      let fallback = try run(
+        directory, executable, fallbackArguments,
+        allowFailure: true, trimOutput: false
+      )
+      if !fallback.output.isEmpty {
+        guard fallback.status == 0 || fallback.status == 1 else {
+          throw PMError("Git 获取文件差异失败（退出码 \(fallback.status)）：\(sanitized(fallback.output))")
+        }
+        return fallback.output
+      }
+      guard fallback.status == 0 || fallback.status == 1 else {
+        throw PMError("Git 获取文件差异失败（退出码 \(fallback.status)）")
+      }
 
       let rawArguments = staged
-        ? ["diff", "--cached", "--raw", "--", literalPath(path)]
-        : ["diff", "--raw", "--", literalPath(path)]
-      let raw = try run(directory, executable, rawArguments, allowFailure: true).output
-      if tracked.status != 0 && raw.isEmpty { return "" }
-      if raw.isEmpty { return "" }
-      return """
-      Git 已识别文件状态，但没有生成可显示的行级补丁。
+        ? ["--literal-pathspecs", "diff", "--cached", "--raw", "--no-ext-diff", "--no-color", "--", path]
+        : ["--literal-pathspecs", "diff", "--raw", "--no-ext-diff", "--no-color", "--", path]
+      let raw = try run(directory, executable, rawArguments, allowFailure: false)
+      if !raw.output.isEmpty {
+        return """
+        Git 检测到文件元数据变化，但没有生成行级补丁。
 
-      文件：\(path)
-      当前视图：\(staged ? "暂存区" : "工作区")
-      原始差异：\(raw)
+        文件：\(path)
+        当前视图：\(staged ? "已暂存" : "未暂存")
+        Git 原始差异：\(raw.output)
 
-      这通常是文件模式、子模块或对象元数据变化；请检查文件类型及 Git 属性。
-      """
+        如果这是子模块或文件权限变化，可能只有元数据发生变化。
+        """
+      }
+
+      // Conflicted files need the combined diff mode; the ordinary diff may
+      // legitimately return an empty patch for unmerged index entries.
+      if !staged {
+        let conflict = try run(
+          directory, executable,
+          ["--literal-pathspecs", "diff", "--cc", "--no-ext-diff", "--no-textconv",
+           "--no-color", "--text", "--", path],
+          allowFailure: false, trimOutput: false
+        )
+        if !conflict.output.isEmpty { return conflict.output }
+      }
+
+      return ""
     }.value
   }
 
