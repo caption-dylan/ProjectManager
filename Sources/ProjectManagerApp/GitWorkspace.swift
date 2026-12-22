@@ -786,15 +786,6 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func localBranchReferenceSection(_ value: GitRepositorySnapshot) -> some View {
     referenceSection("本地分支", symbol: "arrow.triangle.branch") {
-      referenceItem(
-        "所有分支",
-        symbol: "point.3.connected.trianglepath.dotted",
-        detail: nil,
-        selected: !model.showingWorkingCopy && model.historySelectedRef == nil
-      ) {
-        model.showingWorkingCopy = false
-        loadHistory(ref: nil)
-      }
       ForEach(makeReferenceTree(value.branches), id: \.id) { node in
         referenceTreeNode(node, depth: 1) { branch in
           AnyView(localBranchReferenceItem(branch, snapshot: value))
@@ -867,7 +858,7 @@ private struct GitReferenceTreeNode: Identifiable {
               Image(systemName: expanded ? "folder.fill" : "folder")
                 .foregroundStyle(.secondary)
                 .frame(width: 15)
-              Text(displaysRemoteNames && node.name == "origin" ? "远程仓库" : node.name)
+              Text(displaysRemoteNames && node.name == "origin" ? "远端分支" : node.name)
                 .font(.system(.caption, weight: .medium))
               Spacer(minLength: 0)
               Text("\(node.children.count)")
@@ -936,7 +927,7 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private var remoteBranchReferenceSections: some View {
     ForEach(makeReferenceTree(model.snapshot?.remoteBranches ?? []), id: \.id) { remoteNode in
-      referenceTreeNode(remoteNode, depth: 1, displaysRemoteNames: true) { branch in
+      referenceTreeNode(remoteNode, depth: 0, displaysRemoteNames: true) { branch in
         let remote = String(branch.split(separator: "/", maxSplits: 1).first ?? Substring(branch))
         return AnyView(remoteBranchReferenceItem(branch, remote: remote))
       }
