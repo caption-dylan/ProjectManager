@@ -1460,13 +1460,13 @@
     private var terminalPanel: some View {
       TerminalPanel(
         tab: session,
+        repositoryTools: m.repositoryTools,
         project: p,
         internationalizationTabs: $internationalizationTabs,
         selectedWorkspaceTabID: $selectedWorkspaceTabID,
         gitTabs: $gitTabs,
         projectID: projectID,
-        store: m.store,
-        repositoryTools: m.repositoryTools
+        store: m.store
       )
       .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
     }
