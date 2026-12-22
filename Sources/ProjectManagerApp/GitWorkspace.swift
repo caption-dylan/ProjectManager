@@ -1399,84 +1399,123 @@ private struct GitReferenceTreeNode: Identifiable {
       model.selectedCommitHashes.contains(row.commit.hash)
     return Canvas { context, size in
       let laneSpacing: CGFloat = 16
-      let centerY = size.height / 2
-      func x(_ lane: Int) -> CGFloat { 8 + CGFloat(lane) * laneSpacing }
+      func x(_ column: Int) -> CGFloat { 8 + CGFloat(column) * 8 }
+      let graphLines = row.commit.graphLines
 
-      // Keep every live branch lane visible through this commit row.
-      for lane in 0..<row.lanesBefore where lane != row.lane {
-        guard lane < row.laneColorsBefore.count else { continue }
-        var path = Path()
-        path.move(to: CGPoint(x: x(lane), y: 0))
-        path.addLine(to: CGPoint(x: x(lane), y: size.height))
-        context.stroke(
-          path,
-          with: .color(graphColor(row.laneColorsBefore[lane]).opacity(0.92)),
-          style: StrokeStyle(lineWidth: 2, lineCap: .round)
-        )
-      }
-
-      // Incoming segment belongs to the same logical lane as the commit.
-      var incoming = Path()
-      incoming.move(to: CGPoint(x: x(row.lane), y: 0))
-      incoming.addLine(to: CGPoint(x: x(row.lane), y: centerY))
-      context.stroke(
-        incoming,
-        with: .color(graphColor(row.laneColor)),
-        style: StrokeStyle(lineWidth: 2.2, lineCap: .round)
-      )
-
-      // Each parent receives its own lane identity and color. Curved joins
-      // make branch splits and merge commits readable like SourceTree.
-      for (index, parentLane) in row.parentLanes.enumerated() {
-        let parentColor = index < row.parentLaneColors.count
-          ? row.parentLaneColors[index]
-          : row.laneColor
-        var outgoing = Path()
-        outgoing.move(to: CGPoint(x: x(row.lane), y: centerY))
-        if parentLane == row.lane {
-          outgoing.addLine(to: CGPoint(x: x(parentLane), y: size.height))
-        } else {
-          outgoing.addCurve(
-            to: CGPoint(x: x(parentLane), y: size.height),
-            control1: CGPoint(x: x(row.lane), y: centerY + 7),
-            control2: CGPoint(x: x(parentLane), y: size.height - 7)
-          )
+      if !graphLines.isEmpty {
+        // Git's --graph output is the source of truth for branch topology.
+        // The first line contains this commit node; following lines are the
+        // native connector rows leading into the next commit.
+        let firstLine = Array(graphLines[0])
+        let centerY = size.height / 2
+        for (column, glyph) in firstLine.enumerated() {
+          let pointX = x(column)
+          switch glyph {
+          case "*":
+            let radius: CGFloat = 4.2
+            let node = CGRect(x: pointX - radius, y: centerY - radius,
+                              width: radius * 2, height: radius * 2)
+            context.fill(Path(ellipseIn: node), with: .color(graphColor(column / 2)))
+            context.stroke(Path(ellipseIn: node.insetBy(dx: -1, dy: -1)),
+                           with: .color(Color(nsColor: .windowBackgroundColor)), lineWidth: 1.4)
+            if isSelected {
+              context.stroke(Path(ellipseIn: node.insetBy(dx: -3, dy: -3)),
+                             with: .color(Color.accentColor), lineWidth: 1.8)
+            }
+          case "|":
+            var path = Path()
+            path.move(to: CGPoint(x: pointX, y: 0))
+            path.addLine(to: CGPoint(x: pointX, y: size.height))
+            context.stroke(path, with: .color(graphColor(column / 2)),
+                           style: StrokeStyle(lineWidth: 2, lineCap: .round))
+          case "/":
+            var path = Path()
+            path.move(to: CGPoint(x: pointX + 8, y: centerY))
+            path.addLine(to: CGPoint(x: pointX - 8, y: size.height))
+            context.stroke(path, with: .color(graphColor(column / 2)), lineWidth: 2)
+          case "\\":
+            var path = Path()
+            path.move(to: CGPoint(x: pointX - 8, y: centerY))
+            path.addLine(to: CGPoint(x: pointX + 8, y: size.height))
+            context.stroke(path, with: .color(graphColor(column / 2)), lineWidth: 2)
+          default:
+            break
+          }
         }
-        context.stroke(
-          outgoing,
-          with: .color(graphColor(parentColor)),
-          style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round)
-        )
-      }
 
-      // Commit nodes are circular; selected commits receive a clear accent ring.
-      let nodeRadius: CGFloat = 4.2
-      let node = CGRect(
-        x: x(row.lane) - nodeRadius,
-        y: centerY - nodeRadius,
-        width: nodeRadius * 2,
-        height: nodeRadius * 2
-      )
-      context.fill(Path(ellipseIn: node), with: .color(graphColor(row.laneColor)))
-      context.stroke(
-        Path(ellipseIn: node.insetBy(dx: -1, dy: -1)),
-        with: .color(Color(nsColor: .windowBackgroundColor)),
-        lineWidth: 1.4
-      )
-      if isSelected {
-        context.stroke(
-          Path(ellipseIn: node.insetBy(dx: -3, dy: -3)),
-          with: .color(Color.accentColor),
-          lineWidth: 1.8
-        )
+        let connectorLines = Array(graphLines.dropFirst())
+        if !connectorLines.isEmpty {
+          let step = (size.height - centerY) / CGFloat(connectorLines.count)
+          for (lineIndex, line) in connectorLines.enumerated() {
+            let y1 = centerY + CGFloat(lineIndex) * step
+            let y2 = centerY + CGFloat(lineIndex + 1) * step
+            for (column, glyph) in line.enumerated() {
+              let pointX = x(column)
+              var path = Path()
+              switch glyph {
+              case "|":
+                path.move(to: CGPoint(x: pointX, y: y1))
+                path.addLine(to: CGPoint(x: pointX, y: y2))
+              case "/":
+                path.move(to: CGPoint(x: pointX + 8, y: y1))
+                path.addLine(to: CGPoint(x: pointX - 8, y: y2))
+              case "\\":
+                path.move(to: CGPoint(x: pointX - 8, y: y1))
+                path.addLine(to: CGPoint(x: pointX + 8, y: y2))
+              case "_":
+                path.move(to: CGPoint(x: pointX - 8, y: y2))
+                path.addLine(to: CGPoint(x: pointX + 8, y: y2))
+              default:
+                break
+              }
+              context.stroke(path, with: .color(graphColor(column / 2)),
+                             style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            }
+          }
+        }
+      } else {
+        // Fallback for snapshots that do not carry native graph output.
+        let centerY = size.height / 2
+        func laneX(_ lane: Int) -> CGFloat { 8 + CGFloat(lane) * laneSpacing }
+        for lane in 0..<row.lanesBefore where lane != row.lane {
+          guard lane < row.laneColorsBefore.count else { continue }
+          var path = Path()
+          path.move(to: CGPoint(x: laneX(lane), y: 0))
+          path.addLine(to: CGPoint(x: laneX(lane), y: size.height))
+          context.stroke(path, with: .color(graphColor(row.laneColorsBefore[lane])), lineWidth: 2)
+        }
+        var incoming = Path()
+        incoming.move(to: CGPoint(x: laneX(row.lane), y: 0))
+        incoming.addLine(to: CGPoint(x: laneX(row.lane), y: centerY))
+        context.stroke(incoming, with: .color(graphColor(row.laneColor)), lineWidth: 2)
+        for (index, parentLane) in row.parentLanes.enumerated() {
+          let color = index < row.parentLaneColors.count ? row.parentLaneColors[index] : row.laneColor
+          var outgoing = Path()
+          outgoing.move(to: CGPoint(x: laneX(row.lane), y: centerY))
+          outgoing.addCurve(to: CGPoint(x: laneX(parentLane), y: size.height),
+                            control1: CGPoint(x: laneX(row.lane), y: centerY + 7),
+                            control2: CGPoint(x: laneX(parentLane), y: size.height - 7))
+          context.stroke(outgoing, with: .color(graphColor(color)), lineWidth: 2)
+        }
+        let radius: CGFloat = 4.2
+        let node = CGRect(x: laneX(row.lane) - radius, y: centerY - radius,
+                          width: radius * 2, height: radius * 2)
+        context.fill(Path(ellipseIn: node), with: .color(graphColor(row.laneColor)))
+        if isSelected {
+          context.stroke(Path(ellipseIn: node.insetBy(dx: -3, dy: -3)),
+                         with: .color(Color.accentColor), lineWidth: 1.8)
+        }
       }
     }
     .accessibilityLabel(row.commit.isMerge ? "合并提交图形" : "提交图形")
   }
 
   private var commitGraphColumnWidth: CGFloat {
-    let laneCount = model.filteredCommitGraphRows.map(\.laneCount).max() ?? 5
-    return max(92, CGFloat(laneCount) * 16 + 16)
+    let graphWidth = model.filteredCommitGraphRows
+      .flatMap { $0.commit.graphLines }
+      .map { $0.count }
+      .max() ?? 10
+    return max(92, CGFloat(graphWidth) * 8 + 16)
   }
 
   private func branchGraphColor(_ branch: String) -> Color {
