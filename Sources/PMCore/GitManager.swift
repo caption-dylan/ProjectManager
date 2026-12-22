@@ -284,8 +284,7 @@ public enum GitManager {
       if !staged {
         let tracked = try run(directory, executable, ["ls-files", "--error-unmatch", "--", literalPath(path)], allowFailure: true)
         if tracked.status != 0 {
-          return try run(directory, executable, ["diff", "--no-index", "--no-ext-diff", "--no-color", "--binary", "--text", "--", "/dev/null", path],
-                         allowFailure: true, trimOutput: false).output
+          return try untrackedFileDiff(directory: directory, executable: executable, path: path)
         }
       }
       var arguments = ["diff", "--no-ext-diff", "--no-color", "--binary", "--text", "--find-renames"]
@@ -313,6 +312,52 @@ public enum GitManager {
       已尝试使用 --text 强制文本比较；若仍无行级差异，通常是文件模式、子模块或对象元数据变化。
       """
     }.value
+  }
+
+  /// Produces a patch for an untracked file. Git's --no-index exits with status 1
+  /// when it successfully finds differences, so output (not exit status) is authoritative.
+  private static func untrackedFileDiff(directory: URL, executable: String, path: String) throws -> String {
+    let fileURL = directory.appendingPathComponent(path).standardizedFileURL
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &isDirectory),
+          !isDirectory.boolValue else {
+      return "新增文件暂时无法读取：文件不存在或不是普通文件。\\n\\n文件：\\(path)"
+    }
+
+    let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+    let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
+    if size == 0 {
+      return "diff --git a/\\(path) b/\\(path)\\nnew file mode 100644\\n新增空文件（0 bytes），没有文本行可展示。"
+    }
+
+    let gitResult = try run(
+      directory, executable,
+      ["diff", "--no-index", "--no-ext-diff", "--no-color", "--binary", "--text",
+       "--", "/dev/null", path],
+      allowFailure: true, trimOutput: false
+    )
+    if !gitResult.output.isEmpty { return gitResult.output }
+
+    // Fallback to the system unified-diff implementation if Git returned no patch.
+    // This also gives a useful result for files whose path contains unusual characters.
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/diff")
+    process.arguments = ["-u", "-L", "/dev/null", "-L", "b/\\(path)", "/dev/null", fileURL.path]
+    process.currentDirectoryURL = directory
+    let outputPipe = Pipe()
+    process.standardOutput = outputPipe
+    process.standardError = FileHandle.nullDevice
+    process.standardInput = FileHandle.nullDevice
+    try process.run()
+    outputPipe.fileHandleForWriting.closeFile()
+    let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    let fallback = String(decoding: data, as: UTF8.self)
+    if !fallback.isEmpty {
+      return "diff --git a/\\(path) b/\\(path)\\nnew file mode 100644\\n" + fallback
+    }
+
+    return "新增文件已识别，但 Git 和系统 Diff 均未能生成补丁。\\n\\n文件：\\(path)\\n大小：\\(size) bytes"
   }
 
   public static func stage(directory: URL, executable: String, paths: [String]) async throws {

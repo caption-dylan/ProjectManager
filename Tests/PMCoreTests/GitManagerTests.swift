@@ -3,6 +3,53 @@ import XCTest
 @testable import PMCore
 
 final class GitManagerTests: XCTestCase {
+  func testUntrackedFileDiffIncludesAddedLines() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ProjectManager-GitDiff-\\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let git = URL(fileURLWithPath: "/usr/bin/git")
+    let initProcess = Process()
+    initProcess.executableURL = git
+    initProcess.arguments = ["init", "-q", root.path]
+    try initProcess.run()
+    initProcess.waitUntilExit()
+    XCTAssertEqual(initProcess.terminationStatus, 0)
+
+    let file = root.appendingPathComponent("New File.txt")
+    try "first line\\nsecond line\\n".write(to: file, atomically: true, encoding: .utf8)
+
+    let patch = try await GitManager.diff(
+      directory: root, executable: git.path, path: "New File.txt", staged: false
+    )
+    XCTAssertTrue(patch.contains("diff --git"), patch)
+    XCTAssertTrue(patch.contains("+first line"), patch)
+    XCTAssertTrue(patch.contains("+second line"), patch)
+    XCTAssertFalse(GitManager.diffRows(patch).isEmpty, patch)
+  }
+
+  func testUntrackedEmptyFileHasExplicitDiffState() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ProjectManager-GitDiff-Empty-\\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let git = URL(fileURLWithPath: "/usr/bin/git")
+    let initProcess = Process()
+    initProcess.executableURL = git
+    initProcess.arguments = ["init", "-q", root.path]
+    try initProcess.run()
+    initProcess.waitUntilExit()
+    XCTAssertEqual(initProcess.terminationStatus, 0)
+
+    _ = FileManager.default.createFile(atPath: root.appendingPathComponent("Empty.txt").path, contents: Data())
+    let patch = try await GitManager.diff(
+      directory: root, executable: git.path, path: "Empty.txt", staged: false
+    )
+    XCTAssertTrue(patch.contains("新增空文件"), patch)
+  }
+
   func testParsesStagedUnstagedAndUntrackedChanges() {
     let output = " M Sources/App.swift\0A  Sources/New.swift\0?? README.md\0"
     let changes = GitManager.parseStatusOutput(output)
