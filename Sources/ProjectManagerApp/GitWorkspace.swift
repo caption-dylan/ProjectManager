@@ -20,7 +20,6 @@ import SwiftUI
   @State private var errorMessage: String?
   @State private var showCreateBranch = false
   @State private var newBranchName = ""
-  private var showHistory: Bool { true }
   @State private var selectedCommitHash: String?
   @State private var historyCommits: [GitCommit] = []
   @State private var historyHasLoaded = false
@@ -383,7 +382,7 @@ import SwiftUI
         Toggle("远程分支", isOn: $historyShowRemoteBranches)
           .toggleStyle(.checkbox).font(.caption)
           .onChange(of: historyShowRemoteBranches) { _ in
-            if showHistory { loadHistory(ref: historySelectedRef) }
+            loadHistory(ref: historySelectedRef)
           }
       }
       .padding(.horizontal, 12)
@@ -1022,67 +1021,6 @@ import SwiftUI
     }
   }
 
-  private func changeSidebar(_ value: GitRepositorySnapshot) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack {
-        Label("文件变更", systemImage: "doc.badge.ellipsis").font(.headline)
-        Spacer()
-        Text("\(value.changeCount)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-      }
-      .padding(WorkspaceDesign.row)
-      ScrollView {
-        VStack(alignment: .leading, spacing: 12) {
-          changeSection("暂存区", changes: value.staged, staged: true)
-          changeSection("未暂存", changes: value.unstaged, staged: false)
-          if value.isClean {
-            ContentUnavailableView("工作区干净", systemImage: "checkmark.circle",
-                                   description: Text("当前没有待提交的文件变更。"))
-              .padding(.top, 24)
-          }
-          if showHistory {
-            Divider().padding(.vertical, 4)
-            VStack(alignment: .leading, spacing: 8) {
-              Label("最近提交", systemImage: "clock").font(.headline)
-              ForEach(value.commits) { commit in
-                HStack(alignment: .top, spacing: 6) {
-                  VStack(alignment: .leading, spacing: 3) {
-                    Text(commit.message).font(.caption.weight(.medium)).lineLimit(2)
-                    HStack {
-                      Text(commit.shortHash).font(.system(.caption2, design: .monospaced))
-                      Spacer()
-                      Text("\(commit.author) · \(commit.date)").font(.caption2)
-                    }.foregroundStyle(.secondary)
-                  }
-                  Spacer(minLength: 0)
-                  Button {
-                    run("Cherry-pick \(commit.shortHash)") {
-                      try await GitManager.cherryPick(directory: directory, executable: gitExecutable, commit: commit.hash)
-                    }
-                  } label: {
-                    Image(systemName: "arrow.turn.down.right")
-                      .font(.system(size: 12, weight: .medium))
-                      .frame(width: 26, height: 26)
-                      .contentShape(Rectangle())
-                  }
-                  .buttonStyle(.plain)
-                  .help("Cherry-pick 此提交")
-                  .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
-                }
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
-              }
-            }
-          }
-        }
-        .padding(.horizontal, WorkspaceDesign.row)
-        .padding(.bottom, WorkspaceDesign.page)
-      }
-    }
-    .frame(maxHeight: .infinity, alignment: .top)
-    .background(Color(nsColor: .controlBackgroundColor).opacity(0.35))
-  }
-
   private func changeSection(_ title: String, changes: [GitChange], staged: Bool) -> some View {
     VStack(alignment: .leading, spacing: 5) {
       HStack {
@@ -1619,9 +1557,7 @@ import SwiftUI
         let operation = try await GitManager.operationState(directory: directory, executable: gitExecutable)
         rebaseInProgress = operation.rebase
         cherryPickInProgress = operation.cherryPick
-        if showHistory {
-          loadHistory(ref: historySelectedRef)
-        }
+        loadHistory(ref: historySelectedRef)
         isBusy = false
         busyTitle = ""
         if let selectedPath {
