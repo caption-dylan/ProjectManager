@@ -1445,7 +1445,7 @@
       return [
         String(projectID),
         String(describing: session.revision),
-        String(m.detailRevision),
+        String(describing: m.detailRevision),
         section,
         selectedWorkspaceTabID,
         gitTabs.map(\.id).joined(separator: ","),
