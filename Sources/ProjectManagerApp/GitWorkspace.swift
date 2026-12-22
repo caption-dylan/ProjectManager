@@ -339,16 +339,18 @@ private struct GitRemoteBranchGroup: Identifiable {
         VStack(spacing: 0) {
           HStack(spacing: 0) {
             referenceSidebar(snapshot)
-              .frame(width: 270)
+              .frame(width: 230)
             Rectangle().fill(.quaternary).frame(width: 1)
-            Group {
-              if model.showingWorkingCopy {
-                fileStatusWorkspace(snapshot)
-              } else {
-                commitHistoryWorkspace(snapshot)
-              }
+            if model.showingWorkingCopy {
+              workingCopyFileList(snapshot)
+                .frame(width: 345)
+              Rectangle().fill(.quaternary).frame(width: 1)
+              fileStatusWorkspace(snapshot)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+              commitHistoryWorkspace(snapshot)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           Divider()
@@ -594,23 +596,7 @@ private struct GitRemoteBranchGroup: Identifiable {
 
   /// SourceTree-style working copy: changed files on the left, selected file model.diff on the right.
   private func fileStatusWorkspace(_ value: GitRepositorySnapshot) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 8) {
-        Image(systemName: "doc.text.magnifyingglass")
-          .foregroundStyle(.secondary)
-        Text("文件差异")
-          .font(.headline)
-        Spacer()
-        Text("\(value.staged.count) 已暂存 · \(value.unstaged.count) 未暂存")
-          .font(.caption).foregroundStyle(.secondary)
-        WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新 Git 状态") {
-          refresh()
-        }
-        .disabled(model.isBusy)
-      }
-      .padding(.horizontal, WorkspaceDesign.page)
-      .padding(.vertical, 10)
-      Divider()
+    Group {
       if model.selectedPath != nil {
         diffPanel
       } else {
@@ -619,12 +605,24 @@ private struct GitRemoteBranchGroup: Identifiable {
           systemImage: value.isClean ? "checkmark.circle" : "doc.text.magnifyingglass",
           description: Text(value.isClean
             ? "当前没有待提交的文件更改。"
-            : "从左侧工作副本的暂存区或未暂存列表中选择文件。")
+            : "从中间的已暂存文件或未暂存文件列表中选择文件。")
         )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  /// SourceTree-style working-copy file navigator: staged and unstaged changes
+  /// are independent, vertically balanced lists in the middle column.
+  private func workingCopyFileList(_ value: GitRepositorySnapshot) -> some View {
+    VStack(spacing: 0) {
+      changeSection("已暂存文件", changes: value.staged, staged: true)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      Divider()
+      changeSection("未暂存文件", changes: value.unstaged, staged: false)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    .background(Color(nsColor: .controlBackgroundColor).opacity(0.42))
   }
 
   private func commitHistoryWorkspace(_ value: GitRepositorySnapshot) -> some View {
@@ -717,12 +715,10 @@ private struct GitRemoteBranchGroup: Identifiable {
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
           referenceSection("工作副本", symbol: "tray.full") {
-            changeSection("暂存区", changes: value.staged, staged: true)
-            changeSection("未暂存", changes: value.unstaged, staged: false)
-            if value.isClean {
-              Text("工作区干净")
-                .font(.caption).foregroundStyle(.tertiary)
-                .padding(.leading, 26).padding(.vertical, 4)
+            referenceItem("文件状态", symbol: "doc.text.magnifyingglass",
+                          detail: value.changeCount == 0 ? nil : "\(value.changeCount)",
+                          selected: model.showingWorkingCopy) {
+              model.showingWorkingCopy = true
             }
           }
           referenceSection("本地分支", symbol: "arrow.triangle.branch") {
@@ -1353,13 +1349,16 @@ private struct GitRemoteBranchGroup: Identifiable {
   }
 
   private func changeSection(_ title: String, changes: [GitChange], staged: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 5) {
-      HStack {
-        Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+    VStack(spacing: 0) {
+      HStack(spacing: 7) {
+        Image(systemName: staged ? "checkmark.square.fill" : "square")
+          .font(.system(size: 13, weight: .medium))
+          .foregroundStyle(staged ? Color.accentColor : Color.secondary)
+        Text(title).font(.caption.weight(.semibold))
         Spacer()
-        if !changes.isEmpty {
-          Text("\(changes.count)").font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
-        }
+        Text("\(changes.count)")
+          .font(.system(.caption2, design: .monospaced))
+          .foregroundStyle(.secondary)
         Button(staged ? "全部取消" : "全部暂存") {
           run(staged ? "取消全部暂存" : "暂存全部") {
             if staged {
@@ -1369,102 +1368,129 @@ private struct GitRemoteBranchGroup: Identifiable {
             }
           }
         }
-        .font(.caption)
+        .font(.caption2)
         .buttonStyle(.plain)
         .foregroundStyle(Color.accentColor)
         .disabled(changes.isEmpty || model.isBusy)
       }
+      .padding(.horizontal, 9)
+      .frame(height: 30)
+      .background(Color(nsColor: .controlBackgroundColor).opacity(0.95))
+
+      HStack(spacing: 8) {
+        Text("文件名").frame(maxWidth: .infinity, alignment: .leading)
+        Text("路径").frame(width: 104, alignment: .leading)
+      }
+      .font(.caption2.weight(.semibold))
+      .foregroundStyle(.secondary)
+      .padding(.horizontal, 10)
+      .frame(height: 25)
+      .background(Color.secondary.opacity(0.055))
+      Divider()
+
       if changes.isEmpty {
-        Text("无文件").font(.caption).foregroundStyle(.tertiary).padding(.vertical, 5)
+        ContentUnavailableView(
+          staged ? "没有已暂存文件" : "没有未暂存文件",
+          systemImage: staged ? "checkmark.circle" : "doc",
+          description: Text(staged ? "暂存的文件会显示在这里。" : "工作区中的修改和新增文件会显示在这里。")
+        )
+        .font(.caption)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-        ForEach(changes) { change in
-          HStack(spacing: 5) {
-            Button {
-              select(change, staged: staged)
-            } label: {
-              HStack(spacing: 7) {
-                Image(systemName: change.isConflict ? "exclamationmark.triangle.fill" : (change.isUntracked ? "plus.circle" : "doc.text"))
-                  .foregroundStyle(change.isConflict ? Color.orange : (change.isUntracked ? Color.green : Color.secondary))
-                  .frame(width: 16)
-                Text(change.path)
-                  .font(.system(.caption, design: .monospaced))
+        ScrollView {
+          LazyVStack(spacing: 2) {
+            ForEach(changes) { change in
+              let components = change.path.split(separator: "/")
+              let fileName = components.last.map(String.init) ?? change.path
+              let parentPath = components.dropLast().joined(separator: "/")
+              HStack(spacing: 0) {
+                Button {
+                  select(change, staged: staged)
+                } label: {
+                  HStack(spacing: 7) {
+                    Image(systemName: change.isConflict ? "exclamationmark.triangle.fill" : (change.isUntracked ? "plus.circle.fill" : "doc.text"))
+                      .foregroundStyle(change.isConflict ? Color.orange : (change.isUntracked ? Color.green : Color.secondary))
+                      .frame(width: 15)
+                    Text(fileName)
+                      .font(.system(.caption, weight: .medium))
+                      .lineLimit(1)
+                      .truncationMode(.middle)
+                    Spacer(minLength: 3)
+                    Text(change.statusLabel)
+                      .font(.system(size: 9, weight: .medium))
+                      .foregroundStyle(.secondary)
+                  }
+                  .padding(.horizontal, 7)
+                  .frame(maxWidth: .infinity, minHeight: 29, alignment: .leading)
+                  .background(
+                    model.selectedPath == change.path && model.selectedDiffIsStaged == staged
+                      ? Color.accentColor.opacity(0.18) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 5)
+                  )
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                  Button("查看差异", systemImage: "doc.text.magnifyingglass") {
+                    select(change, staged: staged)
+                  }
+                  Divider()
+                  if staged {
+                    Button("取消暂存", systemImage: "minus.circle") {
+                      run("取消暂存文件") {
+                        try await GitManager.unstage(directory: directory, executable: gitExecutable, paths: [change.path])
+                      }
+                    }
+                  } else {
+                    Button("暂存此文件", systemImage: "plus.circle") {
+                      run("暂存文件") {
+                        try await GitManager.stage(directory: directory, executable: gitExecutable, paths: [change.path])
+                      }
+                    }
+                    Button("丢弃更改…", systemImage: "trash", role: .destructive) {
+                      model.pendingDiscardChange = change
+                    }
+                    .disabled(model.isBusy || change.isConflict)
+                  }
+                  Button("复制相对路径", systemImage: "doc.on.doc") { copyToPasteboard(change.path) }
+                }
+                Text(parentPath.isEmpty ? "—" : parentPath)
+                  .font(.system(size: 9, design: .monospaced))
+                  .foregroundStyle(.tertiary)
                   .lineLimit(1)
                   .truncationMode(.middle)
-                Spacer(minLength: 0)
-                Text(change.statusLabel)
-                  .font(.system(size: 9, weight: .medium))
-                  .foregroundStyle(.secondary)
-              }
-              .padding(.horizontal, 7).padding(.vertical, 7)
-              .background(model.selectedPath == change.path && model.selectedDiffIsStaged == staged
-                          ? Color.accentColor.opacity(0.13) : .clear,
-                          in: RoundedRectangle(cornerRadius: 6))
-              .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .contextMenu {
-              Button("查看差异", systemImage: "doc.text.magnifyingglass") { select(change, staged: staged) }
-              Divider()
-              if staged {
-                Button("取消暂存", systemImage: "minus.circle") {
-                  run("取消暂存文件") {
-                    try await GitManager.unstage(directory: directory, executable: gitExecutable, paths: [change.path])
+                  .frame(width: 104, alignment: .leading)
+                  Button {
+                    run(staged ? "取消暂存文件" : "暂存文件") {
+                      if staged {
+                        try await GitManager.unstage(directory: directory, executable: gitExecutable, paths: [change.path])
+                      } else {
+                        try await GitManager.stage(directory: directory, executable: gitExecutable, paths: [change.path])
+                      }
+                    }
+                  } label: {
+                    Image(systemName: staged ? "minus.circle" : "plus.circle")
+                      .font(.system(size: 11))
+                      .foregroundStyle(.secondary)
+                      .frame(width: 22, height: 28)
                   }
+                  .buttonStyle(.plain)
+                  .disabled(model.isBusy)
+                  .help(staged ? "取消暂存" : "暂存")
                 }
-              } else {
-                Button("暂存此文件", systemImage: "plus.circle") {
-                  run("暂存文件") {
-                    try await GitManager.stage(directory: directory, executable: gitExecutable, paths: [change.path])
-                  }
-                }
-                Button("丢弃更改…", systemImage: "trash", role: .destructive) {
-                  model.pendingDiscardChange = change
-                }
-                .disabled(model.isBusy || change.isConflict)
-              }
-              Divider()
-              Button("复制相对路径", systemImage: "doc.on.doc") { copyToPasteboard(change.path) }
-              Button("在 Finder 中显示", systemImage: "folder") { revealInFinder(change.path) }
-                .disabled(!FileManager.default.fileExists(atPath: directory.appendingPathComponent(change.path).path))
-              if change.isConflict {
-                Button("解决冲突…", systemImage: "wrench.and.screwdriver") { openConflictResolver(change.path) }
-              }
+                .padding(.horizontal, 5)
+                .background(
+                  model.selectedPath == change.path && model.selectedDiffIsStaged == staged
+                    ? Color.accentColor.opacity(0.12) : .clear,
+                  in: RoundedRectangle(cornerRadius: 5)
+                )
             }
-            if change.isConflict {
-              Button {
-                openConflictResolver(change.path)
-              } label: {
-                Image(systemName: "wrench.and.screwdriver")
-                  .font(.system(size: 12))
-                  .foregroundStyle(.orange)
-                  .frame(width: 22, height: 26)
-              }
-              .buttonStyle(.plain)
-              .help("解决冲突")
-              .disabled(model.isBusy)
-            }
-            Button {
-              run(staged ? "取消暂存文件" : "暂存文件") {
-                if staged {
-                  try await GitManager.unstage(directory: directory, executable: gitExecutable, paths: [change.path])
-                } else {
-                  try await GitManager.stage(directory: directory, executable: gitExecutable, paths: [change.path])
-                }
-              }
-            } label: {
-              Image(systemName: staged ? "minus.circle" : "plus.circle")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .frame(width: 22, height: 26)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(model.isBusy)
-            .help(staged ? "取消暂存" : "暂存")
           }
+          .padding(5)
         }
       }
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
   private var diffPanel: some View {
