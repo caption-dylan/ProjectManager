@@ -1279,6 +1279,7 @@
     }
     private func projectGrid(_ filtered: [Project]) -> some View {
       DashboardGrid(m: m, projects: filtered, mode: m.gridMode,
+        layoutWidth: workspaceSize.width,
         availability: m.directoryAvailability, tools: m.repositoryTools,
         bindingsRevision: m.bindingsRevision, buildRevision: m.buildRevision,
         launching: m.launching, failed: m.failedLaunchIDs, exportEnabled: m.store != nil,
@@ -1449,6 +1450,7 @@
     let m: AppModel
     let projects: [Project]
     let mode: ProjectGridMode
+    let layoutWidth: CGFloat
     let availability: [Int64: ProjectDirectoryAvailability]
     let tools: RepositoryToolAvailability
     let bindingsRevision: Int
@@ -1462,34 +1464,34 @@
     let onOpenLog: (Int64, BuildLogRoute) -> Void
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
       lhs.m === rhs.m && lhs.projects == rhs.projects && lhs.mode == rhs.mode
+        && lhs.layoutWidth == rhs.layoutWidth
         && lhs.availability == rhs.availability && lhs.tools == rhs.tools
         && lhs.bindingsRevision == rhs.bindingsRevision && lhs.buildRevision == rhs.buildRevision
         && lhs.launching == rhs.launching && lhs.failed == rhs.failed
         && lhs.exportEnabled == rhs.exportEnabled
     }
     var body: some View {
-      GeometryReader { geometry in
-        let spacing = CGFloat(ProjectGridMode.spacing)
-        let margin = CGFloat(WorkspaceWindowLayout.dashboardMargin)
-        let available = max(1, geometry.size.width - 2 * margin)
-        let count = mode.columnCount(contentWidth: Double(available))
-        let cardWidth = floor((available - CGFloat(count - 1) * spacing) / CGFloat(count))
-        let columns = Array(repeating: GridItem(.fixed(cardWidth), spacing: spacing, alignment: .top), count: count)
-        ScrollView {
-          LazyVGrid(columns: columns, alignment: .leading, spacing: spacing) {
-            ForEach(projects) { p in
-              DashboardCard(m: m, p: p, rows: m.dashboardRows(projectID: p.id),
-                availability: availability[p.id], tools: tools, exportEnabled: exportEnabled,
-                compactActions: cardWidth < 580, onOpenDetailPopup: { onOpenDetailPopup(p) },
-                onConfigure: { onConfigure(p) },
-                onRemove: { onRemove(p) }, onOpenLog: { onOpenLog(p.id, $0) })
-                .equatable()
-            }
-          }.padding(margin)
-        }
-        .workspaceFastControls()
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      // Reuse the window's measured width instead of nesting another GeometryReader.
+      let spacing = CGFloat(ProjectGridMode.spacing)
+      let margin = CGFloat(WorkspaceWindowLayout.dashboardMargin)
+      let available = max(1, layoutWidth - 2 * margin)
+      let count = mode.columnCount(contentWidth: Double(available))
+      let cardWidth = floor((available - CGFloat(count - 1) * spacing) / CGFloat(count))
+      let columns = Array(repeating: GridItem(.fixed(cardWidth), spacing: spacing, alignment: .top), count: count)
+      ScrollView {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: spacing) {
+          ForEach(projects) { p in
+            DashboardCard(m: m, p: p, rows: m.dashboardRows(projectID: p.id),
+              availability: availability[p.id], tools: tools, exportEnabled: exportEnabled,
+              compactActions: cardWidth < 580, onOpenDetailPopup: { onOpenDetailPopup(p) },
+              onConfigure: { onConfigure(p) },
+              onRemove: { onRemove(p) }, onOpenLog: { onOpenLog(p.id, $0) })
+              .equatable()
+          }
+        }.padding(margin)
       }
+      .workspaceFastControls()
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
   }
 
