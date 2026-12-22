@@ -1133,6 +1133,7 @@
       trailingHost.translatesAutoresizingMaskIntoConstraints = true
       split.addSubview(leadingHost)
       split.addSubview(trailingHost)
+      split.adjustSubviews()
 
       context.coordinator.leadingHost = leadingHost
       context.coordinator.trailingHost = trailingHost
