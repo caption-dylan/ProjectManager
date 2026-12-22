@@ -455,4 +455,74 @@ final class GitManagerTests: XCTestCase {
     XCTAssertEqual(changes.map(\.path), ["Sources/New.swift", "README.md"])
     XCTAssertEqual(changes.first?.statusLabel, "重命名")
   }
+  func testIncrementalWorkingTreeRefreshPreservesRepositoryMetadata() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ProjectManager-GitIncremental-\\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    func git(_ arguments: [String]) throws {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+      process.arguments = ["-C", root.path] + arguments
+      process.environment = ProcessInfo.processInfo.environment.merging([
+        "GIT_AUTHOR_NAME": "ProjectManager Test",
+        "GIT_AUTHOR_EMAIL": "pm-test@example.invalid",
+        "GIT_COMMITTER_NAME": "ProjectManager Test",
+        "GIT_COMMITTER_EMAIL": "pm-test@example.invalid"
+      ]) { _, new in new }
+      let pipe = Pipe()
+      process.standardOutput = pipe
+      process.standardError = pipe
+      try process.run()
+      let output = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      XCTAssertEqual(process.terminationStatus, 0, String(decoding: output, as: UTF8.self))
+    }
+
+    try git(["init", "-q"])
+    try git(["config", "user.name", "ProjectManager Test"])
+    try git(["config", "user.email", "pm-test@example.invalid"])
+    try "base\\n".write(to: root.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+    try git(["add", "README.md"])
+    try git(["commit", "-q", "-m", "initial"])
+
+    let original = try await GitManager.snapshot(
+      directory: root, executable: "/usr/bin/git", includeHistory: false
+    )
+    try "new content\\n".write(
+      to: root.appendingPathComponent("new file.txt"), atomically: true, encoding: .utf8
+    )
+    let changes = try await GitManager.workingTreeChanges(directory: root, executable: "/usr/bin/git")
+    let refreshed = original.replacingChanges(changes)
+
+    XCTAssertEqual(refreshed.branch, original.branch)
+    XCTAssertEqual(refreshed.remoteURL, original.remoteURL)
+    XCTAssertEqual(refreshed.branches, original.branches)
+    XCTAssertTrue(refreshed.unstaged.contains { $0.path == "new file.txt" && $0.isUntracked })
+  }
+
+  func testDiffShowsUntrackedFileWithSpacesInPath() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ProjectManager-GitUntrackedDiff-\\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    process.arguments = ["-C", root.path, "init", "-q"]
+    try process.run()
+    process.waitUntilExit()
+    XCTAssertEqual(process.terminationStatus, 0)
+
+    try "line one\\nline two\\n".write(
+      to: root.appendingPathComponent("new file.txt"), atomically: true, encoding: .utf8
+    )
+    let patch = try await GitManager.diff(
+      directory: root, executable: "/usr/bin/git", path: "new file.txt", staged: false
+    )
+    XCTAssertTrue(patch.contains("+line one"), patch)
+    XCTAssertTrue(patch.contains("+line two"), patch)
+  }
+
 }
