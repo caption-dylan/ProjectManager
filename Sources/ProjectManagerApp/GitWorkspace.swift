@@ -20,6 +20,45 @@ private struct GitRemoteBranchGroup: Identifiable {
   @Published var isBusy = false
   @Published var busyTitle = ""
   @Published var errorMessage: String?
+  @Published var commitMessage: String = ""
+  @Published var showCreateBranch: Bool = false
+  @Published var newBranchName: String = ""
+  @Published var selectedCommitHash: String?
+  @Published var historyCommits: [GitCommit] = []
+  @Published var filteredCommitGraphRows: [GitCommitGraphRow] = []
+  @Published var graphRequestID: Int = 0
+  @Published var historyHasLoaded: Bool = false
+  @Published var historyOffset: Int = 0
+  @Published var historyCanLoadMore: Bool = true
+  @Published var isLoadingMoreHistory: Bool = false
+  @Published var historyRequestID: Int = 0
+  @Published var historySelectedRef: String?
+  @Published var showingWorkingCopy: Bool = true
+  @Published var collapsedReferenceSections: Set<String> = ["远程分支"]
+  @Published var copiedSHAKey: String?
+  @Published var pendingDiscardChange: GitChange?
+  @Published var pendingDropStashReference: String?
+  @Published var pendingDeleteBranch: String?
+  @Published var selectedCommitFiles: [GitCommitFile] = []
+  @Published var selectedCommitFilePath: String?
+  @Published var selectedCommitFileDiff: String = ""
+  @Published var selectedCommitFileDiffRowsCache: [GitDiffRow] = []
+  @Published var isLoadingCommitDiff: Bool = false
+  @Published var isLoadingSelectedCommitFileDiff: Bool = false
+  @Published var historySearchText: String = ""
+  @Published var historyShowRemoteBranches: Bool = true
+  @Published var showConflictResolver: Bool = false
+  @Published var conflictPath: String?
+  @Published var conflictVersions: GitConflictVersions?
+  @Published var resolvedConflictText: String = ""
+  @Published var showStashPanel: Bool = false
+  @Published var stashes: [GitStash] = []
+  @Published var stashMessage: String = ""
+  @Published var stashIncludeUntracked: Bool = true
+  @Published var showRebasePanel: Bool = false
+  @Published var rebaseTarget: String = ""
+  @Published var rebaseInProgress: Bool = false
+  @Published var cherryPickInProgress: Bool = false
   var refreshRequestID = 0
   var diffRequestID = 0
   var selectionRevision = 0
@@ -69,57 +108,163 @@ private struct GitRemoteBranchGroup: Identifiable {
     get { model.isLoadingDiff }
     set { model.isLoadingDiff = newValue }
   }
-  @State private var commitMessage = ""
-  private var isBusy: Bool {
-    get { model.isBusy }
-    set { model.isBusy = newValue }
+  private var commitMessage: String {
+    get { model.commitMessage }
+    set { model.commitMessage = newValue }
   }
-  private var busyTitle: String {
-    get { model.busyTitle }
-    set { model.busyTitle = newValue }
+  private var showCreateBranch: Bool {
+    get { model.showCreateBranch }
+    set { model.showCreateBranch = newValue }
   }
-  private var errorMessage: String? {
-    get { model.errorMessage }
-    set { model.errorMessage = newValue }
+  private var newBranchName: String {
+    get { model.newBranchName }
+    set { model.newBranchName = newValue }
   }
-  @State private var showCreateBranch = false
-  @State private var newBranchName = ""
-  @State private var selectedCommitHash: String?
-  @State private var historyCommits: [GitCommit] = []
-  @State private var filteredCommitGraphRows: [GitCommitGraphRow] = []
-  @State private var graphRequestID = 0
-  @State private var historyHasLoaded = false
-  @State private var historyOffset = 0
-  @State private var historyCanLoadMore = true
-  @State private var isLoadingMoreHistory = false
-  @State private var historyRequestID = 0
-  @State private var historySelectedRef: String?
-  @State private var showingWorkingCopy = true
-  @State private var collapsedReferenceSections: Set<String> = ["远程分支"]
-  @State private var copiedSHAKey: String?
-  @State private var pendingDiscardChange: GitChange?
-  @State private var pendingDropStashReference: String?
-  @State private var pendingDeleteBranch: String?
-  @State private var selectedCommitFiles: [GitCommitFile] = []
-  @State private var selectedCommitFilePath: String?
-  @State private var selectedCommitFileDiff = ""
-  @State private var selectedCommitFileDiffRowsCache: [GitDiffRow] = []
-  @State private var isLoadingCommitDiff = false
-  @State private var isLoadingSelectedCommitFileDiff = false
-  @State private var historySearchText = ""
-  @State private var historyShowRemoteBranches = true
-  @State private var showConflictResolver = false
-  @State private var conflictPath: String?
-  @State private var conflictVersions: GitConflictVersions?
-  @State private var resolvedConflictText = ""
-  @State private var showStashPanel = false
-  @State private var stashes: [GitStash] = []
-  @State private var stashMessage = ""
-  @State private var stashIncludeUntracked = true
-  @State private var showRebasePanel = false
-  @State private var rebaseTarget = ""
-  @State private var rebaseInProgress = false
-  @State private var cherryPickInProgress = false
+  private var selectedCommitHash: String? {
+    get { model.selectedCommitHash }
+    set { model.selectedCommitHash = newValue }
+  }
+  private var historyCommits: [GitCommit] {
+    get { model.historyCommits }
+    set { model.historyCommits = newValue }
+  }
+  private var filteredCommitGraphRows: [GitCommitGraphRow] {
+    get { model.filteredCommitGraphRows }
+    set { model.filteredCommitGraphRows = newValue }
+  }
+  private var graphRequestID: Int {
+    get { model.graphRequestID }
+    set { model.graphRequestID = newValue }
+  }
+  private var historyHasLoaded: Bool {
+    get { model.historyHasLoaded }
+    set { model.historyHasLoaded = newValue }
+  }
+  private var historyOffset: Int {
+    get { model.historyOffset }
+    set { model.historyOffset = newValue }
+  }
+  private var historyCanLoadMore: Bool {
+    get { model.historyCanLoadMore }
+    set { model.historyCanLoadMore = newValue }
+  }
+  private var isLoadingMoreHistory: Bool {
+    get { model.isLoadingMoreHistory }
+    set { model.isLoadingMoreHistory = newValue }
+  }
+  private var historyRequestID: Int {
+    get { model.historyRequestID }
+    set { model.historyRequestID = newValue }
+  }
+  private var historySelectedRef: String? {
+    get { model.historySelectedRef }
+    set { model.historySelectedRef = newValue }
+  }
+  private var showingWorkingCopy: Bool {
+    get { model.showingWorkingCopy }
+    set { model.showingWorkingCopy = newValue }
+  }
+  private var collapsedReferenceSections: Set<String> {
+    get { model.collapsedReferenceSections }
+    set { model.collapsedReferenceSections = newValue }
+  }
+  private var copiedSHAKey: String? {
+    get { model.copiedSHAKey }
+    set { model.copiedSHAKey = newValue }
+  }
+  private var pendingDiscardChange: GitChange? {
+    get { model.pendingDiscardChange }
+    set { model.pendingDiscardChange = newValue }
+  }
+  private var pendingDropStashReference: String? {
+    get { model.pendingDropStashReference }
+    set { model.pendingDropStashReference = newValue }
+  }
+  private var pendingDeleteBranch: String? {
+    get { model.pendingDeleteBranch }
+    set { model.pendingDeleteBranch = newValue }
+  }
+  private var selectedCommitFiles: [GitCommitFile] {
+    get { model.selectedCommitFiles }
+    set { model.selectedCommitFiles = newValue }
+  }
+  private var selectedCommitFilePath: String? {
+    get { model.selectedCommitFilePath }
+    set { model.selectedCommitFilePath = newValue }
+  }
+  private var selectedCommitFileDiff: String {
+    get { model.selectedCommitFileDiff }
+    set { model.selectedCommitFileDiff = newValue }
+  }
+  private var selectedCommitFileDiffRowsCache: [GitDiffRow] {
+    get { model.selectedCommitFileDiffRowsCache }
+    set { model.selectedCommitFileDiffRowsCache = newValue }
+  }
+  private var isLoadingCommitDiff: Bool {
+    get { model.isLoadingCommitDiff }
+    set { model.isLoadingCommitDiff = newValue }
+  }
+  private var isLoadingSelectedCommitFileDiff: Bool {
+    get { model.isLoadingSelectedCommitFileDiff }
+    set { model.isLoadingSelectedCommitFileDiff = newValue }
+  }
+  private var historySearchText: String {
+    get { model.historySearchText }
+    set { model.historySearchText = newValue }
+  }
+  private var historyShowRemoteBranches: Bool {
+    get { model.historyShowRemoteBranches }
+    set { model.historyShowRemoteBranches = newValue }
+  }
+  private var showConflictResolver: Bool {
+    get { model.showConflictResolver }
+    set { model.showConflictResolver = newValue }
+  }
+  private var conflictPath: String? {
+    get { model.conflictPath }
+    set { model.conflictPath = newValue }
+  }
+  private var conflictVersions: GitConflictVersions? {
+    get { model.conflictVersions }
+    set { model.conflictVersions = newValue }
+  }
+  private var resolvedConflictText: String {
+    get { model.resolvedConflictText }
+    set { model.resolvedConflictText = newValue }
+  }
+  private var showStashPanel: Bool {
+    get { model.showStashPanel }
+    set { model.showStashPanel = newValue }
+  }
+  private var stashes: [GitStash] {
+    get { model.stashes }
+    set { model.stashes = newValue }
+  }
+  private var stashMessage: String {
+    get { model.stashMessage }
+    set { model.stashMessage = newValue }
+  }
+  private var stashIncludeUntracked: Bool {
+    get { model.stashIncludeUntracked }
+    set { model.stashIncludeUntracked = newValue }
+  }
+  private var showRebasePanel: Bool {
+    get { model.showRebasePanel }
+    set { model.showRebasePanel = newValue }
+  }
+  private var rebaseTarget: String {
+    get { model.rebaseTarget }
+    set { model.rebaseTarget = newValue }
+  }
+  private var rebaseInProgress: Bool {
+    get { model.rebaseInProgress }
+    set { model.rebaseInProgress = newValue }
+  }
+  private var cherryPickInProgress: Bool {
+    get { model.cherryPickInProgress }
+    set { model.cherryPickInProgress = newValue }
+  }
+
   private var diffRows: [GitDiffRow] { diffRowsCache }
   private var selectedCommit: GitCommit? {
     (!historyHasLoaded && historySelectedRef == nil ? snapshot?.commits : historyCommits)?
@@ -257,21 +402,21 @@ private struct GitRemoteBranchGroup: Identifiable {
     } message: {
       Text(pendingDiscardChange?.path ?? pendingDropStashReference ?? pendingDeleteBranch ?? "此操作无法撤销。")
     }
-    .sheet(isPresented: $showConflictResolver) {
+    .sheet(isPresented: $model.showConflictResolver) {
       conflictResolverSheet
     }
-    .sheet(isPresented: $showStashPanel) {
+    .sheet(isPresented: $model.showStashPanel) {
       stashSheet
     }
-    .sheet(isPresented: $showRebasePanel) {
+    .sheet(isPresented: $model.showRebasePanel) {
       rebaseSheet
     }
-    .sheet(isPresented: $showCreateBranch) {
+    .sheet(isPresented: $model.showCreateBranch) {
       VStack(alignment: .leading, spacing: 14) {
         Text("新建分支").font(.title3.weight(.semibold))
         Text("将在当前 HEAD 创建新分支，并立即切换。")
           .font(.callout).foregroundStyle(.secondary)
-        TextField("分支名称", text: $newBranchName)
+        TextField("分支名称", text: $model.newBranchName)
           .textFieldStyle(.roundedBorder)
         HStack {
           Spacer()
@@ -463,7 +608,7 @@ private struct GitRemoteBranchGroup: Identifiable {
         Image(systemName: "magnifyingglass")
           .font(.system(size: 15, weight: .medium))
           .foregroundStyle(.secondary)
-        TextField("搜索提交说明、作者或 SHA", text: $historySearchText)
+        TextField("搜索提交说明、作者或 SHA", text: $model.historySearchText)
           .textFieldStyle(.plain)
           .font(.body)
         if !historySearchText.isEmpty {
@@ -472,7 +617,7 @@ private struct GitRemoteBranchGroup: Identifiable {
           }.buttonStyle(.plain)
         }
         Divider().frame(height: 22)
-        Toggle("远程分支", isOn: $historyShowRemoteBranches)
+        Toggle("远程分支", isOn: $model.historyShowRemoteBranches)
           .toggleStyle(.checkbox).font(.caption)
           .onChange(of: historyShowRemoteBranches) { _ in
             loadHistory(ref: historySelectedRef)
@@ -1392,7 +1537,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   private func commitBar(_ value: GitRepositorySnapshot) -> some View {
     VStack(spacing: 9) {
       HStack(spacing: 8) {
-        TextField("输入 Commit Message…", text: $commitMessage)
+        TextField("输入 Commit Message…", text: $model.commitMessage)
           .textFieldStyle(.roundedBorder)
           .disabled(isBusy || rebaseInProgress || cherryPickInProgress || value.staged.isEmpty)
         Button {
@@ -1480,7 +1625,7 @@ private struct GitRemoteBranchGroup: Identifiable {
       }
       Text("合并结果（可直接编辑）").font(.headline)
       if hasTextConflict {
-        TextEditor(text: $resolvedConflictText)
+        TextEditor(text: $model.resolvedConflictText)
           .font(.system(.body, design: .monospaced))
           .border(Color.secondary.opacity(0.2))
           .frame(minHeight: 260)
@@ -1543,9 +1688,9 @@ private struct GitRemoteBranchGroup: Identifiable {
         Button("关闭") { showStashPanel = false }
       }
       HStack {
-        TextField("Stash 备注（可选）", text: $stashMessage)
+        TextField("Stash 备注（可选）", text: $model.stashMessage)
           .textFieldStyle(.roundedBorder)
-        Toggle("包含未跟踪文件", isOn: $stashIncludeUntracked)
+        Toggle("包含未跟踪文件", isOn: $model.stashIncludeUntracked)
           .toggleStyle(.checkbox)
       }
       Button("保存当前工作区") {
@@ -1630,7 +1775,7 @@ private struct GitRemoteBranchGroup: Identifiable {
            "选择目标分支，将当前分支的提交依次变基到目标分支之上。")
         .font(.callout).foregroundStyle(.secondary)
       if !rebaseInProgress {
-        Picker("目标分支", selection: $rebaseTarget) {
+        Picker("目标分支", selection: $model.rebaseTarget) {
           ForEach(rebaseTargets, id: \.self) { branch in
             Text(branch).tag(branch)
           }
