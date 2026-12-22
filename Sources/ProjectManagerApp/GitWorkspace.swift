@@ -1604,12 +1604,23 @@ private struct GitReferenceTreeNode: Identifiable {
         func laneX(_ lane: Int) -> CGFloat { 8 + CGFloat(lane) * laneSpacing }
         for lane in 0..<row.lanesBefore where lane != row.lane {
           guard lane < row.laneColorsBefore.count else { continue }
-          var path = Path()
-          path.move(to: CGPoint(x: laneX(lane), y: isFirstRow ? centerY : 0))
-          path.addLine(to: CGPoint(x: laneX(lane), y: isLastRow ? centerY : size.height))
-          context.stroke(path, with: .color(graphColor(row.laneColorsBefore[lane])), lineWidth: 2)
+          let hasIncoming = previousRow?.parentLanes.contains(lane) ?? false
+          let hasOutgoing = row.parentLanes.contains(lane)
+
+          if hasIncoming {
+            var incoming = Path()
+            incoming.move(to: CGPoint(x: laneX(lane), y: 0))
+            incoming.addLine(to: CGPoint(x: laneX(lane), y: centerY))
+            context.stroke(incoming, with: .color(graphColor(row.laneColorsBefore[lane])), lineWidth: 2)
+          }
+          if hasOutgoing && !isLastRow {
+            var outgoing = Path()
+            outgoing.move(to: CGPoint(x: laneX(lane), y: centerY))
+            outgoing.addLine(to: CGPoint(x: laneX(lane), y: size.height))
+            context.stroke(outgoing, with: .color(graphColor(row.laneColorsBefore[lane])), lineWidth: 2)
+          }
         }
-        if !isFirstRow {
+        if previousRow?.parentLanes.contains(row.lane) == true {
           var incoming = Path()
           incoming.move(to: CGPoint(x: laneX(row.lane), y: 0))
           incoming.addLine(to: CGPoint(x: laneX(row.lane), y: centerY))
