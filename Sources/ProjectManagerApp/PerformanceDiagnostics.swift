@@ -138,22 +138,20 @@ final class PerformanceDiagnostics {
       record(note.name.rawValue, ["active": NSApp.isActive])
       return
     }
+    guard isMainWorkspaceWindow(window) else { return }
     if note.name == NSWindow.didEndLiveResizeNotification {
       let now = DispatchTime.now().uptimeNanoseconds
       let duration = resizeStartedAt.map { Double(now - $0) / 1_000_000 } ?? 0
       resizeStartedAt = nil
-      guard isMainWorkspaceWindow(window) else { return }
       record("window_resize_ended", windowInfo(window).merging(["duration_ms": duration], uniquingKeysWith: { _, new in new }))
     } else if note.name == NSWindow.didResizeNotification {
       let now = DispatchTime.now().uptimeNanoseconds
       if resizeStartedAt == nil {
         resizeStartedAt = now
-        guard isMainWorkspaceWindow(window) else { return }
         record("window_resize_started", windowInfo(window))
       }
       // Coalesce high-frequency AppKit resize notifications so diagnostics
       // cannot become a source of disk pressure during a live resize.
-      guard isMainWorkspaceWindow(window) else { return }
       if now - lastResizeLogAt >= 250_000_000 {
         lastResizeLogAt = now
         record("window_resize_sample", windowInfo(window))
