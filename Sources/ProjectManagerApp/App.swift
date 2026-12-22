@@ -71,11 +71,16 @@
     let buildActionsState = BuildActionState()
     @Published var projects: [Project] = [] {
       didSet {
+        projectsRevision &+= 1
         projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
         rebuildSearchIndex()
         dashboardRowsCache.removeAll(keepingCapacity: true)
       }
     }
+    /// Monotonic revisions let the dashboard compare large inputs in O(1)
+    /// instead of walking every project and availability dictionary on each
+    /// parent body evaluation.
+    private(set) var projectsRevision = 0
     private(set) var searchIndex = DashboardSearchIndex()
     let detailTabs = ProjectDetailTabs()
     private var searchCounts: [Int64: Int64] = [:]
@@ -113,12 +118,22 @@
     private var cachedMatches: [Project] = []
     func filteredProjects(_ query: String) -> [Project] {
       if cachedQuery == query { return cachedMatches }
+      let startedAt = DispatchTime.now().uptimeNanoseconds
       cachedMatches = searchIndex.matching(query)
       cachedQuery = query
+      PerformanceDiagnostics.shared.recordDuration("dashboard_filter_projects", startedAt: startedAt,
+        fields: ["query_length": query.count, "project_count": projects.count, "match_count": cachedMatches.count])
       return cachedMatches
     }
     private(set) var projectsByID: [Int64: Project] = [:]
-    @Published private(set) var directoryAvailability: [Int64: ProjectDirectoryAvailability] = [:]
+    @Published private(set) var directoryAvailability: [Int64: ProjectDirectoryAvailability] = [:] {
+      didSet {
+        if oldValue != directoryAvailability {
+          directoryAvailabilityRevision &+= 1
+        }
+      }
+    }
+    private(set) var directoryAvailabilityRevision = 0
     private var directoryGeneration = 0
 
     func refreshDirectoryAvailability() async {
@@ -206,12 +221,15 @@
 
     func dashboardRows(projectID: Int64) -> [DashboardBuildRow] {
       if let cached = dashboardRowsCache[projectID] { return cached }
+      let startedAt = DispatchTime.now().uptimeNanoseconds
       let rows = DashboardBuildRow.make(projectID: projectID,
         repositories: projectsByID[projectID]?.repositories ?? [],
         bindings: bindingsByProject[projectID] ?? [], index: buildIndex,
         launching: buildLaunch.launching, failed: buildLaunch.failedLaunchIDs,
         hiddenRepositoryTypes: projectsByID[projectID]?.hiddenRepositoryTypes ?? [])
       dashboardRowsCache[projectID] = rows
+      PerformanceDiagnostics.shared.recordDuration("dashboard_rows_build", startedAt: startedAt,
+        fields: ["project_id": projectID, "row_count": rows.count])
       return rows
     }
     var monitorTasks: [Int64: Task<Void, Never>] = [:]
@@ -1346,7 +1364,10 @@
       ])
       return DashboardGrid(m: m, projects: filtered, mode: m.gridMode,
         layoutWidth: workspaceSize.width,
-        availability: m.directoryAvailability, tools: m.repositoryTools,
+        availability: m.directoryAvailability,
+        availabilityRevision: m.directoryAvailabilityRevision,
+        projectsRevision: m.projectsRevision,
+        tools: m.repositoryTools,
         bindingsRevision: m.bindingsRevision, buildRevision: buildLaunch.buildRevision,
         launching: buildLaunch.launching, failed: buildLaunch.failedLaunchIDs,
         exportEnabled: m.store != nil,
@@ -1519,6 +1540,8 @@
     let mode: ProjectGridMode
     let layoutWidth: CGFloat
     let availability: [Int64: ProjectDirectoryAvailability]
+    let availabilityRevision: Int
+    let projectsRevision: Int
     let tools: RepositoryToolAvailability
     let bindingsRevision: Int
     let buildRevision: Int
@@ -1530,9 +1553,10 @@
     let onRemove: (Project) -> Void
     let onOpenLog: (Int64, BuildLogRoute) -> Void
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-      lhs.m === rhs.m && lhs.projects == rhs.projects && lhs.mode == rhs.mode
+      lhs.m === rhs.m && lhs.projectsRevision == rhs.projectsRevision
+        && lhs.projects == rhs.projects && lhs.mode == rhs.mode
         && lhs.layoutWidth == rhs.layoutWidth
-        && lhs.availability == rhs.availability && lhs.tools == rhs.tools
+        && lhs.availabilityRevision == rhs.availabilityRevision && lhs.tools == rhs.tools
         && lhs.bindingsRevision == rhs.bindingsRevision && lhs.buildRevision == rhs.buildRevision
         && lhs.launching == rhs.launching && lhs.failed == rhs.failed
         && lhs.exportEnabled == rhs.exportEnabled
