@@ -354,14 +354,14 @@ private struct GitRemoteBranchGroup: Identifiable {
           Divider()
           commitBar(snapshot)
         }
-      } else if isBusy {
-        ProgressView(busyTitle.isEmpty ? "正在读取 Git 状态…" : busyTitle)
+      } else if model.isBusy {
+        ProgressView(model.busyTitle.isEmpty ? "正在读取 Git 状态…" : model.busyTitle)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         ContentUnavailableView(
           "无法读取 Git 仓库",
           systemImage: "folder.badge.questionmark",
-          description: Text(errorMessage ?? "请检查本地仓库目录和 Git 配置。")
+          description: Text(model.errorMessage ?? "请检查本地仓库目录和 Git 配置。")
         )
         Button("重新加载") { refresh() }
           .workspaceSecondaryAction()
@@ -377,12 +377,12 @@ private struct GitRemoteBranchGroup: Identifiable {
     }
     .onChange(of: historySearchText) { _ in rebuildCommitGraphCache() }
     .alert("Git 操作失败", isPresented: Binding(
-      get: { errorMessage != nil },
-      set: { if !$0 { errorMessage = nil } }
+      get: { model.errorMessage != nil },
+      set: { if !$0 { model.errorMessage = nil } }
     )) {
-      Button("确定", role: .cancel) { errorMessage = nil }
+      Button("确定", role: .cancel) { model.errorMessage = nil }
     } message: {
-      Text(errorMessage ?? "")
+      Text(model.errorMessage ?? "")
     }
     .confirmationDialog(
       pendingDiscardChange != nil ? "丢弃未暂存的文件更改？" : (pendingDropStashReference != nil ? "删除此 Stash？" : "删除本地分支？"),
@@ -490,34 +490,34 @@ private struct GitRemoteBranchGroup: Identifiable {
                 Text(branch)
               }
             }
-            .disabled(isBusy || rebaseInProgress || cherryPickInProgress || branch == snapshot.branch)
+            .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress || branch == snapshot.branch)
           }
           Divider()
           Button("新建分支…", systemImage: "plus") { showCreateBranch = true }
-            .disabled(isBusy)
+            .disabled(model.isBusy)
         } label: {
           Label(snapshot.branch, systemImage: "arrow.triangle.branch")
             .font(.callout.weight(.medium))
             .padding(.horizontal, 10).padding(.vertical, 7)
             .background(Color.secondary.opacity(0.09), in: Capsule())
         }
-        .disabled(isBusy)
+        .disabled(model.isBusy)
       }
       WorkspaceIconButton(symbol: "arrow.down.to.line", title: "Fetch 远程更新") {
         run("Fetch") { try await GitManager.fetch(directory: directory, executable: gitExecutable) }
       }
-      .disabled(isBusy)
+      .disabled(model.isBusy)
       WorkspaceIconButton(symbol: "arrow.down.circle", title: "Pull 拉取更新") {
         run("Pull") { try await GitManager.pull(directory: directory, executable: gitExecutable) }
       }
-      .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+      .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
       WorkspaceIconButton(symbol: "arrow.up.to.line", title: "Push 推送提交") {
         run("Push") { try await GitManager.push(directory: directory, executable: gitExecutable) }
       }
-      .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
-      if isBusy { ProgressView().controlSize(.small) }
+      .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+      if model.isBusy { ProgressView().controlSize(.small) }
       WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新 Git 状态") { refresh(forceFull: true) }
-        .disabled(isBusy)
+        .disabled(model.isBusy)
       Menu {
         Button("Fetch", systemImage: "arrow.down.to.line") {
           run("Fetch") { try await GitManager.fetch(directory: directory, executable: gitExecutable) }
@@ -538,7 +538,7 @@ private struct GitRemoteBranchGroup: Identifiable {
               }
             }
           }
-          .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+          .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
         }
         Divider()
         Button("保存 Stash…", systemImage: "archivebox") {
@@ -584,7 +584,7 @@ private struct GitRemoteBranchGroup: Identifiable {
           .contentShape(Rectangle())
       }
       .menuStyle(.borderlessButton)
-      .disabled(isBusy)
+      .disabled(model.isBusy)
     }
     .padding(.horizontal, WorkspaceDesign.page)
     .padding(.vertical, WorkspaceDesign.row)
@@ -606,7 +606,7 @@ private struct GitRemoteBranchGroup: Identifiable {
         WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新 Git 状态") {
           refresh()
         }
-        .disabled(isBusy)
+        .disabled(model.isBusy)
       }
       .padding(.horizontal, WorkspaceDesign.page)
       .padding(.vertical, 10)
@@ -748,13 +748,13 @@ private struct GitRemoteBranchGroup: Identifiable {
                     try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
                   }
                 }
-                .disabled(isBusy || branch == value.branch || rebaseInProgress || cherryPickInProgress)
+                .disabled(model.isBusy || branch == value.branch || rebaseInProgress || cherryPickInProgress)
                 Button("合并到当前分支", systemImage: "arrow.triangle.merge") {
                   run("合并分支 \(branch)") {
                     try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
                   }
                 }
-                .disabled(isBusy || branch == value.branch || rebaseInProgress || cherryPickInProgress)
+                .disabled(model.isBusy || branch == value.branch || rebaseInProgress || cherryPickInProgress)
                 Divider()
                 Button("复制分支名称", systemImage: "doc.on.doc") { copyToPasteboard(branch) }
                 if branch != value.branch {
@@ -762,7 +762,7 @@ private struct GitRemoteBranchGroup: Identifiable {
                   Button("删除本地分支…", systemImage: "trash", role: .destructive) {
                     pendingDeleteBranch = branch
                   }
-                  .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+                  .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
                 }
               }
             }
@@ -792,13 +792,13 @@ private struct GitRemoteBranchGroup: Identifiable {
                       )
                     }
                   }
-                  .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+                  .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
                   Button("合并到当前分支", systemImage: "arrow.triangle.merge") {
                     run("合并分支 \(branch)") {
                       try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
                     }
                   }
-                  .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+                  .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
                   Divider()
                   Button("复制远程分支名称", systemImage: "doc.on.doc") { copyToPasteboard(branch) }
                 }
@@ -821,7 +821,7 @@ private struct GitRemoteBranchGroup: Identifiable {
                       try await GitManager.checkoutTag(directory: directory, executable: gitExecutable, tag: tag)
                     }
                   }
-                  .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+                  .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
                   Button("复制标签名称", systemImage: "doc.on.doc") { copyToPasteboard(tag) }
                 }
               }
@@ -962,7 +962,7 @@ private struct GitRemoteBranchGroup: Identifiable {
           try await GitManager.cherryPick(directory: directory, executable: gitExecutable, commit: commit.hash)
         }
       }
-      .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+      .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
       Divider()
       Button("复制 Commit SHA", systemImage: "doc.on.doc") { copyToPasteboard(commit.hash) }
       Button("复制提交说明", systemImage: "text.quote") { copyToPasteboard(commit.message) }
@@ -970,7 +970,7 @@ private struct GitRemoteBranchGroup: Identifiable {
         Button("复制父提交 SHA", systemImage: "doc.on.doc") { copyToPasteboard(parent) }
       }
     }
-    .disabled(isBusy)
+    .disabled(model.isBusy)
   }
 
   private func commitGraph(_ row: GitCommitGraphRow) -> some View {
@@ -1052,7 +1052,7 @@ private struct GitRemoteBranchGroup: Identifiable {
             Label("Cherry-pick", systemImage: "arrow.turn.down.right")
           }
           .buttonStyle(.bordered)
-          .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+          .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
         }
       }
       .padding(.horizontal, WorkspaceDesign.page)
@@ -1210,7 +1210,7 @@ private struct GitRemoteBranchGroup: Identifiable {
         rebuildCommitGraphCache()
         historyCanLoadMore = false
         isLoadingCommitDiff = false
-        errorMessage = error.localizedDescription
+        model.errorMessage = error.localizedDescription
       }
     }
   }
@@ -1243,7 +1243,7 @@ private struct GitRemoteBranchGroup: Identifiable {
       } catch {
         guard historyRequestID == requestID else { return }
         isLoadingMoreHistory = false
-        errorMessage = error.localizedDescription
+        model.errorMessage = error.localizedDescription
       }
     }
   }
@@ -1372,7 +1372,7 @@ private struct GitRemoteBranchGroup: Identifiable {
         .font(.caption)
         .buttonStyle(.plain)
         .foregroundStyle(Color.accentColor)
-        .disabled(changes.isEmpty || isBusy)
+        .disabled(changes.isEmpty || model.isBusy)
       }
       if changes.isEmpty {
         Text("无文件").font(.caption).foregroundStyle(.tertiary).padding(.vertical, 5)
@@ -1420,7 +1420,7 @@ private struct GitRemoteBranchGroup: Identifiable {
                 Button("丢弃更改…", systemImage: "trash", role: .destructive) {
                   pendingDiscardChange = change
                 }
-                .disabled(isBusy || change.isConflict)
+                .disabled(model.isBusy || change.isConflict)
               }
               Divider()
               Button("复制相对路径", systemImage: "doc.on.doc") { copyToPasteboard(change.path) }
@@ -1441,7 +1441,7 @@ private struct GitRemoteBranchGroup: Identifiable {
               }
               .buttonStyle(.plain)
               .help("解决冲突")
-              .disabled(isBusy)
+              .disabled(model.isBusy)
             }
             Button {
               run(staged ? "取消暂存文件" : "暂存文件") {
@@ -1459,7 +1459,7 @@ private struct GitRemoteBranchGroup: Identifiable {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isBusy)
+            .disabled(model.isBusy)
             .help(staged ? "取消暂存" : "暂存")
           }
         }
@@ -1504,7 +1504,7 @@ private struct GitRemoteBranchGroup: Identifiable {
                            systemImage: selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
                       stageDiffRows(rowsInHunk(startingAt: row.id))
                     }
-                    .disabled(isBusy)
+                    .disabled(model.isBusy)
                   } else if row.kind != .header {
                     Button(selectedDiffIsStaged ? "取消暂存此行" : "暂存此行",
                            systemImage: selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
@@ -1513,14 +1513,14 @@ private struct GitRemoteBranchGroup: Identifiable {
                         : [row]
                       stageDiffRows(rows)
                     }
-                    .disabled(isBusy)
+                    .disabled(model.isBusy)
                   }
                   if !selectedDiffRowIDs.isEmpty {
                     Button(selectedDiffIsStaged ? "取消暂存所选行" : "暂存所选行",
                            systemImage: "checkmark.circle") {
                       stageDiffRows(diffRows.filter { selectedDiffRowIDs.contains($0.id) })
                     }
-                    .disabled(isBusy)
+                    .disabled(model.isBusy)
                   }
                 }
             }
@@ -1565,7 +1565,7 @@ private struct GitRemoteBranchGroup: Identifiable {
       HStack(spacing: 8) {
         TextField("输入 Commit Message…", text: $model.commitMessage)
           .textFieldStyle(.roundedBorder)
-          .disabled(isBusy || rebaseInProgress || cherryPickInProgress || value.staged.isEmpty)
+          .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress || value.staged.isEmpty)
         Button {
           run("Commit") {
             try await GitManager.commit(directory: directory, executable: gitExecutable, message: commitMessage)
@@ -1575,7 +1575,7 @@ private struct GitRemoteBranchGroup: Identifiable {
           Label("Commit", systemImage: "checkmark.circle")
         }
         .workspacePrimaryAction()
-        .disabled(isBusy || rebaseInProgress || cherryPickInProgress || value.staged.isEmpty ||
+        .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress || value.staged.isEmpty ||
                   commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
       HStack(spacing: 8) {
@@ -1676,7 +1676,7 @@ private struct GitRemoteBranchGroup: Identifiable {
           }
         }
         .workspacePrimaryAction()
-        .disabled(!hasTextConflict || isBusy)
+        .disabled(!hasTextConflict || model.isBusy)
       }
     }
     .padding(18)
@@ -1730,7 +1730,7 @@ private struct GitRemoteBranchGroup: Identifiable {
         }
       }
       .workspacePrimaryAction()
-      .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+      .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
       Divider()
       if stashes.isEmpty {
         ContentUnavailableView("没有 Stash", systemImage: "archivebox",
@@ -1749,19 +1749,19 @@ private struct GitRemoteBranchGroup: Identifiable {
                 try await GitManager.stashApply(directory: directory, executable: gitExecutable,
                                                 reference: stash.reference)
               }
-            }.disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+            }.disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
             Button("Pop") {
               run("恢复并删除 Stash") {
                 try await GitManager.stashApply(directory: directory, executable: gitExecutable,
                                                 reference: stash.reference, pop: true)
                 loadStashes()
               }
-            }.disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+            }.disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
             Button(role: .destructive) {
               pendingDropStashReference = stash.reference
             } label: { Image(systemName: "trash") }
               .buttonStyle(.plain)
-              .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+              .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
           }
           .padding(.vertical, 4)
           .contextMenu {
@@ -1770,7 +1770,7 @@ private struct GitRemoteBranchGroup: Identifiable {
                 try await GitManager.stashApply(directory: directory, executable: gitExecutable, reference: stash.reference)
               }
             }
-            .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+            .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
             Button("应用并删除（Pop）", systemImage: "tray.and.arrow.down") {
               run("恢复并删除 Stash") {
                 try await GitManager.stashApply(directory: directory, executable: gitExecutable,
@@ -1778,14 +1778,14 @@ private struct GitRemoteBranchGroup: Identifiable {
                 loadStashes()
               }
             }
-            .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+            .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
             Divider()
             Button("复制 Stash SHA", systemImage: "doc.on.doc") { copyToPasteboard(stash.hash) }
             Button("复制 Stash 引用", systemImage: "doc.on.doc") { copyToPasteboard(stash.reference) }
             Button("删除 Stash…", systemImage: "trash", role: .destructive) {
               pendingDropStashReference = stash.reference
             }
-            .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+            .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
           }
         }
       }
@@ -1838,7 +1838,7 @@ private struct GitRemoteBranchGroup: Identifiable {
             showRebasePanel = false
           }
           .workspacePrimaryAction()
-          .disabled(rebaseTarget.isEmpty || isBusy)
+          .disabled(rebaseTarget.isEmpty || model.isBusy)
         }
       }
     }
@@ -1859,7 +1859,7 @@ private struct GitRemoteBranchGroup: Identifiable {
           ?? ""
         showConflictResolver = true
       } catch {
-        errorMessage = error.localizedDescription
+        model.errorMessage = error.localizedDescription
       }
     }
   }
@@ -1869,7 +1869,7 @@ private struct GitRemoteBranchGroup: Identifiable {
       do {
         stashes = try await GitManager.stashes(directory: directory, executable: gitExecutable)
       } catch {
-        errorMessage = error.localizedDescription
+        model.errorMessage = error.localizedDescription
       }
     }
   }
@@ -1899,7 +1899,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   }
 
   private func stageDiffRows(_ rows: [GitDiffRow]) {
-    guard let selectedPath, !rows.isEmpty, !isBusy else { return }
+    guard let selectedPath, !rows.isEmpty, !model.isBusy else { return }
     let path = selectedPath
     let staged = selectedDiffIsStaged
     selectedDiffRowIDs.removeAll()
@@ -1958,7 +1958,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   }
 
   private func refresh(forceFull: Bool = false) {
-    guard !isBusy, !model.isClosed else { return }
+    guard !model.isBusy, !model.isClosed else { return }
     model.refreshRequestID += 1
     let requestID = model.refreshRequestID
     let selectionRevision = model.selectionRevision
@@ -1967,8 +1967,8 @@ private struct GitRemoteBranchGroup: Identifiable {
     let existingSnapshot = snapshot
     let shouldLoadMetadata = forceFull || existingSnapshot == nil || model.metadataInvalidated
 
-    isBusy = true
-    busyTitle = shouldLoadMetadata ? "正在读取仓库信息…" : "正在刷新文件状态…"
+    model.isBusy = true
+    model.busyTitle = shouldLoadMetadata ? "正在读取仓库信息…" : "正在刷新文件状态…"
     Task {
       do {
         let fresh: GitRepositorySnapshot
@@ -1992,8 +1992,8 @@ private struct GitRemoteBranchGroup: Identifiable {
         rebaseInProgress = operation.rebase
         cherryPickInProgress = operation.cherryPick
         if !showingWorkingCopy { loadHistory(ref: historySelectedRef) }
-        isBusy = false
-        busyTitle = ""
+        model.isBusy = false
+        model.busyTitle = ""
 
         // A refresh may update repository data, but it must never replace a newer
         // user selection made while the background Git commands were running.
@@ -2014,32 +2014,32 @@ private struct GitRemoteBranchGroup: Identifiable {
         }
       } catch {
         guard !model.isClosed, model.refreshRequestID == requestID else { return }
-        isBusy = false
-        busyTitle = ""
-        errorMessage = error.localizedDescription
+        model.isBusy = false
+        model.busyTitle = ""
+        model.errorMessage = error.localizedDescription
       }
     }
   }
 
   private func run(_ title: String, action: @escaping () async throws -> Void) {
-    guard !isBusy else { return }
+    guard !model.isBusy else { return }
     let invalidatesMetadata = [
       "Fetch", "Pull", "Push", "Commit", "切换分支", "创建分支", "删除分支",
       "合并分支", "Rebase", "Cherry-pick"
     ].contains { title.localizedCaseInsensitiveContains($0) }
-    isBusy = true
-    busyTitle = title
+    model.isBusy = true
+    model.busyTitle = title
     Task {
       do {
         try await action()
-        isBusy = false
-        busyTitle = ""
+        model.isBusy = false
+        model.busyTitle = ""
         if invalidatesMetadata { model.invalidateMetadata() }
         refresh(forceFull: invalidatesMetadata)
       } catch {
-        isBusy = false
-        busyTitle = ""
-        errorMessage = error.localizedDescription
+        model.isBusy = false
+        model.busyTitle = ""
+        model.errorMessage = error.localizedDescription
         if invalidatesMetadata { model.invalidateMetadata() }
         refresh(forceFull: invalidatesMetadata)
       }
