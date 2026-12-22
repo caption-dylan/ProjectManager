@@ -847,10 +847,12 @@ private struct GitRemoteBranchGroup: Identifiable {
     if node.children.isEmpty {
       return AnyView(
         HStack(spacing: 0) {
-          treeDepthGuide(depth)
+          treeDepthGuide(depth, isLast: true)
           leaf(node.fullPath)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        .contentShape(Rectangle())
       )
     }
 
@@ -858,7 +860,7 @@ private struct GitRemoteBranchGroup: Identifiable {
     return AnyView(
       VStack(alignment: .leading, spacing: 1) {
         HStack(spacing: 0) {
-          treeDepthGuide(depth)
+          treeDepthGuide(depth, isLast: false)
           Button {
             if expanded {
               model.expandedReferenceFolders.remove(node.fullPath)
@@ -899,21 +901,27 @@ private struct GitRemoteBranchGroup: Identifiable {
     )
   }
 
-  private func treeDepthGuide(_ depth: Int) -> some View {
+  private func treeDepthGuide(_ depth: Int, isLast: Bool) -> some View {
     HStack(spacing: 0) {
-      ForEach(0..<max(0, depth), id: \.self) { _ in
-        HStack(spacing: 0) {
+      ForEach(0..<max(0, depth), id: \.self) { level in
+        ZStack(alignment: .leading) {
+          // Vertical ancestor rail.
           Rectangle()
-            .fill(Color.secondary.opacity(0.22))
-            .frame(width: 1)
-            .padding(.leading, 8)
-          Spacer(minLength: 0)
+            .fill(Color.secondary.opacity(0.24))
+            .frame(width: 1, height: 28)
+            .offset(x: 8)
+          // Horizontal branch connector at the current depth.
+          if level == depth - 1 {
+            Rectangle()
+              .fill(Color.secondary.opacity(0.30))
+              .frame(width: 9, height: 1)
+              .offset(x: 8, y: 0)
+          }
         }
-        .frame(width: 18, alignment: .leading)
+        .frame(width: 18, height: 28, alignment: .leading)
       }
     }
-    .frame(width: CGFloat(depth) * 18, alignment: .leading)
-    .frame(maxHeight: .infinity)
+    .frame(width: CGFloat(max(0, depth)) * 18, height: 28, alignment: .leading)
     .accessibilityHidden(true)
   }
 
@@ -1106,6 +1114,7 @@ private struct GitRemoteBranchGroup: Identifiable {
       .padding(.horizontal, 7)
       .padding(.vertical, 6)
       .foregroundStyle(selected ? Color.accentColor : Color.primary)
+      .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
       .background(selected ? Color.accentColor.opacity(0.12) : .clear,
                   in: RoundedRectangle(cornerRadius: 6))
       .contentShape(Rectangle())
