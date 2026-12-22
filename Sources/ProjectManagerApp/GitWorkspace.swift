@@ -79,6 +79,9 @@ private struct GitRemoteBranchGroup: Identifiable {
     selectedDiffRowIDs.removeAll()
     diff = ""
     diffRowsCache.removeAll()
+    isLoadingDiff = false
+    isLoadingCommitDiff = false
+    isLoadingSelectedCommitFileDiff = false
     historyCommits.removeAll()
     filteredCommitGraphRows.removeAll()
     selectedCommitFiles.removeAll()
