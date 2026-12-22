@@ -2379,41 +2379,133 @@ private struct GitReferenceTreeNode: Identifiable {
     .background(.bar)
   }
 
+  /// SourceTree-style unified diff: changed lines are rendered as deletion
+  /// followed by addition, with old/new line-number gutters instead of two panes.
   private func diffLine(_ row: GitDiffRow) -> some View {
     if row.kind == .header {
       return AnyView(
-        Text(row.leftText)
-          .font(.system(.caption2, design: .monospaced).weight(.semibold))
-          .foregroundStyle(.secondary)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.vertical, 4)
-          .background(Color.secondary.opacity(0.08))
+        HStack(spacing: 8) {
+          Image(systemName: row.leftText.hasPrefix("@@") ? "arrow.left.arrow.right" : "doc.text")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.secondary)
+          Text(row.leftText)
+            .font(.system(.caption2, design: .monospaced).weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(Color.secondary.opacity(0.09))
       )
     }
-    let leftBackground: Color = row.kind == .deletion || row.kind == .change ? Color.red.opacity(0.12) : .clear
-    let rightBackground: Color = row.kind == .addition || row.kind == .change ? Color.green.opacity(0.12) : .clear
-    return AnyView(
-      HStack(spacing: 1) {
-        diffCell(number: row.oldLine, text: row.leftText, background: leftBackground)
-        diffCell(number: row.newLine, text: row.rightText, background: rightBackground)
-      }
-    )
+
+    switch row.kind {
+    case .change:
+      return AnyView(
+        VStack(spacing: 0) {
+          unifiedDiffLine(
+            oldLine: row.oldLine,
+            newLine: nil,
+            marker: "−",
+            text: row.leftText,
+            kind: .deletion
+          )
+          unifiedDiffLine(
+            oldLine: nil,
+            newLine: row.newLine,
+            marker: "+",
+            text: row.rightText,
+            kind: .addition
+          )
+        }
+      )
+    case .deletion:
+      return AnyView(
+        unifiedDiffLine(
+          oldLine: row.oldLine,
+          newLine: nil,
+          marker: "−",
+          text: row.leftText,
+          kind: .deletion
+        )
+      )
+    case .addition:
+      return AnyView(
+        unifiedDiffLine(
+          oldLine: nil,
+          newLine: row.newLine,
+          marker: "+",
+          text: row.rightText,
+          kind: .addition
+        )
+      )
+    case .context:
+      return AnyView(
+        unifiedDiffLine(
+          oldLine: row.oldLine,
+          newLine: row.newLine,
+          marker: " ",
+          text: row.leftText,
+          kind: .context
+        )
+      )
+    case .header:
+      // Handled above.
+      return AnyView(EmptyView())
+    }
   }
 
-  private func diffCell(number: Int?, text: String, background: Color) -> some View {
-    HStack(alignment: .top, spacing: 7) {
-      Text(number.map(String.init) ?? "")
+  private func unifiedDiffLine(
+    oldLine: Int?,
+    newLine: Int?,
+    marker: String,
+    text: String,
+    kind: GitDiffRow.Kind
+  ) -> some View {
+    let background: Color
+    let markerColor: Color
+    switch kind {
+    case .deletion:
+      background = Color.red.opacity(0.19)
+      markerColor = .red
+    case .addition:
+      background = Color.green.opacity(0.19)
+      markerColor = .green
+    default:
+      background = .clear
+      markerColor = .secondary
+    }
+
+    return HStack(spacing: 0) {
+      Text(oldLine.map(String.init) ?? "")
         .foregroundStyle(.tertiary)
         .frame(width: 38, alignment: .trailing)
+        .padding(.trailing, 7)
+      Text(newLine.map(String.init) ?? "")
+        .foregroundStyle(.tertiary)
+        .frame(width: 38, alignment: .trailing)
+        .padding(.trailing, 7)
+      Text(marker)
+        .foregroundStyle(markerColor)
+        .fontWeight(.bold)
+        .frame(width: 16, alignment: .center)
       Text(text.isEmpty ? " " : text)
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .textSelection(.enabled)
     }
     .font(.system(.caption, design: .monospaced))
     .padding(.horizontal, 5)
     .padding(.vertical, 2)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(background)
+    .overlay(alignment: .leading) {
+      if kind == .deletion || kind == .addition {
+        Rectangle()
+          .fill(markerColor.opacity(0.75))
+          .frame(width: 2)
+      }
+    }
   }
 
   private var conflictResolverSheet: some View {
