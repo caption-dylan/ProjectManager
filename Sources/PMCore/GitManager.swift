@@ -122,7 +122,7 @@ public enum GitManager {
     directory: URL, executable: String, includeHistory: Bool = true
   ) async throws -> GitRepositorySnapshot {
     try await Task.detached(priority: .utility) {
-      let statusOutput = try run(directory, executable, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).output
+      let statusOutput = try run(directory, executable, ["-c", "core.untrackedCache=true", "status", "--porcelain=v1", "-z", "--untracked-files=all"]).output
       let branchResult = try run(directory, executable, ["rev-parse", "--abbrev-ref", "HEAD"])
       let branch = branchResult.output.isEmpty ? "HEAD" : branchResult.output
       let upstreamResult = try run(directory, executable, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], allowFailure: true)
