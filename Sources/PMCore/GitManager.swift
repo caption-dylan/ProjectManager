@@ -38,8 +38,11 @@ public struct GitCommit: Identifiable, Hashable, Sendable {
 public struct GitCommitGraphRow: Identifiable, Hashable, Sendable {
   public let commit: GitCommit
   public let lane: Int
+  public let laneColor: Int
   public let lanesBefore: Int
+  public let laneColorsBefore: [Int]
   public let parentLanes: [Int]
+  public let parentLaneColors: [Int]
   public let laneCount: Int
   public var id: String { commit.hash }
 }
@@ -195,25 +198,54 @@ public enum GitManager {
 
   public static func commitGraphRows(_ commits: [GitCommit]) -> [GitCommitGraphRow] {
     var lanes: [String] = []
+    var laneColors: [Int] = []
+    var nextLaneColor = 0
     var rows: [GitCommitGraphRow] = []
+    rows.reserveCapacity(commits.count)
+
     for commit in commits {
-      let lane = lanes.firstIndex(of: commit.hash) ?? lanes.count
-      if lane == lanes.count { lanes.append(commit.hash) }
+      let lane: Int
+      if let existing = lanes.firstIndex(of: commit.hash) {
+        lane = existing
+      } else {
+        lane = lanes.count
+        lanes.append(commit.hash)
+        laneColors.append(nextLaneColor)
+        nextLaneColor += 1
+      }
+
+      let laneColor = laneColors[lane]
       let lanesBefore = lanes.count
+      let laneColorsBefore = laneColors
       lanes.remove(at: lane)
+      laneColors.remove(at: lane)
+
       var parentLanes: [Int] = []
+      var parentLaneColors: [Int] = []
       for (parentIndex, parent) in commit.parents.enumerated() {
         if let existing = lanes.firstIndex(of: parent) {
           parentLanes.append(existing)
+          parentLaneColors.append(laneColors[existing])
         } else {
           let insertion = min(lane + parentIndex, lanes.count)
+          let inheritedColor = parentIndex == 0 ? laneColor : nextLaneColor
+          if parentIndex > 0 { nextLaneColor += 1 }
           lanes.insert(parent, at: insertion)
+          laneColors.insert(inheritedColor, at: insertion)
           parentLanes.append(insertion)
+          parentLaneColors.append(inheritedColor)
         }
       }
+
       rows.append(GitCommitGraphRow(
-        commit: commit, lane: lane, lanesBefore: lanesBefore,
-        parentLanes: parentLanes, laneCount: max(lanesBefore, lanes.count)
+        commit: commit,
+        lane: lane,
+        laneColor: laneColor,
+        lanesBefore: lanesBefore,
+        laneColorsBefore: laneColorsBefore,
+        parentLanes: parentLanes,
+        parentLaneColors: parentLaneColors,
+        laneCount: max(lanesBefore, lanes.count)
       ))
     }
     return rows
