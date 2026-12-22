@@ -70,6 +70,10 @@ private struct GitRemoteBranchGroup: Identifiable {
     isClosed = true
     refreshRequestID += 1
     diffRequestID += 1
+    historyRequestID += 1
+    graphRequestID += 1
+    isBusy = false
+    busyTitle = ""
     snapshot = nil
     selectedPath = nil
     selectedDiffRowIDs.removeAll()
