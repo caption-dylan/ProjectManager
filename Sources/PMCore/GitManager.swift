@@ -131,7 +131,7 @@ public enum GitManager {
         .split(separator: "\n").map(String.init)
       let remoteBranches = try run(directory, executable, ["for-each-ref", "--format=%(refname:short)", "refs/remotes"]).output
         .split(separator: "\n").map(String.init).filter { !$0.hasSuffix("/HEAD") }
-      let log = try run(directory, executable, ["log", "--all", "--topo-order", "-n", "500", "--date=short", "--decorate=short", "--pretty=format:%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%ad%x1f%D"], allowFailure: true)
+      let log = try run(directory, executable, ["log", "--all", "--topo-order", "-n", "50", "--date=iso-strict", "--decorate=short", "--pretty=format:%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D"], allowFailure: true)
       let commits = parseCommitLog(log.output)
       let tags = try run(directory, executable, ["for-each-ref", "--format=%(refname:short)", "refs/tags"]).output
         .split(separator: "\n").map(String.init)
@@ -183,23 +183,27 @@ public enum GitManager {
     return rows
   }
 
-  public static func commitHistory(
-    directory: URL, executable: String, ref: String?, includeRemoteBranches: Bool = true
+  public static func commitHistoryPage(
+    directory: URL, executable: String, ref: String?, offset: Int,
+    limit: Int = 100, includeRemoteBranches: Bool = true
   ) async throws -> [GitCommit] {
-    try await Task.detached(priority: .utility) {
-      var target: String?
+    guard offset >= 0, (1...300).contains(limit) else {
+      throw PMError("Git 历史分页参数无效")
+    }
+    return try await Task.detached(priority: .utility) {
       if let ref {
         guard !ref.isEmpty, !ref.hasPrefix("-"),
               !ref.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
           throw PMError("Git 历史引用无效")
         }
-        target = try run(directory, executable,
-                         ["rev-parse", "--verify", "--end-of-options", "\(ref)^{commit}"]).output
+        _ = try run(directory, executable,
+                    ["rev-parse", "--verify", "--end-of-options", "\(ref)^{commit}"])
       }
-      var arguments = ["log", "--topo-order", "-n", "500", "--date=short", "--decorate=short",
-                       "--pretty=format:%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%ad%x1f%D"]
-      if let target {
-        arguments.append(target)
+      var arguments = ["log", "--topo-order", "--skip=\(offset)", "-n", "\(limit)",
+                       "--date=iso-strict", "--decorate=short",
+                       "--pretty=format:%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D"]
+      if let ref {
+        arguments.append(ref)
       } else if includeRemoteBranches {
         arguments.insert("--all", at: 1)
       } else {

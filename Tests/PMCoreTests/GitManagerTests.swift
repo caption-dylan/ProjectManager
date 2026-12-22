@@ -161,6 +161,62 @@ final class GitManagerTests: XCTestCase {
     XCTAssertEqual(files[3].statusLabel, "删除")
   }
 
+  func testCommitHistoryPagesLoadBeyondFirstBatchAndKeepFullTimestamp() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ProjectManager-GitHistory-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    func git(_ arguments: [String]) throws -> String {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+      process.arguments = ["-C", root.path] + arguments
+      process.environment = ProcessInfo.processInfo.environment.merging([
+        "GIT_AUTHOR_NAME": "ProjectManager Test",
+        "GIT_AUTHOR_EMAIL": "pm-test@example.invalid",
+        "GIT_COMMITTER_NAME": "ProjectManager Test",
+        "GIT_COMMITTER_EMAIL": "pm-test@example.invalid"
+      ]) { _, new in new }
+      let output = Pipe()
+      process.standardOutput = output
+      process.standardError = output
+      try process.run()
+      let data = output.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      XCTAssertEqual(process.terminationStatus, 0, String(decoding: data, as: UTF8.self))
+      return String(decoding: data, as: UTF8.self)
+    }
+
+    _ = try git(["init", "-q"])
+    _ = try git(["config", "user.name", "ProjectManager Test"])
+    _ = try git(["config", "user.email", "pm-test@example.invalid"])
+    for index in 1...3 {
+      try "revision \(index)\n".write(
+        to: root.appendingPathComponent("history.txt"), atomically: true, encoding: .utf8
+      )
+      _ = try git(["add", "history.txt"])
+      _ = try git(["commit", "-q", "-m", "revision \(index)"])
+    }
+
+    let first = try await GitManager.commitHistoryPage(
+      directory: root, executable: "/usr/bin/git", ref: nil,
+      offset: 0, limit: 2, includeRemoteBranches: false
+    )
+    let second = try await GitManager.commitHistoryPage(
+      directory: root, executable: "/usr/bin/git", ref: nil,
+      offset: 2, limit: 2, includeRemoteBranches: false
+    )
+
+    XCTAssertEqual(first.count, 2)
+    XCTAssertEqual(second.count, 1)
+    XCTAssertNotEqual(first.last?.hash, second.first?.hash)
+    XCTAssertTrue(first[0].date.contains("T"), first[0].date)
+    XCTAssertTrue(first[0].date.contains("+") || first[0].date.hasSuffix("Z"), first[0].date)
+    let combined = GitManager.commitGraphRows(first + second)
+    XCTAssertEqual(combined.count, 3)
+    XCTAssertEqual(combined[0].parentLanes.first, combined[1].lane)
+  }
+
   func testParsesCommitHistoryDecorationsAndParents() {
     let output = [
       "merge\u{1f}left right\u{1f}merge\u{1f}Merge feature\u{1f}Dylan\u{1f}2026-12-22\u{1f}HEAD -> main, origin/main",

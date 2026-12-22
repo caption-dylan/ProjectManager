@@ -23,7 +23,14 @@ import SwiftUI
   @State private var showHistory = false
   @State private var selectedCommitHash: String?
   @State private var historyCommits: [GitCommit] = []
+  @State private var historyHasLoaded = false
+  @State private var historyOffset = 0
+  @State private var historyCanLoadMore = true
+  @State private var isLoadingMoreHistory = false
+  @State private var historyRequestID = 0
   @State private var historySelectedRef: String?
+  @State private var collapsedReferenceSections: Set<String> = ["远程分支"]
+  @State private var copiedSHAKey: String?
   @State private var selectedCommitFiles: [GitCommitFile] = []
   @State private var selectedCommitFilePath: String?
   @State private var selectedCommitFileDiff = ""
@@ -45,11 +52,11 @@ import SwiftUI
   @State private var cherryPickInProgress = false
   private var diffRows: [GitDiffRow] { GitManager.diffRows(diff) }
   private var selectedCommit: GitCommit? {
-    (historyCommits.isEmpty && historySelectedRef == nil ? snapshot?.commits : historyCommits)?
+    (!historyHasLoaded && historySelectedRef == nil ? snapshot?.commits : historyCommits)?
       .first { $0.hash == selectedCommitHash }
   }
   private var commitGraphRows: [GitCommitGraphRow] {
-    GitManager.commitGraphRows(historyCommits.isEmpty && historySelectedRef == nil ? (snapshot?.commits ?? []) : historyCommits)
+    GitManager.commitGraphRows(!historyHasLoaded && historySelectedRef == nil ? (snapshot?.commits ?? []) : historyCommits)
   }
   private var filteredCommitGraphRows: [GitCommitGraphRow] {
     let query = historySearchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -322,68 +329,76 @@ import SwiftUI
   }
 
   private func commitHistoryWorkspace(_ value: GitRepositorySnapshot) -> some View {
-    HStack(spacing: 0) {
-      referenceSidebar(value)
-        .frame(width: 218)
-      Rectangle().fill(.quaternary).frame(width: 1)
-      VStack(spacing: 0) {
-        HStack {
-          Label("提交记录", systemImage: "point.3.connected.trianglepath.dotted")
-            .font(.headline)
-          Spacer()
-          Text("\(filteredCommitGraphRows.count) / \(value.commits.count)")
-            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-          WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新提交记录") { refresh() }
-            .disabled(isBusy)
+    VStack(spacing: 0) {
+      HStack(spacing: 10) {
+        Image(systemName: "magnifyingglass")
+          .font(.system(size: 15, weight: .medium))
+          .foregroundStyle(.secondary)
+        TextField("搜索提交说明、作者或 SHA", text: $historySearchText)
+          .textFieldStyle(.plain)
+          .font(.body)
+        if !historySearchText.isEmpty {
+          Button { historySearchText = "" } label: {
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+          }.buttonStyle(.plain)
         }
-        .padding(.horizontal, WorkspaceDesign.page)
-        .padding(.vertical, WorkspaceDesign.row)
-        HStack(spacing: 8) {
-          Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-          TextField("搜索提交说明、作者或 SHA", text: $historySearchText)
-            .textFieldStyle(.plain)
-          if !historySearchText.isEmpty {
-            Button { historySearchText = "" } label: {
-              Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
-            }.buttonStyle(.plain)
+        Divider().frame(height: 22)
+        Toggle("远程分支", isOn: $historyShowRemoteBranches)
+          .toggleStyle(.checkbox).font(.caption)
+          .onChange(of: historyShowRemoteBranches) { _ in
+            if showHistory { loadHistory(ref: historySelectedRef) }
           }
-          Divider().frame(height: 18)
-          Toggle("远程分支", isOn: $historyShowRemoteBranches)
-            .toggleStyle(.checkbox).font(.caption)
-            .onChange(of: historyShowRemoteBranches) { _ in
-              if showHistory { loadHistory(ref: historySelectedRef) }
-            }
-        }
-        .padding(.horizontal, WorkspaceDesign.page)
-        .padding(.vertical, 7)
-        Divider()
-        HStack(spacing: 0) {
-          Text("图形").frame(width: 92, alignment: .leading)
-          Text("提交说明").frame(maxWidth: .infinity, alignment: .leading)
-          Text("Commit").frame(width: 78, alignment: .leading)
-          Text("作者").frame(width: 110, alignment: .leading)
-          Text("日期").frame(width: 86, alignment: .leading)
-        }
-        .font(.caption2.weight(.semibold))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        Divider()
-        ScrollView {
-          LazyVStack(spacing: 0) {
-            ForEach(filteredCommitGraphRows) { row in
-              commitGraphItem(row)
-              Divider().opacity(0.35)
-            }
+      }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 10)
+      .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
+      .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.35), lineWidth: 1))
+      .padding(.horizontal, WorkspaceDesign.page)
+      .padding(.vertical, 9)
+
+      HStack(spacing: 0) {
+        Text("图形").frame(width: 92, alignment: .leading)
+        Text("提交说明").frame(maxWidth: .infinity, alignment: .leading)
+        Text("Commit").frame(width: 78, alignment: .leading)
+        Text("作者").frame(width: 110, alignment: .leading)
+        Text("日期 / 时间").frame(width: 158, alignment: .leading)
+      }
+      .font(.caption2.weight(.semibold))
+      .foregroundStyle(.secondary)
+      .padding(.horizontal, 12).padding(.vertical, 6)
+      Divider()
+
+      ScrollView {
+        LazyVStack(spacing: 0) {
+          ForEach(Array(filteredCommitGraphRows.enumerated()), id: \.element.commit.hash) { index, row in
+            commitGraphItem(row)
+              .onAppear {
+                guard historySearchText.isEmpty,
+                      index >= max(0, filteredCommitGraphRows.count - 25) else { return }
+                loadMoreHistoryIfNeeded()
+              }
           }
-          .padding(.horizontal, 8)
+          if isLoadingMoreHistory {
+            HStack(spacing: 8) {
+              ProgressView().controlSize(.small)
+              Text("正在加载更早的提交…").font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity).padding(12)
+          } else if historyCanLoadMore && historySearchText.isEmpty {
+            Color.clear.frame(height: 1).onAppear { loadMoreHistoryIfNeeded() }
+          } else if historyHasLoaded && !historyCanLoadMore {
+            Text("已加载全部提交记录")
+              .font(.caption2).foregroundStyle(.tertiary)
+              .frame(maxWidth: .infinity).padding(10)
+          }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        Divider()
-        selectedCommitDetail
-          .frame(height: 260)
+        .padding(.horizontal, 8)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
+      Divider()
+      selectedCommitDetail.frame(height: 260)
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
   private func referenceSidebar(_ value: GitRepositorySnapshot) -> some View {
@@ -454,11 +469,23 @@ import SwiftUI
     _ title: String, symbol: String, @ViewBuilder content: () -> Content
   ) -> some View {
     VStack(alignment: .leading, spacing: 5) {
-      Label(title, systemImage: symbol)
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 7)
-      content()
+      Button {
+        if collapsedReferenceSections.contains(title) {
+          collapsedReferenceSections.remove(title)
+        } else {
+          collapsedReferenceSections.insert(title)
+        }
+      } label: {
+        HStack(spacing: 7) {
+          Image(systemName: collapsedReferenceSections.contains(title) ? "chevron.right" : "chevron.down")
+            .font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary).frame(width: 10)
+          Label(title, systemImage: symbol).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+          Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 7).padding(.vertical, 4).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      if !collapsedReferenceSections.contains(title) { content() }
     }
   }
 
@@ -494,7 +521,7 @@ import SwiftUI
     } label: {
       HStack(spacing: 8) {
         commitGraph(row)
-          .frame(width: 92, height: 34, alignment: .leading)
+          .frame(width: 92, height: 40, alignment: .leading)
         HStack(spacing: 6) {
           Text(commit.message)
             .font(.system(.callout, weight: selectedCommitHash == commit.hash ? .semibold : .regular))
@@ -524,12 +551,13 @@ import SwiftUI
         Text(commit.author)
           .font(.caption2).foregroundStyle(.secondary)
           .lineLimit(1).frame(width: 110, alignment: .leading)
-        Text(commit.date)
-          .font(.caption2).foregroundStyle(.secondary)
-          .frame(width: 86, alignment: .leading)
+        Text(commit.date.replacingOccurrences(of: "T", with: " "))
+          .font(.system(.caption2, design: .monospaced))
+          .foregroundStyle(.secondary).lineLimit(1)
+          .frame(width: 158, alignment: .leading)
       }
       .padding(.horizontal, 8)
-      .padding(.vertical, 4)
+      .frame(height: 40)
       .background(selectedCommitHash == commit.hash ? Color.accentColor.opacity(0.11) : .clear,
                   in: RoundedRectangle(cornerRadius: 6))
       .contentShape(Rectangle())
@@ -590,9 +618,31 @@ import SwiftUI
           Text(selectedCommit?.message ?? "选择一条提交记录")
             .font(.callout.weight(.semibold)).lineLimit(1)
           if let commit = selectedCommit {
-            Text("Commit \(commit.hash)  ·  父提交：\(commit.parents.map { String($0.prefix(8)) }.joined(separator: ", "))")
-              .font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-            Text("\(commit.author)  ·  \(commit.date)")
+            HStack(spacing: 5) {
+              Text("Commit").foregroundStyle(.secondary)
+              Text(commit.hash).font(.system(.caption2, design: .monospaced))
+                .textSelection(.enabled).lineLimit(1)
+              Button { copyCommitSHA(commit.hash, key: "commit") } label: {
+                Image(systemName: copiedSHAKey == "commit" ? "checkmark" : "doc.on.doc")
+                  .font(.caption2).foregroundStyle(copiedSHAKey == "commit" ? .green : .secondary)
+              }
+              .buttonStyle(.plain).help("复制 Commit SHA")
+            }
+            ForEach(Array(commit.parents.enumerated()), id: \.offset) { index, parent in
+              HStack(spacing: 5) {
+                Text(index == 0 ? "父提交" : "合并父提交 \(index + 1)")
+                  .foregroundStyle(.secondary)
+                Text(parent).font(.system(.caption2, design: .monospaced))
+                  .textSelection(.enabled).lineLimit(1)
+                Button { copyCommitSHA(parent, key: "parent-\(index)") } label: {
+                  Image(systemName: copiedSHAKey == "parent-\(index)" ? "checkmark" : "doc.on.doc")
+                    .font(.caption2)
+                    .foregroundStyle(copiedSHAKey == "parent-\(index)" ? .green : .secondary)
+                }
+                .buttonStyle(.plain).help("复制父提交 SHA")
+              }
+            }
+            Text("\(commit.author)  ·  \(commit.date.replacingOccurrences(of: "T", with: " "))")
               .font(.caption2).foregroundStyle(.secondary)
           }
         }
@@ -718,27 +768,82 @@ import SwiftUI
   }
 
   private func loadHistory(ref: String?) {
-    let refChanged = historySelectedRef != ref
+    historyRequestID += 1
+    let requestID = historyRequestID
     historySelectedRef = ref
+    historyCommits = []
+    historyHasLoaded = false
+    historyOffset = 0
+    historyCanLoadMore = true
+    isLoadingMoreHistory = false
+    selectedCommitHash = nil
     isLoadingCommitDiff = true
+    selectedCommitFiles = []
+    selectedCommitFilePath = nil
+    selectedCommitFileDiff = ""
     Task {
       do {
-        let commits = try await GitManager.commitHistory(
+        let commits = try await GitManager.commitHistoryPage(
           directory: directory, executable: gitExecutable, ref: ref,
-          includeRemoteBranches: historyShowRemoteBranches
+          offset: 0, limit: 100, includeRemoteBranches: historyShowRemoteBranches
         )
-        guard historySelectedRef == ref else { return }
+        guard historyRequestID == requestID, historySelectedRef == ref else { return }
         historyCommits = commits
-        let exists = commits.contains { $0.hash == selectedCommitHash }
-        if refChanged || !exists { selectedCommitHash = commits.first?.hash }
+        historyHasLoaded = true
+        historyOffset = commits.count
+        historyCanLoadMore = commits.count == 100
+        selectedCommitHash = commits.first?.hash
         isLoadingCommitDiff = false
         loadSelectedCommitDiff()
       } catch {
-        guard historySelectedRef == ref else { return }
+        guard historyRequestID == requestID, historySelectedRef == ref else { return }
+        historyHasLoaded = true
         historyCommits = []
+        historyCanLoadMore = false
         isLoadingCommitDiff = false
         errorMessage = error.localizedDescription
       }
+    }
+  }
+
+  private func loadMoreHistoryIfNeeded() {
+    guard historyHasLoaded, historyCanLoadMore, !isLoadingMoreHistory,
+          historySearchText.isEmpty else { return }
+    let requestID = historyRequestID
+    let ref = historySelectedRef
+    let offset = historyOffset
+    isLoadingMoreHistory = true
+    Task {
+      do {
+        let commits = try await GitManager.commitHistoryPage(
+          directory: directory, executable: gitExecutable, ref: ref,
+          offset: offset, limit: 100, includeRemoteBranches: historyShowRemoteBranches
+        )
+        guard historyRequestID == requestID, historySelectedRef == ref,
+              historyOffset == offset else { return }
+        if commits.isEmpty {
+          historyCanLoadMore = false
+        } else {
+          var known = Set(historyCommits.map(\.hash))
+          historyCommits.append(contentsOf: commits.filter { known.insert($0.hash).inserted })
+          historyOffset += commits.count
+          historyCanLoadMore = commits.count == 100
+        }
+        isLoadingMoreHistory = false
+      } catch {
+        guard historyRequestID == requestID else { return }
+        isLoadingMoreHistory = false
+        errorMessage = error.localizedDescription
+      }
+    }
+  }
+
+  private func copyCommitSHA(_ sha: String, key: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(sha, forType: .string)
+    copiedSHAKey = key
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+      if copiedSHAKey == key { copiedSHAKey = nil }
     }
   }
 
