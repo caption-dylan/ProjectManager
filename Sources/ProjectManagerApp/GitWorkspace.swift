@@ -13,6 +13,7 @@ import SwiftUI
   @State private var selectedPath: String?
   @State private var selectedDiffIsStaged = false
   @State private var diff = ""
+  @State private var isLoadingDiff = false
   @State private var commitMessage = ""
   @State private var isBusy = false
   @State private var busyTitle = ""
@@ -391,15 +392,10 @@ import SwiftUI
       }
       .padding(WorkspaceDesign.row)
       Divider()
-      if diffRows.isEmpty {
-        ContentUnavailableView(
-          selectedPath == nil ? "选择一个文件" : "没有可显示的行级差异",
-          systemImage: "doc.text.magnifyingglass",
-          description: Text(diff.isEmpty
-            ? "选择左侧文件，查看具体修改内容。二进制文件可能没有文本 Diff。"
-            : diff)
-        )
-      } else {
+      if isLoadingDiff {
+        ProgressView("正在读取文件差异…")
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if !diffRows.isEmpty {
         ScrollView([.vertical, .horizontal]) {
           VStack(spacing: 1) {
             ForEach(diffRows) { row in
@@ -409,6 +405,22 @@ import SwiftUI
           .textSelection(.enabled)
           .padding(WorkspaceDesign.row)
         }
+      } else if !diff.isEmpty {
+        ScrollView([.vertical, .horizontal]) {
+          Text(diff)
+            .font(.system(.caption, design: .monospaced))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(WorkspaceDesign.row)
+        }
+      } else {
+        ContentUnavailableView(
+          selectedPath == nil ? "选择一个文件" : "该文件没有可显示的文本差异",
+          systemImage: "doc.text.magnifyingglass",
+          description: Text(selectedPath == nil
+            ? "选择左侧文件，查看具体修改内容。"
+            : "可能是二进制文件、空文件，或当前暂存区没有差异。")
+        )
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -721,9 +733,15 @@ import SwiftUI
   }
 
   private func loadDiff() {
-    guard let selectedPath else { diff = ""; return }
+    guard let selectedPath else {
+      diff = ""
+      isLoadingDiff = false
+      return
+    }
     let path = selectedPath
     let staged = selectedDiffIsStaged
+    diff = ""
+    isLoadingDiff = true
     Task {
       do {
         let value = try await GitManager.diff(
@@ -732,9 +750,11 @@ import SwiftUI
         )
         guard self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
         diff = value
+        isLoadingDiff = false
       } catch {
         guard self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
         diff = error.localizedDescription
+        isLoadingDiff = false
       }
     }
   }
@@ -751,17 +771,22 @@ import SwiftUI
         cherryPickInProgress = operation.cherryPick
         isBusy = false
         busyTitle = ""
-        if let selectedPath,
-           snapshot?.unstaged.contains(where: { $0.path == selectedPath }) == true {
-          selectedDiffIsStaged = false
-          loadDiff()
-        } else if let selectedPath,
-                  snapshot?.staged.contains(where: { $0.path == selectedPath }) == true {
-          selectedDiffIsStaged = true
-          loadDiff()
-        } else {
-          self.selectedPath = nil
-          diff = ""
+        if let selectedPath {
+          let hasUnstaged = snapshot?.unstaged.contains(where: { $0.path == selectedPath }) == true
+          let hasStaged = snapshot?.staged.contains(where: { $0.path == selectedPath }) == true
+          if selectedDiffIsStaged && hasStaged {
+            loadDiff()
+          } else if hasUnstaged {
+            selectedDiffIsStaged = false
+            loadDiff()
+          } else if hasStaged {
+            selectedDiffIsStaged = true
+            loadDiff()
+          } else {
+            self.selectedPath = nil
+            diff = ""
+            isLoadingDiff = false
+          }
         }
       } catch {
         isBusy = false
