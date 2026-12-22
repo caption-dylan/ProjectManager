@@ -1344,7 +1344,7 @@
         "project_count": m.projects.count,
         "visible_project_count": filtered.count
       ])
-      DashboardGrid(m: m, projects: filtered, mode: m.gridMode,
+      return DashboardGrid(m: m, projects: filtered, mode: m.gridMode,
         layoutWidth: workspaceSize.width,
         availability: m.directoryAvailability, tools: m.repositoryTools,
         bindingsRevision: m.bindingsRevision, buildRevision: buildLaunch.buildRevision,
