@@ -1278,7 +1278,6 @@
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
           .overlay(alignment: .topTrailing) { toastOverlay }
-      }.frame(maxWidth: .infinity, maxHeight: .infinity)
       .task(id: toast?.id) {
         guard let id = toast?.id else { return }
         do { try await Task.sleep(for: .seconds(5)) } catch { return }
