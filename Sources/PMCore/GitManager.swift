@@ -316,9 +316,9 @@ public enum GitManager {
         return try untrackedFileDiff(directory: directory, executable: executable, path: path)
       }
 
-      let diffArguments = [
-        "--literal-pathspecs", "diff",
-        staged ? "--cached" : "--no-ext-diff",
+      var diffArguments = ["--literal-pathspecs", "diff"]
+      if staged { diffArguments.append("--cached") }
+      diffArguments += [
         "--no-ext-diff", "--no-textconv", "--no-color",
         "--text", "--binary", "--no-renames", "--submodule=diff",
         "--unified=3", "--", path
