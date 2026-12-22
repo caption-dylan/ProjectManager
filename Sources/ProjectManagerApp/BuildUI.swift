@@ -44,7 +44,7 @@
       do {
         try await refreshBuilds()
         guard let store else { return }
-        for b in builds where b.active && buildRuntime.processes[b.id] == nil {
+        for b in builds where b.active && buildActionsState.processes[b.id] == nil {
           if b.queueID != nil || b.number != nil {
             resume(b)
           } else {
@@ -59,25 +59,25 @@
       } catch { self.error = error.localizedDescription }
     }
     func active(_ b: JenkinsBinding) -> Bool {
-      buildIndex.blockingRecord(for: b) != nil || buildRuntime.launching.contains(b.id)
+      buildIndex.blockingRecord(for: b) != nil || buildLaunch.launching.contains(b.id)
     }
     func startBuild(_ b: JenkinsBinding, branch: String) {
       guard !active(b), let store, let dataDirectory else { return }
-      buildRuntime.buildLaunchErrors.removeValue(forKey: b.id)
-      buildRuntime.launching.insert(b.id)
+      buildLaunch.buildLaunchErrors.removeValue(forKey: b.id)
+      buildLaunch.launching.insert(b.id)
       Task {
         var reservedID: Int64?
-        defer { buildRuntime.launching.remove(b.id) }
+        defer { buildLaunch.launching.remove(b.id) }
         do {
           let id = try await store.reserveBuild(b, branch: branch, directory: dataDirectory)
           reservedID = id
-          // Publish the record before buildRuntime.launching the helper. A refresh failure
+          // Publish the record before buildLaunch.launching the helper. A refresh failure
           // must not leave a permanently invisible SUBMITTING reservation.
           builds = try await store.builds()
           monitor(id, b, branch: branch, resume: nil)
         } catch {
           let message = error.localizedDescription
-          buildRuntime.buildLaunchErrors[b.id] = message
+          buildLaunch.buildLaunchErrors[b.id] = message
           if let id = reservedID {
             // The helper has not been started on this path.
             var e = JenkinsEvent("error")
@@ -87,7 +87,7 @@
             try? await refreshBuilds()
           }
           // The pending/detail sheet can read this message directly.
-          buildRuntime.buildNotice = b.type.title + " · " + message
+          buildActionsState.buildNotice = b.type.title + " · " + message
         }
       }
     }
@@ -97,36 +97,36 @@
       let eligible = jobs.filter { !active($0) && !hidden.contains($0.type) }
       let slots = RepoType.ordered((projectsByID[projectID]?.repositories.map(\.type) ?? []) + jobs.map(\.type))
       let skipped = slots.filter { t in !eligible.contains { $0.type == t } }
-      buildRuntime.buildNotice =
+      buildActionsState.buildNotice =
         skipped.isEmpty
         ? "" : "已跳过：" + skipped.map(\.title).joined(separator: "、") + "（未配置或本软件正在构建）"
       for b in eligible { startBuild(b, branch: branches[b.type] ?? "test") }
     }
     func resume(_ r: BuildRecord) {
-      guard r.active, buildRuntime.processes[r.id] == nil, !buildRuntime.buildActions.contains(r.id), let store else { return }
+      guard r.active, buildActionsState.processes[r.id] == nil, !buildActionsState.buildActions.contains(r.id), let store else { return }
       guard r.queueID != nil || r.number != nil else {
-        buildRuntime.buildActionErrors[r.id] = "缺少远程任务标识，请在 Jenkins 核实或解除本地锁定。"
+        buildActionsState.buildActionErrors[r.id] = "缺少远程任务标识，请在 Jenkins 核实或解除本地锁定。"
         return
       }
-      buildRuntime.buildActionErrors.removeValue(forKey: r.id)
-      buildRuntime.buildActions.insert(r.id)
+      buildActionsState.buildActionErrors.removeValue(forKey: r.id)
+      buildActionsState.buildActions.insert(r.id)
       Task {
-        defer { buildRuntime.buildActions.remove(r.id) }
+        defer { buildActionsState.buildActions.remove(r.id) }
         do {
           let b = try await store.recoveryBinding(recordID: r.id)
-          if let repaired = try await store.prepareRecovery(r.id), buildRuntime.processes[r.id] == nil {
+          if let repaired = try await store.prepareRecovery(r.id), buildActionsState.processes[r.id] == nil {
             monitor(repaired.id, b, branch: repaired.branch, resume: repaired)
           }
-        } catch { buildRuntime.buildActionErrors[r.id] = error.localizedDescription }
+        } catch { buildActionsState.buildActionErrors[r.id] = error.localizedDescription }
       }
     }
     func attachManualBuild(_ r: BuildRecord, number: Int64) {
       guard r.active, r.status == "UNKNOWN", r.queueID == nil, r.number == nil,
-        buildRuntime.processes[r.id] == nil, !buildRuntime.buildActions.contains(r.id), let store else { return }
-      buildRuntime.buildActionErrors.removeValue(forKey: r.id)
-      buildRuntime.buildActions.insert(r.id)
+        buildActionsState.processes[r.id] == nil, !buildActionsState.buildActions.contains(r.id), let store else { return }
+      buildActionsState.buildActionErrors.removeValue(forKey: r.id)
+      buildActionsState.buildActions.insert(r.id)
       Task {
-        defer { buildRuntime.buildActions.remove(r.id) }
+        defer { buildActionsState.buildActions.remove(r.id) }
         do {
           let b = try await store.recoveryBinding(recordID: r.id)
           let url = try await Task.detached {
@@ -138,7 +138,7 @@
           // Resume using the builtin helper and the persisted number, never submit again.
           monitor(repaired.id, b, branch: repaired.branch, resume: repaired)
           try await refreshBuilds()
-        } catch { buildRuntime.buildActionErrors[r.id] = error.localizedDescription }
+        } catch { buildActionsState.buildActionErrors[r.id] = error.localizedDescription }
       }
     }
     func monitor(_ id: Int64, _ b: JenkinsBinding, branch: String, resume: BuildRecord?) {
@@ -171,35 +171,35 @@
       }
       let p = JenkinsProcess(
         script: script, helper: helper, binding: b, branch: branch, resume: resume)
-      buildRuntime.processes[id] = p
+      buildActionsState.processes[id] = p
       let watchdog = Task { @MainActor in
         guard resume == nil else { return }
         let seconds = BuildRecordSelection.submissionWaitSeconds(
           requestTimeout: b.timeouts["request_timeout"] ?? 60,
           connectTimeout: b.timeouts["connect_timeout"] ?? 10)
         do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
-        guard !Task.isCancelled, buildRuntime.processes[id] === p else { return }
+        guard !Task.isCancelled, buildActionsState.processes[id] === p else { return }
         do {
           let changed = try await store.markSubmissionUnknownIfPending(id,
             message: "提交等待超时，未确认远程任务标识。请在 Jenkins 核实后解除本地锁定；不会自动重新提交。")
-          guard changed, buildRuntime.processes[id] === p else { return }
+          guard changed, buildActionsState.processes[id] === p else { return }
           // Stop listening without treating an unconfirmed remote task as cancelled.
           detachMonitor(id)
           try await refreshBuilds()
-        } catch { buildRuntime.buildActionErrors[id] = error.localizedDescription }
+        } catch { buildActionsState.buildActionErrors[id] = error.localizedDescription }
       }
       monitorTasks[id] = Task {
         var ended = false
         defer {
           watchdog.cancel()
-          if buildRuntime.processes[id] === p {
-            buildRuntime.processes.removeValue(forKey: id)
+          if buildActionsState.processes[id] === p {
+            buildActionsState.processes.removeValue(forKey: id)
             monitorTasks.removeValue(forKey: id)
           }
         }
         do {
           for try await raw in p.events() {
-            guard buildRuntime.processes[id] === p else { return }
+            guard buildActionsState.processes[id] === p else { return }
             var e = raw
             // Keep remote byte offsets unchanged even when redacting displayed secrets.
             if var message = e.message {
@@ -211,7 +211,7 @@
               e.message = message
             }
             try await store.event(id, e)
-            guard buildRuntime.processes[id] === p else { return }
+            guard buildActionsState.processes[id] === p else { return }
             if e.event == "log" {
               scheduleBuildLogRefresh(id)
             } else {
@@ -219,7 +219,7 @@
             }
             if e.event == "finished" || e.event == "error" { ended = true }
           }
-          guard buildRuntime.processes[id] === p else { return }
+          guard buildActionsState.processes[id] === p else { return }
           if !ended {
             var e = JenkinsEvent("error")
             e.code = "PROTOCOL_ERROR"
@@ -229,7 +229,7 @@
           try await refreshBuilds()
           await notifyFinished()
         } catch {
-          guard buildRuntime.processes[id] === p else { return }
+          guard buildActionsState.processes[id] === p else { return }
           var e = JenkinsEvent("error")
           e.code = "PROTOCOL_ERROR"
           e.message = error.localizedDescription
@@ -239,19 +239,19 @@
       }
     }
     private func detachMonitor(_ id: Int64) {
-      let process = buildRuntime.processes.removeValue(forKey: id)
+      let process = buildActionsState.processes.removeValue(forKey: id)
       monitorTasks.removeValue(forKey: id)?.cancel()
       process?.stop()
     }
     func stopRemote(_ r: BuildRecord) {
-      guard r.active, !buildRuntime.buildActions.contains(r.id), let store else { return }
-      buildRuntime.buildActionErrors.removeValue(forKey: r.id)
-      buildRuntime.buildActions.insert(r.id)
+      guard r.active, !buildActionsState.buildActions.contains(r.id), let store else { return }
+      buildActionsState.buildActionErrors.removeValue(forKey: r.id)
+      buildActionsState.buildActions.insert(r.id)
       Task {
         var shouldResume = false
         defer {
-          buildRuntime.buildActions.remove(r.id)
-          if shouldResume && buildRuntime.processes[r.id] == nil { self.resume(r) }
+          buildActionsState.buildActions.remove(r.id)
+          if shouldResume && buildActionsState.processes[r.id] == nil { self.resume(r) }
         }
         do {
           let b = try await store.recoveryBinding(recordID: r.id)
@@ -261,24 +261,24 @@
             try c.authenticate()
             try c.stop(record: current)
           }.value
-          buildRuntime.buildNotice = "已处理停止请求，等待 Jenkins 确认远程状态"
+          buildActionsState.buildNotice = "已处理停止请求，等待 Jenkins 确认远程状态"
           shouldResume = true
-        } catch { buildRuntime.buildActionErrors[r.id] = error.localizedDescription }
+        } catch { buildActionsState.buildActionErrors[r.id] = error.localizedDescription }
       }
     }
     func releaseLocalBuild(_ r: BuildRecord) {
-      guard r.active, !buildRuntime.buildActions.contains(r.id), let store else { return }
-      buildRuntime.buildActionErrors.removeValue(forKey: r.id)
-      buildRuntime.buildActions.insert(r.id)
+      guard r.active, !buildActionsState.buildActions.contains(r.id), let store else { return }
+      buildActionsState.buildActionErrors.removeValue(forKey: r.id)
+      buildActionsState.buildActions.insert(r.id)
       // Explicit confirmation allows abandoning a stuck local listener too.
       // Remove its identity first so late events cannot overwrite the release.
       detachMonitor(r.id)
       Task {
-        defer { buildRuntime.buildActions.remove(r.id) }
+        defer { buildActionsState.buildActions.remove(r.id) }
         do {
           try await store.releaseBuildLock(r.id)
           try await refreshBuilds()
-        } catch { buildRuntime.buildActionErrors[r.id] = error.localizedDescription }
+        } catch { buildActionsState.buildActionErrors[r.id] = error.localizedDescription }
       }
     }
     func notifyFinished() async {
@@ -293,7 +293,7 @@
           UNNotificationRequest(identifier: "build-\(r.id)", content: content, trigger: nil))
       }
     }
-    func stopMonitoring() { for p in buildRuntime.processes.values { p.stop() } }
+    func stopMonitoring() { for p in buildActionsState.processes.values { p.stop() } }
     func visit(_ e: Endpoint, onFailure: @escaping @MainActor (String) -> Void) {
       visit(
         address: e.url, base: nil, type: e.type, user: e.username, password: e.password,
@@ -377,7 +377,7 @@
 
   @MainActor struct BuildControls: View {
     @EnvironmentObject var m: AppModel
-    @EnvironmentObject var runtime: BuildRuntimeState
+    @EnvironmentObject var launchState: BuildLaunchState
     let projectID: Int64
     let onConfigure: () -> Void
     var onOpenInternationalization: ((DashboardBuildRow) -> Void)? = nil
@@ -597,8 +597,8 @@
               Spacer()
               WorkspaceCloseButton { dismiss() }
             }
-            let launching = route.bindingID.map { runtime.launching.contains($0) } ?? false
-            let message = route.bindingID.flatMap { runtime.buildLaunchErrors[$0] }
+            let launching = route.bindingID.map { launchState.launching.contains($0) } ?? false
+            let message = route.bindingID.flatMap { launchState.buildLaunchErrors[$0] }
             if launching { ProgressView("正在创建本地构建记录…").controlSize(.small) }
             else { Text(message ?? "尚未找到构建记录，请刷新后核实。") .foregroundStyle(.orange).textSelection(.enabled) }
             if !refreshError.isEmpty { Text(refreshError).foregroundStyle(.orange).textSelection(.enabled) }
@@ -1016,7 +1016,7 @@
   @MainActor struct BuildLogView: View {
     let recordID: Int64
     @EnvironmentObject var m: AppModel
-    @EnvironmentObject var runtime: BuildRuntimeState
+    @EnvironmentObject var actionState: BuildActionState
     @EnvironmentObject var history: BuildHistoryState
     @Environment(\.dismiss) var dismiss
     @State private var log = ""
@@ -1051,7 +1051,7 @@
             .background(buildColor(r?.status ?? "").opacity(0.08), in: RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius))
           WorkspaceCloseButton { dismiss() }
         }.fixedSize(horizontal: false, vertical: true)
-        if let message = runtime.buildActionErrors[recordID] {
+        if let message = actionState.buildActionErrors[recordID] {
           compactMessage(message)
         } else if let r, !r.error.isEmpty {
           compactMessage(r.error)
@@ -1061,7 +1061,7 @@
             Text("关联已有构建 #").font(.callout)
             TextField("构建编号", text: $manualNumber).workspaceLogField().frame(width: 100)
             WorkspaceIconButton(symbol: "link", title: "关联并恢复") { attachConfirm = true }
-              .disabled(selectedNumber == nil || runtime.processes[r.id] != nil || runtime.buildActions.contains(r.id))
+              .disabled(selectedNumber == nil || actionState.processes[r.id] != nil || actionState.buildActions.contains(r.id))
             WorkspaceIconButton(symbol: "arrow.up.right", title: "查看 Jenkins Job") {
               if let base = URL(string: r.serverURL) {
                 let job = r.jobName.components(separatedBy: "/").reduce(base) { $0.appendingPathComponent("job").appendingPathComponent($1) }
@@ -1096,11 +1096,11 @@
           if let r, r.active {
             let hasRemoteID = r.queueID != nil || r.number != nil
             WorkspaceIconButton(symbol: "stop.circle", title: "停止远程任务", role: .destructive) { m.stopRemote(r) }
-              .disabled(!hasRemoteID || runtime.buildActions.contains(r.id))
+              .disabled(!hasRemoteID || actionState.buildActions.contains(r.id))
             WorkspaceIconButton(symbol: "arrow.clockwise", title: "恢复监控") { m.resume(r) }
-              .disabled(!hasRemoteID || runtime.processes[r.id] != nil || runtime.buildActions.contains(r.id))
+              .disabled(!hasRemoteID || actionState.processes[r.id] != nil || actionState.buildActions.contains(r.id))
             WorkspaceIconButton(symbol: "lock.open", title: "解除本地锁定", role: .destructive) { confirm = true }
-              .disabled(runtime.buildActions.contains(r.id))
+              .disabled(actionState.buildActions.contains(r.id))
             if !hasRemoteID {
               Text("尚无远程标识，请先核实 Jenkins").font(.caption).foregroundStyle(.secondary)
             }
