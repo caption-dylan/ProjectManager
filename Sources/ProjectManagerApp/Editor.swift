@@ -1093,6 +1093,88 @@
       self.workspaceContentSurface()
     }
   }
+  @MainActor private final class ProjectDetailNSSplitView: NSSplitView {
+    var initialTrailingWidth: CGFloat = 320
+    var didSetInitialPosition = false
+    var onResizeEnded: ((CGFloat) -> Void)?
+
+    override func layout() {
+      super.layout()
+      guard !didSetInitialPosition, bounds.width > 0 else { return }
+      didSetInitialPosition = true
+      setPosition(max(300, bounds.width - initialTrailingWidth), ofDividerAt: 0)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+      super.mouseUp(with: event)
+      let width = subviews.last?.frame.width ?? initialTrailingWidth
+      onResizeEnded?(min(460, max(260, width)))
+    }
+  }
+
+  @MainActor private struct ProjectDetailResizableSplit: NSViewRepresentable {
+    let leading: AnyView
+    let trailing: AnyView
+    let trailingWidth: CGFloat
+    let onResize: (CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onResize: onResize) }
+
+    func makeNSView(context: Context) -> ProjectDetailNSSplitView {
+      let split = ProjectDetailNSSplitView()
+      split.isVertical = true
+      split.dividerStyle = .thin
+      split.autoresizingMask = [.width, .height]
+      split.initialTrailingWidth = trailingWidth
+
+      let leadingHost = NSHostingView(rootView: leading)
+      let trailingHost = NSHostingView(rootView: trailing)
+      leadingHost.translatesAutoresizingMaskIntoConstraints = true
+      trailingHost.translatesAutoresizingMaskIntoConstraints = true
+      split.addSubview(leadingHost)
+      split.addSubview(trailingHost)
+
+      context.coordinator.leadingHost = leadingHost
+      context.coordinator.trailingHost = trailingHost
+      context.coordinator.splitView = split
+      split.delegate = context.coordinator
+      split.onResizeEnded = { [weak coordinator = context.coordinator] width in
+        coordinator?.onResize(width)
+      }
+      return split
+    }
+
+    func updateNSView(_ split: ProjectDetailNSSplitView, context: Context) {
+      context.coordinator.onResize = onResize
+      context.coordinator.leadingHost?.rootView = leading
+      context.coordinator.trailingHost?.rootView = trailing
+      if !split.didSetInitialPosition {
+        split.initialTrailingWidth = trailingWidth
+        split.needsLayout = true
+      }
+    }
+
+    @MainActor final class Coordinator: NSObject, NSSplitViewDelegate {
+      var onResize: (CGFloat) -> Void
+      weak var splitView: ProjectDetailNSSplitView?
+      var leadingHost: NSHostingView<AnyView>?
+      var trailingHost: NSHostingView<AnyView>?
+
+      init(onResize: @escaping (CGFloat) -> Void) {
+        self.onResize = onResize
+      }
+
+      func splitView(_ splitView: NSSplitView,
+                     constrainSplitPosition proposedPosition: CGFloat,
+                     ofSubviewAt dividerIndex: Int) -> CGFloat {
+        let width = splitView.bounds.width
+        let lower = max(300, width - 460)
+        let upper = min(width - 260, width - 300)
+        return min(max(proposedPosition, lower), upper)
+      }
+    }
+  }
+
   @MainActor struct ProjectDetail: View {
     let session: ProjectDetailSession
     let isActive: Bool
@@ -1105,13 +1187,13 @@
     @State private var loadError: String?
     @State private var retryID = UUID()
     @Environment(\.workspaceSize) private var workspaceSize
+    @Environment(\.colorScheme) private var colorScheme
     @State private var section: String
     @State private var showResources = true
     @State private var selectedWorkspaceTabID = "terminal-home"
     @State private var internationalizationTabs: [ProjectInternationalizationTab] = []
     @State private var gitTabs: [ProjectGitTab] = []
     @State private var resourceWidth: CGFloat = 320
-    @State private var dragStartWidth: CGFloat?
     init(session: ProjectDetailSession, isActive: Bool, onClose: @escaping () -> Void) {
       self.session = session
       self.isActive = isActive
@@ -1175,32 +1257,93 @@
         }.padding(.horizontal, WorkspaceDesign.group).padding(.vertical, 10)
           .background(.bar)
         Rectangle().fill(WorkspaceDesign.separator).frame(height: 1)
-        HStack(spacing: 0) {
-        // Narrow windows show either the resources or the terminal.
-        if !showResources || workspaceSize.width >= 800 {
-          TerminalPanel(
-            tab: session,
-            project: p,
-            internationalizationTabs: $internationalizationTabs,
-            selectedWorkspaceTabID: $selectedWorkspaceTabID,
-            gitTabs: $gitTabs,
-            projectID: projectID,
-            store: m.store
-          )
-          .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
-        }
-        if showResources {
-        if workspaceSize.width >= 800 {
-          Rectangle().fill(WorkspaceDesign.separator).frame(width: 1)
-            .overlay { Color.clear.frame(width: 10).contentShape(Rectangle())
-              .gesture(DragGesture().onChanged { value in
-                if dragStartWidth == nil { dragStartWidth = resourceWidth }
-                resourceWidth = min(460, max(260, (dragStartWidth ?? resourceWidth) - value.translation.width))
-              }.onEnded { _ in dragStartWidth = nil })
-            }
-        }
         Group {
-        if let d = currentSnapshot?.draft {
+          if workspaceSize.width >= 800 && showResources {
+            ProjectDetailResizableSplit(
+              leading: AnyView(terminalPanel.environmentObject(m).environmentObject(cloneHistory)
+                .environment(\.workspaceSize, workspaceSize).environment(\.colorScheme, colorScheme)),
+              trailing: AnyView(resourcePanel.environmentObject(m).environmentObject(cloneHistory)
+                .environment(\.workspaceSize, workspaceSize).environment(\.colorScheme, colorScheme)),
+              trailingWidth: resourceWidth
+            ) { width in
+              resourceWidth = width
+            }
+          } else if showResources {
+            resourcePanel
+          } else {
+            terminalPanel
+          }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+          .overlay(alignment: .topTrailing) { toastOverlay }
+      }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      .task(id: toast?.id) {
+        guard let id = toast?.id else { return }
+        do { try await Task.sleep(for: .seconds(5)) } catch { return }
+        guard !Task.isCancelled, toast?.id == id else { return }
+        toast = nil
+      }
+      .onAppear { detailVisible = isActive }
+      .onChange(of: isActive) { _, active in
+        detailVisible = active
+        if !active {
+          loginAttempt = UUID()
+          toast = nil
+        }
+      }
+      .onChange(of: m.detailRevision) { _, revision in
+        guard snapshot != nil, loadedRevision != revision else { return }
+        retryID = UUID()
+      }
+      .onChange(of: section) { _, value in
+        session.section = value
+        showResources = true
+
+      }
+      .onDisappear {
+        detailVisible = false
+        loginAttempt = UUID()
+        toast = nil
+      }
+      .sheet(isPresented: $showJobConfiguration) {
+        JobConfigurationSheet(projectID: projectID).environmentObject(m)
+      }
+      .task(id: retryID) {
+        if snapshot != nil && loadError == nil { return }
+        snapshot = nil
+        loadError = nil
+        do {
+          guard let store = m.store else { throw PMError("数据库未初始化") }
+          let fresh = try await store.detailSnapshot(projectID: projectID)
+          guard !Task.isCancelled else { return }
+          snapshot = fresh
+          loadedRevision = m.detailRevision
+          session.snapshot = fresh
+          session.revision = m.detailRevision
+        } catch {
+          guard !Task.isCancelled else { return }
+          loadError = (error as? PMError)?.message ?? "读取项目配置失败，请重新加载。"
+          loadedRevision = m.detailRevision
+        }
+      }
+    }
+    private var terminalPanel: some View {
+      TerminalPanel(
+        tab: session,
+        project: p,
+        internationalizationTabs: $internationalizationTabs,
+        selectedWorkspaceTabID: $selectedWorkspaceTabID,
+        gitTabs: $gitTabs,
+        projectID: projectID,
+        store: m.store
+      )
+      .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var resourcePanel: some View {
+    Group {
+      if let d = currentSnapshot?.draft {
           ScrollView {
             VStack(alignment: .leading, spacing: 20) {
               if section == "REPO" {
@@ -1261,64 +1404,12 @@
         } else {
           ProgressView("正在加载项目详情").frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        }.frame(width: workspaceSize.width >= 800 ? resourceWidth : nil)
-          .frame(maxWidth: workspaceSize.width >= 800 ? nil : .infinity)
-          .background(Color(nsColor: .windowBackgroundColor))
-          .environment(\.compactActions, (workspaceSize.width >= 800 ? resourceWidth : workspaceSize.width) < 420)
-        }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-          .overlay(alignment: .topTrailing) { toastOverlay }
-      }.frame(maxWidth: .infinity, maxHeight: .infinity)
-      .task(id: toast?.id) {
-        guard let id = toast?.id else { return }
-        do { try await Task.sleep(for: .seconds(5)) } catch { return }
-        guard !Task.isCancelled, toast?.id == id else { return }
-        toast = nil
-      }
-      .onAppear { detailVisible = isActive }
-      .onChange(of: isActive) { _, active in
-        detailVisible = active
-        if !active {
-          loginAttempt = UUID()
-          toast = nil
-        }
-      }
-      .onChange(of: m.detailRevision) { _, revision in
-        guard snapshot != nil, loadedRevision != revision else { return }
-        retryID = UUID()
-      }
-      .onChange(of: section) { _, value in
-        session.section = value
-        showResources = true
-
-      }
-      .onDisappear {
-        detailVisible = false
-        loginAttempt = UUID()
-        toast = nil
-      }
-      .sheet(isPresented: $showJobConfiguration) {
-        JobConfigurationSheet(projectID: projectID).environmentObject(m)
-      }
-      .task(id: retryID) {
-        if snapshot != nil && loadError == nil { return }
-        snapshot = nil
-        loadError = nil
-        do {
-          guard let store = m.store else { throw PMError("数据库未初始化") }
-          let fresh = try await store.detailSnapshot(projectID: projectID)
-          guard !Task.isCancelled else { return }
-          snapshot = fresh
-          loadedRevision = m.detailRevision
-          session.snapshot = fresh
-          session.revision = m.detailRevision
-        } catch {
-          guard !Task.isCancelled else { return }
-          loadError = (error as? PMError)?.message ?? "读取项目配置失败，请重新加载。"
-          loadedRevision = m.detailRevision
-        }
-      }
     }
+      .frame(minWidth: workspaceSize.width >= 800 ? 260 : nil, maxWidth: .infinity, maxHeight: .infinity)
+      .background(Color(nsColor: .windowBackgroundColor))
+      .environment(\.compactActions, (workspaceSize.width >= 800 ? resourceWidth : workspaceSize.width) < 420)
+    }
+
     private func detailNavigation(iconOnly: Bool) -> some View {
       HStack(spacing: 4) {
         detailNavigationButton("终端", symbol: "terminal", selected: !showResources, iconOnly: iconOnly) {
