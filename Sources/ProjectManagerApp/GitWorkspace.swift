@@ -1496,20 +1496,31 @@ private struct GitRemoteBranchGroup: Identifiable {
                 Button {
                   select(change, staged: staged)
                 } label: {
-                  HStack(spacing: 7) {
-                    Image(systemName: change.isConflict ? "exclamationmark.triangle.fill" : (change.isUntracked ? "plus.circle.fill" : "doc.text"))
-                      .foregroundStyle(change.isConflict ? Color.orange : (change.isUntracked ? Color.green : Color.secondary))
-                      .frame(width: 15)
-                    Text(fileName)
-                      .font(.system(.caption, weight: .medium))
-                      .lineLimit(1)
-                      .truncationMode(.middle)
-                    Spacer(minLength: 3)
-                    Text(change.statusLabel)
-                      .font(.system(size: 9, weight: .medium))
-                      .foregroundStyle(.secondary)
+                  HStack(spacing: 0) {
+                    // Visible tree rails and branch connector make directory depth
+                    // readable even when the separate path column is narrow.
+                    if components.count > 1 {
+                      Text(String(repeating: "│   ", count: max(0, components.count - 2)) + "└─")
+                        .font(.system(size: 10, weight: .regular, design: .monospaced))
+                        .foregroundStyle(Color.secondary.opacity(0.72))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.trailing, 5)
+                    }
+                    HStack(spacing: 7) {
+                      Image(systemName: change.isConflict ? "exclamationmark.triangle.fill" : (change.isUntracked ? "plus.circle.fill" : "doc.text"))
+                        .foregroundStyle(change.isConflict ? Color.orange : (change.isUntracked ? Color.green : Color.secondary))
+                        .frame(width: 15)
+                      Text(fileName)
+                        .font(.system(.caption, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                      Spacer(minLength: 3)
+                      Text(change.statusLabel)
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    }
                   }
-                  .padding(.leading, CGFloat(max(0, components.count - 1)) * 12 + 7)
+                  .padding(.leading, CGFloat(max(0, components.count - 1)) * 18 + 7)
                   .padding(.trailing, 7)
                   .frame(maxWidth: .infinity, minHeight: 29, alignment: .leading)
                   .background(
