@@ -786,6 +786,9 @@
   /// Keep the dashboard mounted while project pages are selected. Rebuilding
   /// the large project grid on every return to "All Projects" caused the tab lag.
   @MainActor private struct CachedProjectPages<Home: View>: View {
+    // Stable environment value for cached, non-visible pages.
+    static var inactiveLayoutSize: CGSize { CGSize(width: 1050, height: 760) }
+
     @ObservedObject var tabs: ProjectDetailTabs
     let selectedSession: ProjectDetailSession?
     let openSessionIDs: Set<UUID>
@@ -798,6 +801,10 @@
     var body: some View {
       ZStack(alignment: .topLeading) {
         home.id(homeRevision)
+          // The dashboard remains mounted to preserve its scroll position, but
+          // must not receive per-pixel window-size updates while a project tab
+          // is active. It gets the live size again as soon as the home tab opens.
+          .environment(\.workspaceSize, selectedSession == nil ? size : Self.inactiveLayoutSize)
           .opacity(selectedSession == nil ? 1 : 0)
           .allowsHitTesting(selectedSession == nil)
           .accessibilityHidden(selectedSession != nil)
@@ -807,6 +814,9 @@
           ProjectDetail(session: session, isActive: isActive,
                         onClose: { tabs.close(session.projectID) })
             .id(session.id)
+            // Only the visible project page participates in live window
+            // resizing. Hidden tabs retain their state without relayout churn.
+            .environment(\.workspaceSize, isActive ? size : Self.inactiveLayoutSize)
             .opacity(isActive ? 1 : 0)
             .allowsHitTesting(isActive)
             .accessibilityHidden(!isActive)
