@@ -1502,7 +1502,7 @@ private struct GitReferenceTreeNode: Identifiable {
         }
 
         let connectorLines = Array(graphLines.dropFirst())
-        if !isLastRow, connectorLines.isEmpty,
+        if !isLastRow, !row.commit.parents.isEmpty, connectorLines.isEmpty,
            let nodeColumn = firstLine.firstIndex(of: "*") {
           let pointX = x(nodeColumn)
           var outgoing = Path()
