@@ -31,6 +31,9 @@ import SwiftUI
   @State private var historySelectedRef: String?
   @State private var collapsedReferenceSections: Set<String> = ["远程分支"]
   @State private var copiedSHAKey: String?
+  @State private var pendingDiscardChange: GitChange?
+  @State private var pendingDropStashReference: String?
+  @State private var pendingDeleteBranch: String?
   @State private var selectedCommitFiles: [GitCommitFile] = []
   @State private var selectedCommitFilePath: String?
   @State private var selectedCommitFileDiff = ""
@@ -159,6 +162,49 @@ import SwiftUI
       Button("确定", role: .cancel) { errorMessage = nil }
     } message: {
       Text(errorMessage ?? "")
+    }
+    .confirmationDialog(
+      pendingDiscardChange != nil ? "丢弃未暂存的文件更改？" : (pendingDropStashReference != nil ? "删除此 Stash？" : "删除本地分支？"),
+      isPresented: Binding(
+        get: { pendingDiscardChange != nil || pendingDropStashReference != nil || pendingDeleteBranch != nil },
+        set: { if !$0 { pendingDiscardChange = nil; pendingDropStashReference = nil; pendingDeleteBranch = nil } }
+      ),
+      titleVisibility: .visible
+    ) {
+      if let change = pendingDiscardChange {
+        Button("丢弃更改", role: .destructive) {
+          let path = change.path
+          let untracked = change.isUntracked
+          pendingDiscardChange = nil
+          run("丢弃文件更改") {
+            try await GitManager.discardWorktreeChanges(
+              directory: directory, executable: gitExecutable, path: path, untracked: untracked
+            )
+          }
+        }
+      } else if let reference = pendingDropStashReference {
+        Button("删除 Stash", role: .destructive) {
+          pendingDropStashReference = nil
+          run("删除 Stash") {
+            try await GitManager.stashDrop(directory: directory, executable: gitExecutable, reference: reference)
+            loadStashes()
+          }
+        }
+      } else if let branch = pendingDeleteBranch {
+        Button("删除本地分支", role: .destructive) {
+          pendingDeleteBranch = nil
+          run("删除分支") {
+            try await GitManager.deleteBranch(directory: directory, executable: gitExecutable, branch: branch)
+          }
+        }
+      }
+      Button("取消", role: .cancel) {
+        pendingDiscardChange = nil
+        pendingDropStashReference = nil
+        pendingDeleteBranch = nil
+      }
+    } message: {
+      Text(pendingDiscardChange?.path ?? pendingDropStashReference ?? pendingDeleteBranch ?? "此操作无法撤销。")
     }
     .sheet(isPresented: $showConflictResolver) {
       conflictResolverSheet
@@ -454,6 +500,29 @@ import SwiftUI
                             selected: historySelectedRef == "refs/heads/\(branch)" || (historySelectedRef == nil && branch == value.branch)) {
                 loadHistory(ref: "refs/heads/\(branch)")
               }
+              .contextMenu {
+                Button("切换到此分支", systemImage: "arrow.triangle.branch") {
+                  run("切换分支") {
+                    try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
+                  }
+                }
+                .disabled(isBusy || branch == value.branch || rebaseInProgress || cherryPickInProgress)
+                Button("合并到当前分支", systemImage: "arrow.triangle.merge") {
+                  run("合并分支 \(branch)") {
+                    try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
+                  }
+                }
+                .disabled(isBusy || branch == value.branch || rebaseInProgress || cherryPickInProgress)
+                Divider()
+                Button("复制分支名称", systemImage: "doc.on.doc") { copyToPasteboard(branch) }
+                if branch != value.branch {
+                  Divider()
+                  Button("删除本地分支…", systemImage: "trash", role: .destructive) {
+                    pendingDeleteBranch = branch
+                  }
+                  .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+                }
+              }
             }
           }
           referenceSection("远程分支", symbol: "network") {
@@ -461,6 +530,24 @@ import SwiftUI
               referenceItem(branch, symbol: "arrow.triangle.branch", detail: nil,
                             selected: historySelectedRef == "refs/remotes/\(branch)") {
                 loadHistory(ref: "refs/remotes/\(branch)")
+              }
+              .contextMenu {
+                Button("检出远程分支", systemImage: "arrow.down.to.branch") {
+                  run("检出远程分支") {
+                    try await GitManager.checkoutRemoteBranch(
+                      directory: directory, executable: gitExecutable, remoteBranch: branch
+                    )
+                  }
+                }
+                .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+                Button("合并到当前分支", systemImage: "arrow.triangle.merge") {
+                  run("合并远程分支 \(branch)") {
+                    try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
+                  }
+                }
+                .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+                Divider()
+                Button("复制远程分支名称", systemImage: "doc.on.doc") { copyToPasteboard(branch) }
               }
             }
           }
@@ -473,6 +560,15 @@ import SwiftUI
                               selected: historySelectedRef == "refs/tags/\(tag)") {
                 loadHistory(ref: "refs/tags/\(tag)")
               }
+                .contextMenu {
+                  Button("检出此标签（分离 HEAD）", systemImage: "tag") {
+                    run("检出标签") {
+                      try await GitManager.checkoutTag(directory: directory, executable: gitExecutable, tag: tag)
+                    }
+                  }
+                  .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+                  Button("复制标签名称", systemImage: "doc.on.doc") { copyToPasteboard(tag) }
+                }
               }
             }
           }
@@ -594,9 +690,12 @@ import SwiftUI
           try await GitManager.cherryPick(directory: directory, executable: gitExecutable, commit: commit.hash)
         }
       }
-      Button("复制 Commit SHA", systemImage: "doc.on.doc") {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(commit.hash, forType: .string)
+      .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+      Divider()
+      Button("复制 Commit SHA", systemImage: "doc.on.doc") { copyToPasteboard(commit.hash) }
+      Button("复制提交说明", systemImage: "text.quote") { copyToPasteboard(commit.message) }
+      if let parent = commit.parents.first {
+        Button("复制父提交 SHA", systemImage: "doc.on.doc") { copyToPasteboard(parent) }
       }
     }
     .disabled(isBusy)
@@ -734,6 +833,16 @@ import SwiftUI
                     .contentShape(Rectangle())
                   }
                   .buttonStyle(.plain)
+                  .contextMenu {
+                    Button("复制相对路径", systemImage: "doc.on.doc") { copyToPasteboard(file.path) }
+                    Button("复制绝对路径", systemImage: "folder") {
+                      copyToPasteboard(directory.appendingPathComponent(file.path).standardizedFileURL.path)
+                    }
+                    Button("在 Finder 中显示", systemImage: "folder.badge.magnifyingglass") {
+                      revealInFinder(file.path)
+                    }
+                    .disabled(!FileManager.default.fileExists(atPath: directory.appendingPathComponent(file.path).path))
+                  }
                 }
               }
               .padding(5)
@@ -861,6 +970,19 @@ import SwiftUI
         errorMessage = error.localizedDescription
       }
     }
+  }
+
+  private func copyToPasteboard(_ value: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(value, forType: .string)
+  }
+
+  private func revealInFinder(_ relativePath: String) {
+    let root = directory.standardizedFileURL
+    let url = root.appendingPathComponent(relativePath).standardizedFileURL
+    guard url.path.hasPrefix(root.path + "/"),
+          FileManager.default.fileExists(atPath: url.path) else { return }
+    NSWorkspace.shared.activateFileViewerSelecting([url])
   }
 
   private func copyCommitSHA(_ sha: String, key: String) {
@@ -1034,6 +1156,34 @@ import SwiftUI
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .contextMenu {
+              Button("查看差异", systemImage: "doc.text.magnifyingglass") { select(change, staged: staged) }
+              Divider()
+              if staged {
+                Button("取消暂存", systemImage: "minus.circle") {
+                  run("取消暂存文件") {
+                    try await GitManager.unstage(directory: directory, executable: gitExecutable, paths: [change.path])
+                  }
+                }
+              } else {
+                Button("暂存此文件", systemImage: "plus.circle") {
+                  run("暂存文件") {
+                    try await GitManager.stage(directory: directory, executable: gitExecutable, paths: [change.path])
+                  }
+                }
+                Button("丢弃更改…", systemImage: "trash", role: .destructive) {
+                  pendingDiscardChange = change
+                }
+                .disabled(isBusy || change.isConflict)
+              }
+              Divider()
+              Button("复制相对路径", systemImage: "doc.on.doc") { copyToPasteboard(change.path) }
+              Button("在 Finder 中显示", systemImage: "folder") { revealInFinder(change.path) }
+                .disabled(!FileManager.default.fileExists(atPath: directory.appendingPathComponent(change.path).path))
+              if change.isConflict {
+                Button("解决冲突…", systemImage: "wrench.and.screwdriver") { openConflictResolver(change.path) }
+              }
+            }
             if change.isConflict {
               Button {
                 openConflictResolver(change.path)
@@ -1117,6 +1267,17 @@ import SwiftUI
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .contextMenu {
+      if let selectedPath {
+        Button("复制文件路径", systemImage: "doc.on.doc") { copyToPasteboard(selectedPath) }
+        Button("在 Finder 中显示", systemImage: "folder") { revealInFinder(selectedPath) }
+          .disabled(!FileManager.default.fileExists(atPath: directory.appendingPathComponent(selectedPath).path))
+        Divider()
+      }
+      if !diff.isEmpty {
+        Button("复制 Diff 内容", systemImage: "doc.on.doc") { copyToPasteboard(diff) }
+      }
+    }
   }
 
   private func commitBar(_ value: GitRepositorySnapshot) -> some View {
@@ -1317,16 +1478,35 @@ import SwiftUI
               }
             }.disabled(isBusy || rebaseInProgress || cherryPickInProgress)
             Button(role: .destructive) {
-              run("删除 Stash") {
-                try await GitManager.stashDrop(directory: directory, executable: gitExecutable,
-                                               reference: stash.reference)
-                loadStashes()
-              }
+              pendingDropStashReference = stash.reference
             } label: { Image(systemName: "trash") }
               .buttonStyle(.plain)
               .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
           }
           .padding(.vertical, 4)
+          .contextMenu {
+            Button("应用 Stash", systemImage: "arrow.uturn.backward") {
+              run("应用 Stash") {
+                try await GitManager.stashApply(directory: directory, executable: gitExecutable, reference: stash.reference)
+              }
+            }
+            .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+            Button("应用并删除（Pop）", systemImage: "tray.and.arrow.down") {
+              run("恢复并删除 Stash") {
+                try await GitManager.stashApply(directory: directory, executable: gitExecutable,
+                                                reference: stash.reference, pop: true)
+                loadStashes()
+              }
+            }
+            .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+            Divider()
+            Button("复制 Stash SHA", systemImage: "doc.on.doc") { copyToPasteboard(stash.hash) }
+            Button("复制 Stash 引用", systemImage: "doc.on.doc") { copyToPasteboard(stash.reference) }
+            Button("删除 Stash…", systemImage: "trash", role: .destructive) {
+              pendingDropStashReference = stash.reference
+            }
+            .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+          }
         }
       }
     }

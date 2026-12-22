@@ -387,6 +387,19 @@ public enum GitManager {
     }.value
   }
 
+  public static func discardWorktreeChanges(
+    directory: URL, executable: String, path: String, untracked: Bool
+  ) async throws {
+    try validatePath(path)
+    try await Task.detached(priority: .userInitiated) {
+      if untracked {
+        _ = try run(directory, executable, ["clean", "-f", "--", literalPath(path)])
+      } else {
+        _ = try run(directory, executable, ["restore", "--worktree", "--", literalPath(path)])
+      }
+    }.value
+  }
+
   public static func unstageAll(directory: URL, executable: String) async throws {
     try await Task.detached(priority: .userInitiated) {
       let head = try run(directory, executable, ["rev-parse", "--verify", "HEAD"], allowFailure: true)
@@ -420,6 +433,13 @@ public enum GitManager {
     try await Task.detached(priority: .userInitiated) {
       try validateBranch(branch, directory: directory, executable: executable)
       _ = try run(directory, executable, ["switch", branch])
+    }.value
+  }
+
+  public static func deleteBranch(directory: URL, executable: String, branch: String) async throws {
+    try await Task.detached(priority: .userInitiated) {
+      try validateBranch(branch, directory: directory, executable: executable)
+      _ = try run(directory, executable, ["branch", "-d", "--", branch])
     }.value
   }
 

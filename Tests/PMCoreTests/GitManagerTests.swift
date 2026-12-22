@@ -50,6 +50,51 @@ final class GitManagerTests: XCTestCase {
     XCTAssertTrue(patch.contains("新增空文件"), patch)
   }
 
+  func testDiscardWorktreeChangesRestoresTrackedAndRemovesUntrackedFiles() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ProjectManager-GitDiscard-\\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    func git(_ arguments: [String]) throws {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+      process.arguments = ["-C", root.path] + arguments
+      process.environment = ProcessInfo.processInfo.environment.merging([
+        "GIT_AUTHOR_NAME": "ProjectManager Test",
+        "GIT_AUTHOR_EMAIL": "pm-test@example.invalid",
+        "GIT_COMMITTER_NAME": "ProjectManager Test",
+        "GIT_COMMITTER_EMAIL": "pm-test@example.invalid"
+      ]) { _, new in new }
+      let pipe = Pipe()
+      process.standardOutput = pipe
+      process.standardError = pipe
+      try process.run()
+      let output = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      XCTAssertEqual(process.terminationStatus, 0, String(decoding: output, as: UTF8.self))
+    }
+
+    try git(["init", "-q"])
+    let tracked = root.appendingPathComponent("tracked file.txt")
+    try "original\\n".write(to: tracked, atomically: true, encoding: .utf8)
+    try git(["add", "--", "tracked file.txt"])
+    try git(["commit", "-q", "-m", "initial"])
+    try "modified\\n".write(to: tracked, atomically: true, encoding: .utf8)
+    let untracked = root.appendingPathComponent("new file.txt")
+    try "untracked\\n".write(to: untracked, atomically: true, encoding: .utf8)
+
+    try await GitManager.discardWorktreeChanges(
+      directory: root, executable: "/usr/bin/git", path: "tracked file.txt", untracked: false
+    )
+    try await GitManager.discardWorktreeChanges(
+      directory: root, executable: "/usr/bin/git", path: "new file.txt", untracked: true
+    )
+
+    XCTAssertEqual(try String(contentsOf: tracked, encoding: .utf8), "original\\n")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: untracked.path))
+  }
+
   func testParsesStagedUnstagedAndUntrackedChanges() {
     let output = " M Sources/App.swift\0A  Sources/New.swift\0?? README.md\0"
     let changes = GitManager.parseStatusOutput(output)
