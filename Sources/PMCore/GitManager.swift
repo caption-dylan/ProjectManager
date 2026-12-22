@@ -31,6 +31,7 @@ public struct GitCommit: Identifiable, Hashable, Sendable {
   public let author: String
   public let date: String
   public let decorations: [String]
+  public let graphLines: [String]
   public var id: String { hash }
   public var isMerge: Bool { parents.count > 1 }
 }
@@ -192,8 +193,59 @@ public enum GitManager {
       let decorations = fields[6].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
       return GitCommit(hash: fields[0], parents: parents, shortHash: fields[2],
                        message: fields[3], author: fields[4], date: fields[5],
-                       decorations: decorations)
+                       decorations: decorations, graphLines: [])
     }
+  }
+
+  /// Parses the graph layout emitted by Git itself, preserving its exact lane topology.
+  public static func parseCommitGraphLog(_ output: String) -> [GitCommit] {
+    let marker = "\u{1e}"
+    var result: [GitCommit] = []
+    var current: GitCommit?
+    var graphLines: [String] = []
+    var pendingLines: [String] = []
+
+    func makeCommit(_ payload: String, prefix: String) -> GitCommit? {
+      let fields = payload.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
+      guard fields.count == 7 else { return nil }
+      let parents = fields[1].split(whereSeparator: \.isWhitespace).map(String.init)
+      let decorations = fields[6].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+      return GitCommit(hash: fields[0], parents: parents, shortHash: fields[2],
+                       message: fields[3], author: fields[4], date: fields[5],
+                       decorations: decorations, graphLines: [prefix])
+    }
+
+    for line in output.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+      guard let markerRange = line.range(of: marker) else {
+        if current != nil && !line.isEmpty { pendingLines.append(line) }
+        continue
+      }
+
+      if let previous = current {
+        graphLines.append(contentsOf: pendingLines)
+        result.append(GitCommit(
+          hash: previous.hash, parents: previous.parents, shortHash: previous.shortHash,
+          message: previous.message, author: previous.author, date: previous.date,
+          decorations: previous.decorations, graphLines: graphLines
+        ))
+      }
+
+      let prefix = String(line[..<markerRange.lowerBound])
+      let payload = String(line[markerRange.upperBound...])
+      current = makeCommit(payload, prefix: prefix)
+      graphLines = current == nil ? [] : [prefix]
+      pendingLines.removeAll(keepingCapacity: true)
+    }
+
+    if let last = current {
+      graphLines.append(contentsOf: pendingLines)
+      result.append(GitCommit(
+        hash: last.hash, parents: last.parents, shortHash: last.shortHash,
+        message: last.message, author: last.author, date: last.date,
+        decorations: last.decorations, graphLines: graphLines
+      ))
+    }
+    return result
   }
 
   public static func commitGraphRows(_ commits: [GitCommit]) -> [GitCommitGraphRow] {
@@ -267,9 +319,9 @@ public enum GitManager {
         _ = try run(directory, executable,
                     ["rev-parse", "--verify", "--end-of-options", "\(ref)^{commit}"])
       }
-      var arguments = ["log", "--date-order", "--skip=\(offset)", "-n", "\(limit)",
+      var arguments = ["log", "--graph", "--date-order", "--skip=\(offset)", "-n", "\(limit)",
                        "--date=iso-strict", "--decorate=short",
-                       "--pretty=format:%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D"]
+                       "--pretty=format:%x1e%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D"]
       if let ref {
         arguments.append(ref)
       } else if includeRemoteBranches {
@@ -278,7 +330,7 @@ public enum GitManager {
         arguments.insert(contentsOf: ["--branches", "--tags"], at: 1)
       }
       let output = try run(directory, executable, arguments, allowFailure: true).output
-      return parseCommitLog(output)
+      return parseCommitGraphLog(output)
     }.value
   }
 
