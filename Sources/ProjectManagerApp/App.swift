@@ -36,8 +36,35 @@
     func append(_ text: String, projectID: Int64) { logs[projectID, default: ""] += text }
   }
 
+  /// Fast-changing Jenkins execution state is intentionally isolated from the
+  /// application configuration model. Build progress must not invalidate every
+  /// view that observes AppModel.
+  @MainActor final class BuildRuntimeState: ObservableObject {
+    @Published var launching = Set<Int64>() {
+      didSet {
+        let changed = oldValue.symmetricDifference(launching)
+        if !changed.isEmpty { onDashboardRowsInvalidated?(changed) }
+      }
+    }
+    @Published var buildLaunchErrors: [Int64: String] = [:] {
+      didSet {
+        let next = Set(buildLaunchErrors.keys)
+        let changed = failedLaunchIDs.symmetricDifference(next)
+        failedLaunchIDs = next
+        if !changed.isEmpty { onDashboardRowsInvalidated?(changed) }
+      }
+    }
+    @Published var buildActions = Set<Int64>()
+    @Published var buildActionErrors: [Int64: String] = [:]
+    @Published var processes: [Int64: JenkinsProcess] = [:]
+    @Published var buildNotice = ""
+    private(set) var failedLaunchIDs = Set<Int64>()
+    var onDashboardRowsInvalidated: ((Set<Int64>) -> Void)?
+  }
+
   @MainActor final class AppModel: ObservableObject {
     let repositoryPulls = RepositoryPullState()
+    let buildRuntime = BuildRuntimeState()
     @Published var projects: [Project] = [] {
       didSet {
         projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
@@ -165,8 +192,6 @@
     var buildLogRefreshTask: Task<Void, Never>?
     var pendingLogRecordIDs: Set<Int64> = []
     private var dashboardRowsCache: [Int64: [DashboardBuildRow]] = [:]
-    private(set) var failedLaunchIDs = Set<Int64>()
-
     private func invalidateDashboardRows(for bindingIDs: Set<Int64>) {
       for id in bindingIDs {
         if let projectID = bindingProjectIDs[id] {
@@ -180,31 +205,24 @@
       let rows = DashboardBuildRow.make(projectID: projectID,
         repositories: projectsByID[projectID]?.repositories ?? [],
         bindings: bindingsByProject[projectID] ?? [], index: buildIndex,
-        launching: launching, failed: failedLaunchIDs,
+        launching: buildRuntime.launching, failed: buildRuntime.failedLaunchIDs,
         hiddenRepositoryTypes: projectsByID[projectID]?.hiddenRepositoryTypes ?? [])
       dashboardRowsCache[projectID] = rows
       return rows
     }
-    @Published var launching = Set<Int64>() {
-      didSet { invalidateDashboardRows(for: oldValue.symmetricDifference(launching)) }
-    }
-    @Published var buildLaunchErrors: [Int64: String] = [:] {
-      didSet {
-        let next = Set(buildLaunchErrors.keys)
-        invalidateDashboardRows(for: failedLaunchIDs.symmetricDifference(next))
-        failedLaunchIDs = next
-      }
-    }
-    @Published var buildActions = Set<Int64>()
-    @Published var buildActionErrors: [Int64: String] = [:]
-    @Published var processes: [Int64: JenkinsProcess] = [:]
     var monitorTasks: [Int64: Task<Void, Never>] = [:]
-    @Published var buildNotice = ""
     private var started = false
     // Scoped saves commit immediately, but do not republish the dashboard while
     // the editor sheet is open. Keep these flags outside ObservableObject state.
     private var editorNeedsRefresh = false
     private var editorScanSnapshot: (root: String, candidates: [ScanCandidate])?
+
+    init() {
+      buildRuntime.onDashboardRowsInvalidated = { [weak self] ids in
+        self?.invalidateDashboardRows(for: ids)
+      }
+    }
+
     func start() async {
       guard !started else { return }
       started = true
@@ -1282,7 +1300,7 @@
         layoutWidth: workspaceSize.width,
         availability: m.directoryAvailability, tools: m.repositoryTools,
         bindingsRevision: m.bindingsRevision, buildRevision: m.buildRevision,
-        launching: m.launching, failed: m.failedLaunchIDs, exportEnabled: m.store != nil,
+        runtime: m.buildRuntime, exportEnabled: m.store != nil,
         onOpenDetailPopup: { project in
           m.recordSearchSelection(project.id)
           detailPopup = ProjectDetailSession(project)
@@ -1335,8 +1353,8 @@
           }
         }.foregroundStyle(.secondary).font(.caption.monospacedDigit())
           .padding(.horizontal, margin).padding(.vertical, WorkspaceDesign.compact)
-        if !m.buildNotice.isEmpty {
-          Text(m.buildNotice).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
+        if !m.buildRuntime.buildNotice.isEmpty {
+          Text(m.buildRuntime.buildNotice).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
         }
       }
     }
@@ -1455,8 +1473,7 @@
     let tools: RepositoryToolAvailability
     let bindingsRevision: Int
     let buildRevision: Int
-    let launching: Set<Int64>
-    let failed: Set<Int64>
+    @ObservedObject var runtime: BuildRuntimeState
     let exportEnabled: Bool
     let onOpenDetailPopup: (Project) -> Void
     let onConfigure: (Project) -> Void
@@ -1467,7 +1484,9 @@
         && lhs.layoutWidth == rhs.layoutWidth
         && lhs.availability == rhs.availability && lhs.tools == rhs.tools
         && lhs.bindingsRevision == rhs.bindingsRevision && lhs.buildRevision == rhs.buildRevision
-        && lhs.launching == rhs.launching && lhs.failed == rhs.failed
+        && lhs.runtime === rhs.runtime
+        && lhs.runtime.launching == rhs.runtime.launching
+        && lhs.runtime.failedLaunchIDs == rhs.runtime.failedLaunchIDs
         && lhs.exportEnabled == rhs.exportEnabled
     }
     var body: some View {
