@@ -284,10 +284,10 @@ private struct GitRemoteBranchGroup: Identifiable {
     set { model.cherryPickInProgress = newValue }
   }
 
-  private var diffRows: [GitDiffRow] { diffRowsCache }
+  private var diffRows: [GitDiffRow] { model.diffRowsCache }
   private var selectedCommit: GitCommit? {
-    (!historyHasLoaded && historySelectedRef == nil ? snapshot?.commits : historyCommits)?
-      .first { $0.hash == selectedCommitHash }
+    (!model.historyHasLoaded && model.historySelectedRef == nil ? model.snapshot?.commits : model.historyCommits)?
+      .first { $0.hash == model.selectedCommitHash }
   }
   private func formattedCommitDate(_ value: String) -> String {
     guard let date = Self.commitDateParser.date(from: value) else { return value }
@@ -309,50 +309,50 @@ private struct GitRemoteBranchGroup: Identifiable {
   }()
 
   private func visibleDecorations(for commit: GitCommit) -> [String] {
-    historyShowRemoteBranches
+    model.historyShowRemoteBranches
       ? commit.decorations
       : commit.decorations.filter { !$0.hasPrefix("origin/") && !$0.contains("origin/") }
   }
-  private var selectedCommitFileDiffRows: [GitDiffRow] { selectedCommitFileDiffRowsCache }
+  private var selectedCommitFileDiffRows: [GitDiffRow] { model.selectedCommitFileDiffRowsCache }
   private var rebaseTargets: [String] {
-    Array(Set((snapshot?.branches ?? []) + (snapshot?.remoteBranches ?? [])))
-      .sorted().filter { $0 != snapshot?.branch }
+    Array(Set((model.snapshot?.branches ?? []) + (model.snapshot?.remoteBranches ?? [])))
+      .sorted().filter { $0 != model.snapshot?.branch }
   }
   private var hasTextConflict: Bool {
-    conflictVersions?.working != nil || conflictVersions?.ours != nil ||
-      conflictVersions?.theirs != nil || conflictVersions?.base != nil
+    model.conflictVersions?.working != nil || model.conflictVersions?.ours != nil ||
+      model.conflictVersions?.theirs != nil || model.conflictVersions?.base != nil
   }
 
   private var selectedChange: GitChange? {
-    guard let selectedPath else { return nil }
-    let preferred = selectedDiffIsStaged ? snapshot?.staged : snapshot?.unstaged
-    let fallback = selectedDiffIsStaged ? snapshot?.unstaged : snapshot?.staged
-    return preferred?.first { $0.path == selectedPath }
-      ?? fallback?.first { $0.path == selectedPath }
+    guard let model.selectedPath else { return nil }
+    let preferred = model.selectedDiffIsStaged ? model.snapshot?.staged : model.snapshot?.unstaged
+    let fallback = model.selectedDiffIsStaged ? model.snapshot?.unstaged : model.snapshot?.staged
+    return preferred?.first { $0.path == model.selectedPath }
+      ?? fallback?.first { $0.path == model.selectedPath }
   }
 
   var body: some View {
     VStack(spacing: 0) {
       header
       Divider()
-      if let snapshot {
+      if let model.snapshot {
         VStack(spacing: 0) {
           HStack(spacing: 0) {
-            referenceSidebar(snapshot)
+            referenceSidebar(model.snapshot)
               .frame(width: 270)
             Rectangle().fill(.quaternary).frame(width: 1)
             Group {
-              if showingWorkingCopy {
-                fileStatusWorkspace(snapshot)
+              if model.showingWorkingCopy {
+                fileStatusWorkspace(model.snapshot)
               } else {
-                commitHistoryWorkspace(snapshot)
+                commitHistoryWorkspace(model.snapshot)
               }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           Divider()
-          commitBar(snapshot)
+          commitBar(model.snapshot)
         }
       } else if model.isBusy {
         ProgressView(model.busyTitle.isEmpty ? "正在读取 Git 状态…" : model.busyTitle)
@@ -369,13 +369,13 @@ private struct GitRemoteBranchGroup: Identifiable {
       }
     }
     .task(id: directory.path) {
-      if isActive && snapshot == nil { refresh(forceFull: true) }
+      if isActive && model.snapshot == nil { refresh(forceFull: true) }
     }
     .onChange(of: isActive) { _, active in
       guard active, !model.isClosed else { return }
-      if snapshot == nil { refresh(forceFull: true) } else { refresh() }
+      if model.snapshot == nil { refresh(forceFull: true) } else { refresh() }
     }
-    .onChange(of: historySearchText) { _ in rebuildCommitGraphCache() }
+    .onChange(of: model.historySearchText) { _ in rebuildCommitGraphCache() }
     .alert("Git 操作失败", isPresented: Binding(
       get: { model.errorMessage != nil },
       set: { if !$0 { model.errorMessage = nil } }
@@ -385,47 +385,47 @@ private struct GitRemoteBranchGroup: Identifiable {
       Text(model.errorMessage ?? "")
     }
     .confirmationDialog(
-      pendingDiscardChange != nil ? "丢弃未暂存的文件更改？" : (pendingDropStashReference != nil ? "删除此 Stash？" : "删除本地分支？"),
+      model.pendingDiscardChange != nil ? "丢弃未暂存的文件更改？" : (model.pendingDropStashReference != nil ? "删除此 Stash？" : "删除本地分支？"),
       isPresented: Binding(
-        get: { pendingDiscardChange != nil || pendingDropStashReference != nil || pendingDeleteBranch != nil },
-        set: { if !$0 { pendingDiscardChange = nil; pendingDropStashReference = nil; pendingDeleteBranch = nil } }
+        get: { model.pendingDiscardChange != nil || model.pendingDropStashReference != nil || model.pendingDeleteBranch != nil },
+        set: { if !$0 { model.pendingDiscardChange = nil; model.pendingDropStashReference = nil; model.pendingDeleteBranch = nil } }
       ),
       titleVisibility: .visible
     ) {
-      if let change = pendingDiscardChange {
+      if let change = model.pendingDiscardChange {
         Button("丢弃更改", role: .destructive) {
           let path = change.path
           let untracked = change.isUntracked
-          pendingDiscardChange = nil
+          model.pendingDiscardChange = nil
           run("丢弃文件更改") {
             try await GitManager.discardWorktreeChanges(
               directory: directory, executable: gitExecutable, path: path, untracked: untracked
             )
           }
         }
-      } else if let reference = pendingDropStashReference {
+      } else if let reference = model.pendingDropStashReference {
         Button("删除 Stash", role: .destructive) {
-          pendingDropStashReference = nil
+          model.pendingDropStashReference = nil
           run("删除 Stash") {
             try await GitManager.stashDrop(directory: directory, executable: gitExecutable, reference: reference)
             loadStashes()
           }
         }
-      } else if let branch = pendingDeleteBranch {
+      } else if let branch = model.pendingDeleteBranch {
         Button("删除本地分支", role: .destructive) {
-          pendingDeleteBranch = nil
+          model.pendingDeleteBranch = nil
           run("删除分支") {
             try await GitManager.deleteBranch(directory: directory, executable: gitExecutable, branch: branch)
           }
         }
       }
       Button("取消", role: .cancel) {
-        pendingDiscardChange = nil
-        pendingDropStashReference = nil
-        pendingDeleteBranch = nil
+        model.pendingDiscardChange = nil
+        model.pendingDropStashReference = nil
+        model.pendingDeleteBranch = nil
       }
     } message: {
-      Text(pendingDiscardChange?.path ?? pendingDropStashReference ?? pendingDeleteBranch ?? "此操作无法撤销。")
+      Text(model.pendingDiscardChange?.path ?? model.pendingDropStashReference ?? model.pendingDeleteBranch ?? "此操作无法撤销。")
     }
     .sheet(isPresented: $model.showConflictResolver) {
       conflictResolverSheet
@@ -445,18 +445,18 @@ private struct GitRemoteBranchGroup: Identifiable {
           .textFieldStyle(.roundedBorder)
         HStack {
           Spacer()
-          Button("取消") { newBranchName = ""; showCreateBranch = false }
+          Button("取消") { model.newBranchName = ""; model.showCreateBranch = false }
             .keyboardShortcut(.cancelAction)
           Button("创建并切换") {
-            let name = newBranchName.trimmingCharacters(in: .whitespacesAndNewlines)
-            showCreateBranch = false
+            let name = model.newBranchName.trimmingCharacters(in: .whitespacesAndNewlines)
+            model.showCreateBranch = false
             run("创建分支") {
               try await GitManager.createBranch(directory: directory, executable: gitExecutable, branch: name)
-              newBranchName = ""
+              model.newBranchName = ""
             }
           }
           .keyboardShortcut(.defaultAction)
-          .disabled(newBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          .disabled(model.newBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
       }
       .padding(20)
@@ -476,27 +476,27 @@ private struct GitRemoteBranchGroup: Identifiable {
         Text(directory.path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }
       Spacer()
-      if let snapshot {
+      if let model.snapshot {
         Menu {
-          ForEach(snapshot.branches, id: \.self) { branch in
+          ForEach(model.snapshot.branches, id: \.self) { branch in
             Button {
               run("切换分支") {
                 try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
               }
             } label: {
-              if branch == snapshot.branch {
+              if branch == model.snapshot.branch {
                 Label(branch, systemImage: "checkmark")
               } else {
                 Text(branch)
               }
             }
-            .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress || branch == snapshot.branch)
+            .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress || branch == model.snapshot.branch)
           }
           Divider()
-          Button("新建分支…", systemImage: "plus") { showCreateBranch = true }
+          Button("新建分支…", systemImage: "plus") { model.showCreateBranch = true }
             .disabled(model.isBusy)
         } label: {
-          Label(snapshot.branch, systemImage: "arrow.triangle.branch")
+          Label(model.snapshot.branch, systemImage: "arrow.triangle.branch")
             .font(.callout.weight(.medium))
             .padding(.horizontal, 10).padding(.vertical, 7)
             .background(Color.secondary.opacity(0.09), in: Capsule())
@@ -510,11 +510,11 @@ private struct GitRemoteBranchGroup: Identifiable {
       WorkspaceIconButton(symbol: "arrow.down.circle", title: "Pull 拉取更新") {
         run("Pull") { try await GitManager.pull(directory: directory, executable: gitExecutable) }
       }
-      .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
       WorkspaceIconButton(symbol: "arrow.up.to.line", title: "Push 推送提交") {
         run("Push") { try await GitManager.push(directory: directory, executable: gitExecutable) }
       }
-      .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
       if model.isBusy { ProgressView().controlSize(.small) }
       WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新 Git 状态") { refresh(forceFull: true) }
         .disabled(model.isBusy)
@@ -528,9 +528,9 @@ private struct GitRemoteBranchGroup: Identifiable {
         Button("Push", systemImage: "arrow.up.to.line") {
           run("Push") { try await GitManager.push(directory: directory, executable: gitExecutable) }
         }
-        if let snapshot {
+        if let model.snapshot {
           Menu("合并分支", systemImage: "arrow.triangle.merge") {
-            ForEach(snapshot.branches.filter { $0 != snapshot.branch }, id: \.self) { branch in
+            ForEach(model.snapshot.branches.filter { $0 != model.snapshot.branch }, id: \.self) { branch in
               Button(branch) {
                 run("合并分支 \(branch)") {
                   try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
@@ -538,25 +538,25 @@ private struct GitRemoteBranchGroup: Identifiable {
               }
             }
           }
-          .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+          .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
         }
         Divider()
         Button("保存 Stash…", systemImage: "archivebox") {
           saveStash()
         }
-        .disabled(rebaseInProgress || cherryPickInProgress)
+        .disabled(model.rebaseInProgress || model.cherryPickInProgress)
         Button("管理 Stash…", systemImage: "tray.full") {
           loadStashes()
-          showStashPanel = true
+          model.showStashPanel = true
         }
-        .disabled(rebaseInProgress || cherryPickInProgress)
+        .disabled(model.rebaseInProgress || model.cherryPickInProgress)
         Button("Rebase…", systemImage: "arrow.trianglehead.branch") {
-          rebaseTarget = snapshot?.branches.first(where: { $0 != snapshot?.branch })
-            ?? snapshot?.remoteBranches.first ?? ""
-          showRebasePanel = true
+          model.rebaseTarget = model.snapshot?.branches.first(where: { $0 != model.snapshot?.branch })
+            ?? model.snapshot?.remoteBranches.first ?? ""
+          model.showRebasePanel = true
         }
-        .disabled(cherryPickInProgress)
-        if rebaseInProgress {
+        .disabled(model.cherryPickInProgress)
+        if model.rebaseInProgress {
           Divider()
           Button("继续 Rebase", systemImage: "arrow.right.circle") {
             run("继续 Rebase") { try await GitManager.rebaseContinue(directory: directory, executable: gitExecutable) }
@@ -568,7 +568,7 @@ private struct GitRemoteBranchGroup: Identifiable {
             run("终止 Rebase") { try await GitManager.rebaseAbort(directory: directory, executable: gitExecutable) }
           }
         }
-        if cherryPickInProgress {
+        if model.cherryPickInProgress {
           Divider()
           Button("继续 Cherry-pick") {
             run("继续 Cherry-pick") { try await GitManager.cherryPickContinue(directory: directory, executable: gitExecutable) }
@@ -592,7 +592,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   }
 
 
-  /// SourceTree-style working copy: changed files on the left, selected file diff on the right.
+  /// SourceTree-style working copy: changed files on the left, selected file model.diff on the right.
   private func fileStatusWorkspace(_ value: GitRepositorySnapshot) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
@@ -611,7 +611,7 @@ private struct GitRemoteBranchGroup: Identifiable {
       .padding(.horizontal, WorkspaceDesign.page)
       .padding(.vertical, 10)
       Divider()
-      if selectedPath != nil {
+      if model.selectedPath != nil {
         diffPanel
       } else {
         ContentUnavailableView(
@@ -636,16 +636,16 @@ private struct GitRemoteBranchGroup: Identifiable {
         TextField("搜索提交说明、作者或 SHA", text: $model.historySearchText)
           .textFieldStyle(.plain)
           .font(.body)
-        if !historySearchText.isEmpty {
-          Button { historySearchText = "" } label: {
+        if !model.historySearchText.isEmpty {
+          Button { model.historySearchText = "" } label: {
             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
           }.buttonStyle(.plain)
         }
         Divider().frame(height: 22)
         Toggle("远程分支", isOn: $model.historyShowRemoteBranches)
           .toggleStyle(.checkbox).font(.caption)
-          .onChange(of: historyShowRemoteBranches) { _ in
-            loadHistory(ref: historySelectedRef)
+          .onChange(of: model.historyShowRemoteBranches) { _ in
+            loadHistory(ref: model.historySelectedRef)
           }
       }
       .padding(.horizontal, 12)
@@ -669,23 +669,23 @@ private struct GitRemoteBranchGroup: Identifiable {
 
       ScrollView {
         LazyVStack(spacing: 0) {
-          ForEach(Array(filteredCommitGraphRows.enumerated()), id: \.element.commit.hash) { index, row in
+          ForEach(Array(model.filteredCommitGraphRows.enumerated()), id: \.element.commit.hash) { index, row in
             commitGraphItem(row)
               .onAppear {
-                guard historySearchText.isEmpty,
-                      index >= max(0, filteredCommitGraphRows.count - 25) else { return }
+                guard model.historySearchText.isEmpty,
+                      index >= max(0, model.filteredCommitGraphRows.count - 25) else { return }
                 loadMoreHistoryIfNeeded()
               }
           }
-          if isLoadingMoreHistory {
+          if model.isLoadingMoreHistory {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
               Text("正在加载更早的提交…").font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity).padding(12)
-          } else if historyCanLoadMore && historySearchText.isEmpty {
+          } else if model.historyCanLoadMore && model.historySearchText.isEmpty {
             Color.clear.frame(height: 1).onAppear { loadMoreHistoryIfNeeded() }
-          } else if historyHasLoaded && !historyCanLoadMore {
+          } else if model.historyHasLoaded && !model.historyCanLoadMore {
             Text("已加载全部提交记录")
               .font(.caption2).foregroundStyle(.tertiary)
               .frame(maxWidth: .infinity).padding(10)
@@ -727,15 +727,15 @@ private struct GitRemoteBranchGroup: Identifiable {
           }
           referenceSection("本地分支", symbol: "arrow.triangle.branch") {
             referenceItem("所有分支", symbol: "point.3.connected.trianglepath.dotted",
-                          detail: nil, selected: !showingWorkingCopy && historySelectedRef == nil) {
-              showingWorkingCopy = false
+                          detail: nil, selected: !model.showingWorkingCopy && model.historySelectedRef == nil) {
+              model.showingWorkingCopy = false
               loadHistory(ref: nil)
             }
             ForEach(value.branches, id: \.self) { branch in
               referenceItem(branch, symbol: branch == value.branch ? "checkmark.circle.fill" : "arrow.branch",
                             detail: branch == value.branch ? "当前" : nil,
-                            selected: historySelectedRef == "refs/heads/\(branch)" || (historySelectedRef == nil && branch == value.branch)) {
-                showingWorkingCopy = false
+                            selected: model.historySelectedRef == "refs/heads/\(branch)" || (model.historySelectedRef == nil && branch == value.branch)) {
+                model.showingWorkingCopy = false
                 loadHistory(ref: "refs/heads/\(branch)")
               } doubleClick: {
                 run("切换分支 \(branch)") {
@@ -748,21 +748,21 @@ private struct GitRemoteBranchGroup: Identifiable {
                     try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
                   }
                 }
-                .disabled(model.isBusy || branch == value.branch || rebaseInProgress || cherryPickInProgress)
+                .disabled(model.isBusy || branch == value.branch || model.rebaseInProgress || model.cherryPickInProgress)
                 Button("合并到当前分支", systemImage: "arrow.triangle.merge") {
                   run("合并分支 \(branch)") {
                     try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
                   }
                 }
-                .disabled(model.isBusy || branch == value.branch || rebaseInProgress || cherryPickInProgress)
+                .disabled(model.isBusy || branch == value.branch || model.rebaseInProgress || model.cherryPickInProgress)
                 Divider()
                 Button("复制分支名称", systemImage: "doc.on.doc") { copyToPasteboard(branch) }
                 if branch != value.branch {
                   Divider()
                   Button("删除本地分支…", systemImage: "trash", role: .destructive) {
-                    pendingDeleteBranch = branch
+                    model.pendingDeleteBranch = branch
                   }
-                  .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+                  .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
                 }
               }
             }
@@ -773,9 +773,9 @@ private struct GitRemoteBranchGroup: Identifiable {
                 referenceItem(
                   branch.replacingOccurrences(of: "\(group.remote)/", with: ""),
                   symbol: "arrow.branch", detail: nil,
-                  selected: historySelectedRef == "refs/remotes/\(branch)"
+                  selected: model.historySelectedRef == "refs/remotes/\(branch)"
                 ) {
-                  showingWorkingCopy = false
+                  model.showingWorkingCopy = false
                   loadHistory(ref: "refs/remotes/\(branch)")
                 } doubleClick: {
                   run("检出远程分支 \(branch)") {
@@ -792,13 +792,13 @@ private struct GitRemoteBranchGroup: Identifiable {
                       )
                     }
                   }
-                  .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+                  .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
                   Button("合并到当前分支", systemImage: "arrow.triangle.merge") {
                     run("合并分支 \(branch)") {
                       try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
                     }
                   }
-                  .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+                  .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
                   Divider()
                   Button("复制远程分支名称", systemImage: "doc.on.doc") { copyToPasteboard(branch) }
                 }
@@ -811,8 +811,8 @@ private struct GitRemoteBranchGroup: Identifiable {
             } else {
               ForEach(value.tags, id: \.self) { tag in
                 referenceItem(tag, symbol: "tag", detail: nil,
-                              selected: historySelectedRef == "refs/tags/\(tag)") {
-                showingWorkingCopy = false
+                              selected: model.historySelectedRef == "refs/tags/\(tag)") {
+                model.showingWorkingCopy = false
                 loadHistory(ref: "refs/tags/\(tag)")
               }
                 .contextMenu {
@@ -821,7 +821,7 @@ private struct GitRemoteBranchGroup: Identifiable {
                       try await GitManager.checkoutTag(directory: directory, executable: gitExecutable, tag: tag)
                     }
                   }
-                  .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+                  .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
                   Button("复制标签名称", systemImage: "doc.on.doc") { copyToPasteboard(tag) }
                 }
               }
@@ -830,7 +830,7 @@ private struct GitRemoteBranchGroup: Identifiable {
           referenceSection("储藏", symbol: "archivebox") {
             referenceItem("Stash 管理", symbol: "tray.full", detail: nil, selected: false) {
               loadStashes()
-              showStashPanel = true
+              model.showStashPanel = true
             }
           }
         }
@@ -847,32 +847,32 @@ private struct GitRemoteBranchGroup: Identifiable {
     VStack(alignment: .leading, spacing: 5) {
       Button {
         if title == "工作副本" {
-          showingWorkingCopy = true
+          model.showingWorkingCopy = true
         }
-        if collapsedReferenceSections.contains(title) {
-          collapsedReferenceSections.remove(title)
+        if model.collapsedReferenceSections.contains(title) {
+          model.collapsedReferenceSections.remove(title)
         } else {
-          collapsedReferenceSections.insert(title)
+          model.collapsedReferenceSections.insert(title)
         }
       } label: {
         HStack(spacing: 7) {
-          Image(systemName: collapsedReferenceSections.contains(title) ? "chevron.right" : "chevron.down")
+          Image(systemName: model.collapsedReferenceSections.contains(title) ? "chevron.right" : "chevron.down")
             .font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary).frame(width: 10)
           Label(title, systemImage: symbol)
             .font(.caption.weight(.semibold))
-            .foregroundStyle(title == "工作副本" && showingWorkingCopy ? Color.accentColor : Color.secondary)
+            .foregroundStyle(title == "工作副本" && model.showingWorkingCopy ? Color.accentColor : Color.secondary)
           Spacer(minLength: 0)
-          if title == "工作副本" && showingWorkingCopy {
+          if title == "工作副本" && model.showingWorkingCopy {
             Circle().fill(Color.accentColor).frame(width: 5, height: 5)
           }
         }
         .padding(.horizontal, 7).padding(.vertical, 4)
-        .background(title == "工作副本" && showingWorkingCopy ? Color.accentColor.opacity(0.09) : .clear,
+        .background(title == "工作副本" && model.showingWorkingCopy ? Color.accentColor.opacity(0.09) : .clear,
                     in: RoundedRectangle(cornerRadius: 5))
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      if !collapsedReferenceSections.contains(title) { content() }
+      if !model.collapsedReferenceSections.contains(title) { content() }
     }
   }
 
@@ -905,11 +905,11 @@ private struct GitRemoteBranchGroup: Identifiable {
     let commit = row.commit
     return Button {
       model.selectionRevision += 1
-      selectedPath = nil
-      diff = ""
-      diffRowsCache = []
-      isLoadingDiff = false
-      selectedCommitHash = commit.hash
+      model.selectedPath = nil
+      model.diff = ""
+      model.diffRowsCache = []
+      model.isLoadingDiff = false
+      model.selectedCommitHash = commit.hash
       loadSelectedCommitDiff()
     } label: {
       HStack(spacing: 8) {
@@ -917,7 +917,7 @@ private struct GitRemoteBranchGroup: Identifiable {
           .frame(width: 92, height: 40, alignment: .leading)
         HStack(spacing: 6) {
           Text(commit.message)
-            .font(.system(.callout, weight: selectedCommitHash == commit.hash ? .semibold : .regular))
+            .font(.system(.callout, weight: model.selectedCommitHash == commit.hash ? .semibold : .regular))
             .lineLimit(1)
           if commit.isMerge {
             Text("MERGE")
@@ -951,7 +951,7 @@ private struct GitRemoteBranchGroup: Identifiable {
       }
       .padding(.horizontal, 8)
       .frame(height: 40)
-      .background(selectedCommitHash == commit.hash ? Color.accentColor.opacity(0.11) : .clear,
+      .background(model.selectedCommitHash == commit.hash ? Color.accentColor.opacity(0.11) : .clear,
                   in: RoundedRectangle(cornerRadius: 6))
       .contentShape(Rectangle())
     }
@@ -962,7 +962,7 @@ private struct GitRemoteBranchGroup: Identifiable {
           try await GitManager.cherryPick(directory: directory, executable: gitExecutable, commit: commit.hash)
         }
       }
-      .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
       Divider()
       Button("复制 Commit SHA", systemImage: "doc.on.doc") { copyToPasteboard(commit.hash) }
       Button("复制提交说明", systemImage: "text.quote") { copyToPasteboard(commit.message) }
@@ -1019,8 +1019,8 @@ private struct GitRemoteBranchGroup: Identifiable {
               Text(commit.hash).font(.system(.caption2, design: .monospaced))
                 .textSelection(.enabled).lineLimit(1)
               Button { copyCommitSHA(commit.hash, key: "commit") } label: {
-                Image(systemName: copiedSHAKey == "commit" ? "checkmark" : "doc.on.doc")
-                  .font(.caption2).foregroundStyle(copiedSHAKey == "commit" ? .green : .secondary)
+                Image(systemName: model.copiedSHAKey == "commit" ? "checkmark" : "doc.on.doc")
+                  .font(.caption2).foregroundStyle(model.copiedSHAKey == "commit" ? .green : .secondary)
               }
               .buttonStyle(.plain).help("复制 Commit SHA")
             }
@@ -1031,9 +1031,9 @@ private struct GitRemoteBranchGroup: Identifiable {
                 Text(parent).font(.system(.caption2, design: .monospaced))
                   .textSelection(.enabled).lineLimit(1)
                 Button { copyCommitSHA(parent, key: "parent-\(index)") } label: {
-                  Image(systemName: copiedSHAKey == "parent-\(index)" ? "checkmark" : "doc.on.doc")
+                  Image(systemName: model.copiedSHAKey == "parent-\(index)" ? "checkmark" : "doc.on.doc")
                     .font(.caption2)
-                    .foregroundStyle(copiedSHAKey == "parent-\(index)" ? .green : .secondary)
+                    .foregroundStyle(model.copiedSHAKey == "parent-\(index)" ? .green : .secondary)
                 }
                 .buttonStyle(.plain).help("复制父提交 SHA")
               }
@@ -1052,16 +1052,16 @@ private struct GitRemoteBranchGroup: Identifiable {
             Label("Cherry-pick", systemImage: "arrow.turn.down.right")
           }
           .buttonStyle(.bordered)
-          .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+          .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
         }
       }
       .padding(.horizontal, WorkspaceDesign.page)
       .padding(.vertical, 8)
       Divider()
-      if isLoadingCommitDiff {
+      if model.isLoadingCommitDiff {
         ProgressView("正在读取提交文件…")
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else if selectedCommitFiles.isEmpty {
+      } else if model.selectedCommitFiles.isEmpty {
         ContentUnavailableView("该提交没有文件变更", systemImage: "doc.text")
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
@@ -1070,14 +1070,14 @@ private struct GitRemoteBranchGroup: Identifiable {
             HStack {
               Text("变更文件").font(.caption.weight(.semibold))
               Spacer()
-              Text("\(selectedCommitFiles.count)")
+              Text("\(model.selectedCommitFiles.count)")
                 .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
             Divider()
             ScrollView {
               LazyVStack(spacing: 2) {
-                ForEach(selectedCommitFiles) { file in
+                ForEach(model.selectedCommitFiles) { file in
                   Button {
                     loadSelectedCommitFileDiff(file.path)
                   } label: {
@@ -1099,7 +1099,7 @@ private struct GitRemoteBranchGroup: Identifiable {
                       Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 8).padding(.vertical, 6)
-                    .background(selectedCommitFilePath == file.path
+                    .background(model.selectedCommitFilePath == file.path
                                 ? Color.accentColor.opacity(0.13) : .clear,
                                 in: RoundedRectangle(cornerRadius: 5))
                     .contentShape(Rectangle())
@@ -1124,18 +1124,18 @@ private struct GitRemoteBranchGroup: Identifiable {
           Rectangle().fill(.quaternary).frame(width: 1)
           VStack(alignment: .leading, spacing: 0) {
             HStack {
-              Text(selectedCommitFilePath ?? "选择文件查看差异")
+              Text(model.selectedCommitFilePath ?? "选择文件查看差异")
                 .font(.caption.weight(.medium))
                 .lineLimit(1).truncationMode(.middle)
               Spacer()
-              if let file = selectedCommitFiles.first(where: { $0.path == selectedCommitFilePath }) {
+              if let file = model.selectedCommitFiles.first(where: { $0.path == model.selectedCommitFilePath }) {
                 Text(file.statusLabel)
                   .font(.caption2).foregroundStyle(commitFileStatusColor(file.status))
               }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
             Divider()
-            if isLoadingSelectedCommitFileDiff {
+            if model.isLoadingSelectedCommitFileDiff {
               ProgressView("正在读取文件差异…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if !selectedCommitFileDiffRows.isEmpty {
@@ -1146,9 +1146,9 @@ private struct GitRemoteBranchGroup: Identifiable {
                 .textSelection(.enabled)
                 .padding(WorkspaceDesign.row)
               }
-            } else if !selectedCommitFileDiff.isEmpty {
+            } else if !model.selectedCommitFileDiff.isEmpty {
               ScrollView([.vertical, .horizontal]) {
-                Text(selectedCommitFileDiff)
+                Text(model.selectedCommitFileDiff)
                   .font(.system(.caption, design: .monospaced))
                   .textSelection(.enabled)
                   .frame(maxWidth: .infinity, alignment: .leading)
@@ -1174,75 +1174,75 @@ private struct GitRemoteBranchGroup: Identifiable {
   }
 
   private func loadHistory(ref: String?) {
-    historyRequestID += 1
-    let requestID = historyRequestID
-    historySelectedRef = ref
-    historyCommits = []
-    filteredCommitGraphRows = []
-    historyHasLoaded = false
-    historyOffset = 0
-    historyCanLoadMore = true
-    isLoadingMoreHistory = false
-    selectedCommitHash = nil
-    isLoadingCommitDiff = true
-    selectedCommitFiles = []
-    selectedCommitFilePath = nil
+    model.historyRequestID += 1
+    let requestID = model.historyRequestID
+    model.historySelectedRef = ref
+    model.historyCommits = []
+    model.filteredCommitGraphRows = []
+    model.historyHasLoaded = false
+    model.historyOffset = 0
+    model.historyCanLoadMore = true
+    model.isLoadingMoreHistory = false
+    model.selectedCommitHash = nil
+    model.isLoadingCommitDiff = true
+    model.selectedCommitFiles = []
+    model.selectedCommitFilePath = nil
     setSelectedCommitFileDiff("")
     Task {
       do {
         let commits = try await GitManager.commitHistoryPage(
           directory: directory, executable: gitExecutable, ref: ref,
-          offset: 0, limit: 100, includeRemoteBranches: historyShowRemoteBranches
+          offset: 0, limit: 100, includeRemoteBranches: model.historyShowRemoteBranches
         )
-        guard historyRequestID == requestID, historySelectedRef == ref else { return }
-        historyCommits = commits
+        guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
+        model.historyCommits = commits
         rebuildCommitGraphCache()
-        historyHasLoaded = true
-        historyOffset = commits.count
-        historyCanLoadMore = commits.count == 100
-        selectedCommitHash = commits.first?.hash
-        isLoadingCommitDiff = false
+        model.historyHasLoaded = true
+        model.historyOffset = commits.count
+        model.historyCanLoadMore = commits.count == 100
+        model.selectedCommitHash = commits.first?.hash
+        model.isLoadingCommitDiff = false
         loadSelectedCommitDiff()
       } catch {
-        guard historyRequestID == requestID, historySelectedRef == ref else { return }
-        historyHasLoaded = true
-        historyCommits = []
+        guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
+        model.historyHasLoaded = true
+        model.historyCommits = []
         rebuildCommitGraphCache()
-        historyCanLoadMore = false
-        isLoadingCommitDiff = false
+        model.historyCanLoadMore = false
+        model.isLoadingCommitDiff = false
         model.errorMessage = error.localizedDescription
       }
     }
   }
 
   private func loadMoreHistoryIfNeeded() {
-    guard historyHasLoaded, historyCanLoadMore, !isLoadingMoreHistory,
-          historySearchText.isEmpty else { return }
-    let requestID = historyRequestID
-    let ref = historySelectedRef
-    let offset = historyOffset
-    isLoadingMoreHistory = true
+    guard model.historyHasLoaded, model.historyCanLoadMore, !model.isLoadingMoreHistory,
+          model.historySearchText.isEmpty else { return }
+    let requestID = model.historyRequestID
+    let ref = model.historySelectedRef
+    let offset = model.historyOffset
+    model.isLoadingMoreHistory = true
     Task {
       do {
         let commits = try await GitManager.commitHistoryPage(
           directory: directory, executable: gitExecutable, ref: ref,
-          offset: offset, limit: 100, includeRemoteBranches: historyShowRemoteBranches
+          offset: offset, limit: 100, includeRemoteBranches: model.historyShowRemoteBranches
         )
-        guard historyRequestID == requestID, historySelectedRef == ref,
-              historyOffset == offset else { return }
+        guard model.historyRequestID == requestID, model.historySelectedRef == ref,
+              model.historyOffset == offset else { return }
         if commits.isEmpty {
-          historyCanLoadMore = false
+          model.historyCanLoadMore = false
         } else {
-          var known = Set(historyCommits.map(\.hash))
-          historyCommits.append(contentsOf: commits.filter { known.insert($0.hash).inserted })
+          var known = Set(model.historyCommits.map(\.hash))
+          model.historyCommits.append(contentsOf: commits.filter { known.insert($0.hash).inserted })
           rebuildCommitGraphCache()
-          historyOffset += commits.count
-          historyCanLoadMore = commits.count == 100
+          model.historyOffset += commits.count
+          model.historyCanLoadMore = commits.count == 100
         }
-        isLoadingMoreHistory = false
+        model.isLoadingMoreHistory = false
       } catch {
-        guard historyRequestID == requestID else { return }
-        isLoadingMoreHistory = false
+        guard model.historyRequestID == requestID else { return }
+        model.isLoadingMoreHistory = false
         model.errorMessage = error.localizedDescription
       }
     }
@@ -1264,29 +1264,29 @@ private struct GitRemoteBranchGroup: Identifiable {
   private func copyCommitSHA(_ sha: String, key: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(sha, forType: .string)
-    copiedSHAKey = key
+    model.copiedSHAKey = key
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-      if copiedSHAKey == key { copiedSHAKey = nil }
+      if model.copiedSHAKey == key { model.copiedSHAKey = nil }
     }
   }
 
   private func setSelectedCommitFileDiff(_ value: String) {
-    selectedCommitFileDiff = value
-    selectedCommitFileDiffRowsCache = value.isEmpty ? [] : GitManager.diffRows(value)
+    model.selectedCommitFileDiff = value
+    model.selectedCommitFileDiffRowsCache = value.isEmpty ? [] : GitManager.diffRows(value)
   }
 
   private func rebuildCommitGraphCache() {
-    graphRequestID += 1
-    let requestID = graphRequestID
-    let commits = historyCommits
-    let query = historySearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    model.graphRequestID += 1
+    let requestID = model.graphRequestID
+    let commits = model.historyCommits
+    let query = model.historySearchText.trimmingCharacters(in: .whitespacesAndNewlines)
     Task {
       let rows = await Task.detached(priority: .utility) {
         GitManager.commitGraphRows(commits)
       }.value
-      guard graphRequestID == requestID,
-            historySearchText.trimmingCharacters(in: .whitespacesAndNewlines) == query else { return }
-      filteredCommitGraphRows = rows.filter { row in
+      guard model.graphRequestID == requestID,
+            model.historySearchText.trimmingCharacters(in: .whitespacesAndNewlines) == query else { return }
+      model.filteredCommitGraphRows = rows.filter { row in
         let commit = row.commit
         let labels = visibleDecorations(for: commit)
         return query.isEmpty ||
@@ -1300,54 +1300,54 @@ private struct GitRemoteBranchGroup: Identifiable {
 
   private func loadSelectedCommitDiff() {
     guard let commit = selectedCommit else {
-      selectedCommitFiles = []
-      selectedCommitFilePath = nil
+      model.selectedCommitFiles = []
+      model.selectedCommitFilePath = nil
       setSelectedCommitFileDiff("")
       return
     }
     let hash = commit.hash
-    isLoadingCommitDiff = true
-    selectedCommitFiles = []
-    selectedCommitFilePath = nil
+    model.isLoadingCommitDiff = true
+    model.selectedCommitFiles = []
+    model.selectedCommitFilePath = nil
     setSelectedCommitFileDiff("")
     Task {
       do {
         let files = try await GitManager.commitFiles(
           directory: directory, executable: gitExecutable, commit: hash
         )
-        guard selectedCommitHash == hash else { return }
-        selectedCommitFiles = files
-        isLoadingCommitDiff = false
+        guard model.selectedCommitHash == hash else { return }
+        model.selectedCommitFiles = files
+        model.isLoadingCommitDiff = false
         if let first = files.first { loadSelectedCommitFileDiff(first.path) }
       } catch {
-        guard selectedCommitHash == hash else { return }
-        selectedCommitFiles = []
+        guard model.selectedCommitHash == hash else { return }
+        model.selectedCommitFiles = []
         setSelectedCommitFileDiff(error.localizedDescription)
-        isLoadingCommitDiff = false
+        model.isLoadingCommitDiff = false
       }
     }
   }
 
   private func loadSelectedCommitFileDiff(_ path: String) {
-    guard let hash = selectedCommitHash else { return }
-    selectedCommitFilePath = path
+    guard let hash = model.selectedCommitHash else { return }
+    model.selectedCommitFilePath = path
     setSelectedCommitFileDiff("")
-    isLoadingSelectedCommitFileDiff = true
+    model.isLoadingSelectedCommitFileDiff = true
     Task {
       do {
         let value = try await GitManager.commitFileDiff(
           directory: directory, executable: gitExecutable, commit: hash, path: path
         )
-        guard selectedCommitHash == hash, selectedCommitFilePath == path else { return }
+        guard model.selectedCommitHash == hash, model.selectedCommitFilePath == path else { return }
         let rows = await GitManager.diffRowsAsync(value)
-        guard selectedCommitHash == hash, selectedCommitFilePath == path else { return }
-        selectedCommitFileDiff = value
-        selectedCommitFileDiffRowsCache = rows
-        isLoadingSelectedCommitFileDiff = false
+        guard model.selectedCommitHash == hash, model.selectedCommitFilePath == path else { return }
+        model.selectedCommitFileDiff = value
+        model.selectedCommitFileDiffRowsCache = rows
+        model.isLoadingSelectedCommitFileDiff = false
       } catch {
-        guard selectedCommitHash == hash, selectedCommitFilePath == path else { return }
+        guard model.selectedCommitHash == hash, model.selectedCommitFilePath == path else { return }
         setSelectedCommitFileDiff(error.localizedDescription)
-        isLoadingSelectedCommitFileDiff = false
+        model.isLoadingSelectedCommitFileDiff = false
       }
     }
   }
@@ -1396,7 +1396,7 @@ private struct GitRemoteBranchGroup: Identifiable {
                   .foregroundStyle(.secondary)
               }
               .padding(.horizontal, 7).padding(.vertical, 7)
-              .background(selectedPath == change.path && selectedDiffIsStaged == staged
+              .background(model.selectedPath == change.path && model.selectedDiffIsStaged == staged
                           ? Color.accentColor.opacity(0.13) : .clear,
                           in: RoundedRectangle(cornerRadius: 6))
               .contentShape(Rectangle())
@@ -1418,7 +1418,7 @@ private struct GitRemoteBranchGroup: Identifiable {
                   }
                 }
                 Button("丢弃更改…", systemImage: "trash", role: .destructive) {
-                  pendingDiscardChange = change
+                  model.pendingDiscardChange = change
                 }
                 .disabled(model.isBusy || change.isConflict)
               }
@@ -1471,17 +1471,17 @@ private struct GitRemoteBranchGroup: Identifiable {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
         Image(systemName: "arrow.left.arrow.right").foregroundStyle(.secondary)
-        Text(selectedPath ?? "选择文件查看差异")
+        Text(model.selectedPath ?? "选择文件查看差异")
           .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
         Spacer()
         if selectedChange != nil {
-          Text(selectedDiffIsStaged ? "暂存区 Diff" : "工作区 Diff")
+          Text(model.selectedDiffIsStaged ? "暂存区 Diff" : "工作区 Diff")
             .font(.caption).foregroundStyle(.secondary)
         }
       }
       .padding(WorkspaceDesign.row)
       Divider()
-      if isLoadingDiff {
+      if model.isLoadingDiff {
         ProgressView("正在读取文件差异…")
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if !diffRows.isEmpty {
@@ -1489,36 +1489,36 @@ private struct GitRemoteBranchGroup: Identifiable {
           LazyVStack(spacing: 1) {
             ForEach(diffRows) { row in
               diffLine(row)
-                .background(selectedDiffRowIDs.contains(row.id) ? Color.accentColor.opacity(0.18) : .clear)
+                .background(model.selectedDiffRowIDs.contains(row.id) ? Color.accentColor.opacity(0.18) : .clear)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                  if selectedDiffRowIDs.contains(row.id) {
-                    selectedDiffRowIDs.remove(row.id)
+                  if model.selectedDiffRowIDs.contains(row.id) {
+                    model.selectedDiffRowIDs.remove(row.id)
                   } else if row.kind != .header {
-                    selectedDiffRowIDs.insert(row.id)
+                    model.selectedDiffRowIDs.insert(row.id)
                   }
                 }
                 .contextMenu {
                   if row.kind == .header && row.leftText.hasPrefix("@@") {
-                    Button(selectedDiffIsStaged ? "取消暂存此代码块" : "暂存此代码块",
-                           systemImage: selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
+                    Button(model.selectedDiffIsStaged ? "取消暂存此代码块" : "暂存此代码块",
+                           systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
                       stageDiffRows(rowsInHunk(startingAt: row.id))
                     }
                     .disabled(model.isBusy)
                   } else if row.kind != .header {
-                    Button(selectedDiffIsStaged ? "取消暂存此行" : "暂存此行",
-                           systemImage: selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
-                      let rows = selectedDiffRowIDs.contains(row.id)
-                        ? diffRows.filter { selectedDiffRowIDs.contains($0.id) }
+                    Button(model.selectedDiffIsStaged ? "取消暂存此行" : "暂存此行",
+                           systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
+                      let rows = model.selectedDiffRowIDs.contains(row.id)
+                        ? diffRows.filter { model.selectedDiffRowIDs.contains($0.id) }
                         : [row]
                       stageDiffRows(rows)
                     }
                     .disabled(model.isBusy)
                   }
-                  if !selectedDiffRowIDs.isEmpty {
-                    Button(selectedDiffIsStaged ? "取消暂存所选行" : "暂存所选行",
+                  if !model.selectedDiffRowIDs.isEmpty {
+                    Button(model.selectedDiffIsStaged ? "取消暂存所选行" : "暂存所选行",
                            systemImage: "checkmark.circle") {
-                      stageDiffRows(diffRows.filter { selectedDiffRowIDs.contains($0.id) })
+                      stageDiffRows(diffRows.filter { model.selectedDiffRowIDs.contains($0.id) })
                     }
                     .disabled(model.isBusy)
                   }
@@ -1528,9 +1528,9 @@ private struct GitRemoteBranchGroup: Identifiable {
           .textSelection(.enabled)
           .padding(WorkspaceDesign.row)
         }
-      } else if !diff.isEmpty {
+      } else if !model.diff.isEmpty {
         ScrollView([.vertical, .horizontal]) {
-          Text(diff)
+          Text(model.diff)
             .font(.system(.caption, design: .monospaced))
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1538,24 +1538,24 @@ private struct GitRemoteBranchGroup: Identifiable {
         }
       } else {
         ContentUnavailableView(
-          selectedPath == nil ? "选择一个文件" : "当前视图没有差异",
+          model.selectedPath == nil ? "选择一个文件" : "当前视图没有差异",
           systemImage: "doc.text.magnifyingglass",
-          description: Text(selectedPath == nil
+          description: Text(model.selectedPath == nil
             ? "选择左侧文件，查看具体修改内容。"
-            : (selectedDiffIsStaged ? "暂存区没有可比较的改动；可切换到工作区视图检查。" : "工作区没有可比较的改动；可切换到暂存区视图检查。"))
+            : (model.selectedDiffIsStaged ? "暂存区没有可比较的改动；可切换到工作区视图检查。" : "工作区没有可比较的改动；可切换到暂存区视图检查。"))
         )
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .contextMenu {
-      if let selectedPath {
-        Button("复制文件路径", systemImage: "doc.on.doc") { copyToPasteboard(selectedPath) }
-        Button("在 Finder 中显示", systemImage: "folder") { revealInFinder(selectedPath) }
-          .disabled(!FileManager.default.fileExists(atPath: directory.appendingPathComponent(selectedPath).path))
+      if let model.selectedPath {
+        Button("复制文件路径", systemImage: "doc.on.doc") { copyToPasteboard(model.selectedPath) }
+        Button("在 Finder 中显示", systemImage: "folder") { revealInFinder(model.selectedPath) }
+          .disabled(!FileManager.default.fileExists(atPath: directory.appendingPathComponent(model.selectedPath).path))
         Divider()
       }
-      if !diff.isEmpty {
-        Button("复制 Diff 内容", systemImage: "doc.on.doc") { copyToPasteboard(diff) }
+      if !model.diff.isEmpty {
+        Button("复制 Diff 内容", systemImage: "doc.on.doc") { copyToPasteboard(model.diff) }
       }
     }
   }
@@ -1565,18 +1565,18 @@ private struct GitRemoteBranchGroup: Identifiable {
       HStack(spacing: 8) {
         TextField("输入 Commit Message…", text: $model.commitMessage)
           .textFieldStyle(.roundedBorder)
-          .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress || value.staged.isEmpty)
+          .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress || value.staged.isEmpty)
         Button {
           run("Commit") {
-            try await GitManager.commit(directory: directory, executable: gitExecutable, message: commitMessage)
-            commitMessage = ""
+            try await GitManager.commit(directory: directory, executable: gitExecutable, message: model.commitMessage)
+            model.commitMessage = ""
           }
         } label: {
           Label("Commit", systemImage: "checkmark.circle")
         }
         .workspacePrimaryAction()
-        .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress || value.staged.isEmpty ||
-                  commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress || value.staged.isEmpty ||
+                  model.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
       HStack(spacing: 8) {
         Label(value.upstream ?? "未关联远程分支", systemImage: "arrow.triangle.branch")
@@ -1639,15 +1639,15 @@ private struct GitRemoteBranchGroup: Identifiable {
       HStack {
         VStack(alignment: .leading, spacing: 3) {
           Text("解决文件冲突").font(.title3.weight(.semibold))
-          Text(conflictPath ?? "").font(.caption.monospaced()).foregroundStyle(.secondary)
+          Text(model.conflictPath ?? "").font(.caption.monospaced()).foregroundStyle(.secondary)
         }
         Spacer()
-        Button("关闭") { showConflictResolver = false }
+        Button("关闭") { model.showConflictResolver = false }
       }
       HStack(alignment: .top, spacing: 8) {
-        conflictVersionCard("当前分支 · ours", content: conflictVersions?.ours)
-        conflictVersionCard("目标分支 · theirs", content: conflictVersions?.theirs)
-        conflictVersionCard("共同基线 · base", content: conflictVersions?.base)
+        conflictVersionCard("当前分支 · ours", content: model.conflictVersions?.ours)
+        conflictVersionCard("目标分支 · theirs", content: model.conflictVersions?.theirs)
+        conflictVersionCard("共同基线 · base", content: model.conflictVersions?.base)
       }
       Text("合并结果（可直接编辑）").font(.headline)
       if hasTextConflict {
@@ -1666,13 +1666,13 @@ private struct GitRemoteBranchGroup: Identifiable {
           .font(.caption).foregroundStyle(.secondary)
         Spacer()
         Button("保存并标记已解决") {
-          guard let conflictPath else { return }
+          guard let model.conflictPath else { return }
           run("保存冲突解决结果") {
             try await GitManager.writeConflictResolution(
               directory: directory, executable: gitExecutable,
-              path: conflictPath, content: resolvedConflictText
+              path: model.conflictPath, content: model.resolvedConflictText
             )
-            showConflictResolver = false
+            model.showConflictResolver = false
           }
         }
         .workspacePrimaryAction()
@@ -1697,7 +1697,7 @@ private struct GitRemoteBranchGroup: Identifiable {
       .padding(6)
       .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
       Button("采用此版本") {
-        if let content { resolvedConflictText = content }
+        if let content { model.resolvedConflictText = content }
       }
       .buttonStyle(.bordered)
       .disabled(content == nil)
@@ -1711,7 +1711,7 @@ private struct GitRemoteBranchGroup: Identifiable {
         Text("Stash 管理").font(.title3.weight(.semibold))
         Spacer()
         Button("刷新") { loadStashes() }
-        Button("关闭") { showStashPanel = false }
+        Button("关闭") { model.showStashPanel = false }
       }
       HStack {
         TextField("Stash 备注（可选）", text: $model.stashMessage)
@@ -1720,23 +1720,23 @@ private struct GitRemoteBranchGroup: Identifiable {
           .toggleStyle(.checkbox)
       }
       Button("保存当前工作区") {
-        let message = stashMessage
-        let include = stashIncludeUntracked
+        let message = model.stashMessage
+        let include = model.stashIncludeUntracked
         run("保存 Stash") {
           try await GitManager.stashSave(directory: directory, executable: gitExecutable,
                                          message: message, includeUntracked: include)
-          stashMessage = ""
+          model.stashMessage = ""
           loadStashes()
         }
       }
       .workspacePrimaryAction()
-      .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
       Divider()
-      if stashes.isEmpty {
+      if model.stashes.isEmpty {
         ContentUnavailableView("没有 Stash", systemImage: "archivebox",
                                description: Text("保存工作区后会显示在这里。"))
       } else {
-        List(stashes) { stash in
+        List(model.stashes) { stash in
           HStack {
             VStack(alignment: .leading, spacing: 3) {
               Text(stash.message).font(.callout.weight(.medium)).lineLimit(2)
@@ -1749,19 +1749,19 @@ private struct GitRemoteBranchGroup: Identifiable {
                 try await GitManager.stashApply(directory: directory, executable: gitExecutable,
                                                 reference: stash.reference)
               }
-            }.disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+            }.disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
             Button("Pop") {
               run("恢复并删除 Stash") {
                 try await GitManager.stashApply(directory: directory, executable: gitExecutable,
                                                 reference: stash.reference, pop: true)
                 loadStashes()
               }
-            }.disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+            }.disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
             Button(role: .destructive) {
-              pendingDropStashReference = stash.reference
+              model.pendingDropStashReference = stash.reference
             } label: { Image(systemName: "trash") }
               .buttonStyle(.plain)
-              .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+              .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
           }
           .padding(.vertical, 4)
           .contextMenu {
@@ -1770,7 +1770,7 @@ private struct GitRemoteBranchGroup: Identifiable {
                 try await GitManager.stashApply(directory: directory, executable: gitExecutable, reference: stash.reference)
               }
             }
-            .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+            .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
             Button("应用并删除（Pop）", systemImage: "tray.and.arrow.down") {
               run("恢复并删除 Stash") {
                 try await GitManager.stashApply(directory: directory, executable: gitExecutable,
@@ -1778,14 +1778,14 @@ private struct GitRemoteBranchGroup: Identifiable {
                 loadStashes()
               }
             }
-            .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+            .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
             Divider()
             Button("复制 Stash SHA", systemImage: "doc.on.doc") { copyToPasteboard(stash.hash) }
             Button("复制 Stash 引用", systemImage: "doc.on.doc") { copyToPasteboard(stash.reference) }
             Button("删除 Stash…", systemImage: "trash", role: .destructive) {
-              pendingDropStashReference = stash.reference
+              model.pendingDropStashReference = stash.reference
             }
-            .disabled(model.isBusy || rebaseInProgress || cherryPickInProgress)
+            .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
           }
         }
       }
@@ -1797,10 +1797,10 @@ private struct GitRemoteBranchGroup: Identifiable {
   private var rebaseSheet: some View {
     VStack(alignment: .leading, spacing: 14) {
       Text("Rebase").font(.title3.weight(.semibold))
-      Text(rebaseInProgress ? "检测到正在进行的 Rebase。解决冲突并暂存文件后，可继续或跳过当前提交。" :
+      Text(model.rebaseInProgress ? "检测到正在进行的 Rebase。解决冲突并暂存文件后，可继续或跳过当前提交。" :
            "选择目标分支，将当前分支的提交依次变基到目标分支之上。")
         .font(.callout).foregroundStyle(.secondary)
-      if !rebaseInProgress {
+      if !model.rebaseInProgress {
         Picker("目标分支", selection: $model.rebaseTarget) {
           ForEach(rebaseTargets, id: \.self) { branch in
             Text(branch).tag(branch)
@@ -1810,8 +1810,8 @@ private struct GitRemoteBranchGroup: Identifiable {
       }
       HStack {
         Spacer()
-        Button("关闭") { showRebasePanel = false }
-        if rebaseInProgress {
+        Button("关闭") { model.showRebasePanel = false }
+        if model.rebaseInProgress {
           Button("跳过当前提交") {
             run("跳过 Rebase 提交") {
               try await GitManager.rebaseSkip(directory: directory, executable: gitExecutable)
@@ -1820,7 +1820,7 @@ private struct GitRemoteBranchGroup: Identifiable {
           Button("终止 Rebase", role: .destructive) {
             run("终止 Rebase") {
               try await GitManager.rebaseAbort(directory: directory, executable: gitExecutable)
-              showRebasePanel = false
+              model.showRebasePanel = false
             }
           }
           Button("继续 Rebase") {
@@ -1831,14 +1831,14 @@ private struct GitRemoteBranchGroup: Identifiable {
           .workspacePrimaryAction()
         } else {
           Button("开始 Rebase") {
-            let target = rebaseTarget
+            let target = model.rebaseTarget
             run("开始 Rebase") {
               try await GitManager.rebaseStart(directory: directory, executable: gitExecutable, onto: target)
             }
-            showRebasePanel = false
+            model.showRebasePanel = false
           }
           .workspacePrimaryAction()
-          .disabled(rebaseTarget.isEmpty || model.isBusy)
+          .disabled(model.rebaseTarget.isEmpty || model.isBusy)
         }
       }
     }
@@ -1849,15 +1849,15 @@ private struct GitRemoteBranchGroup: Identifiable {
   private func openConflictResolver(_ path: String) {
     Task {
       do {
-        conflictVersions = try await GitManager.conflictVersions(
+        model.conflictVersions = try await GitManager.conflictVersions(
           directory: directory, executable: gitExecutable, path: path
         )
-        conflictPath = path
-        resolvedConflictText = conflictVersions?.working
-          ?? conflictVersions?.ours
-          ?? conflictVersions?.theirs
+        model.conflictPath = path
+        model.resolvedConflictText = model.conflictVersions?.working
+          ?? model.conflictVersions?.ours
+          ?? model.conflictVersions?.theirs
           ?? ""
-        showConflictResolver = true
+        model.showConflictResolver = true
       } catch {
         model.errorMessage = error.localizedDescription
       }
@@ -1867,7 +1867,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   private func loadStashes() {
     Task {
       do {
-        stashes = try await GitManager.stashes(directory: directory, executable: gitExecutable)
+        model.stashes = try await GitManager.stashes(directory: directory, executable: gitExecutable)
       } catch {
         model.errorMessage = error.localizedDescription
       }
@@ -1875,12 +1875,12 @@ private struct GitRemoteBranchGroup: Identifiable {
   }
 
   private func saveStash() {
-    showStashPanel = true
+    model.showStashPanel = true
     loadStashes()
   }
 
   private var remoteBranchGroups: [GitRemoteBranchGroup] {
-    let grouped = Dictionary(grouping: snapshot?.remoteBranches ?? []) { branch in
+    let grouped = Dictionary(grouping: model.snapshot?.remoteBranches ?? []) { branch in
       String(branch.split(separator: "/", maxSplits: 1).first ?? Substring(branch))
     }
     return grouped.keys.sorted().map { remote in
@@ -1899,10 +1899,10 @@ private struct GitRemoteBranchGroup: Identifiable {
   }
 
   private func stageDiffRows(_ rows: [GitDiffRow]) {
-    guard let selectedPath, !rows.isEmpty, !model.isBusy else { return }
-    let path = selectedPath
-    let staged = selectedDiffIsStaged
-    selectedDiffRowIDs.removeAll()
+    guard let model.selectedPath, !rows.isEmpty, !model.isBusy else { return }
+    let path = model.selectedPath
+    let staged = model.selectedDiffIsStaged
+    model.selectedDiffRowIDs.removeAll()
     run(staged ? "取消暂存所选代码" : "暂存所选代码") {
       try await GitManager.stageDiffRows(
         directory: directory, executable: gitExecutable, path: path,
@@ -1913,26 +1913,26 @@ private struct GitRemoteBranchGroup: Identifiable {
 
   private func select(_ change: GitChange, staged: Bool) {
     model.selectionRevision += 1
-    selectedPath = change.path
-    selectedDiffIsStaged = staged
-    selectedDiffRowIDs.removeAll()
+    model.selectedPath = change.path
+    model.selectedDiffIsStaged = staged
+    model.selectedDiffRowIDs.removeAll()
     loadDiff()
   }
 
   private func loadDiff() {
-    guard let selectedPath else {
-      diff = ""
-      diffRowsCache = []
-      isLoadingDiff = false
+    guard let model.selectedPath else {
+      model.diff = ""
+      model.diffRowsCache = []
+      model.isLoadingDiff = false
       return
     }
-    let path = selectedPath
-    let staged = selectedDiffIsStaged
+    let path = model.selectedPath
+    let staged = model.selectedDiffIsStaged
     model.diffRequestID += 1
     let requestID = model.diffRequestID
-    diff = ""
-    diffRowsCache = []
-    isLoadingDiff = true
+    model.diff = ""
+    model.diffRowsCache = []
+    model.isLoadingDiff = true
     Task {
       do {
         let value = try await GitManager.diff(
@@ -1944,15 +1944,15 @@ private struct GitRemoteBranchGroup: Identifiable {
         let rows = await GitManager.diffRowsAsync(value)
         guard !model.isClosed, model.diffRequestID == requestID,
               self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
-        diff = value
-        diffRowsCache = rows
-        isLoadingDiff = false
+        model.diff = value
+        model.diffRowsCache = rows
+        model.isLoadingDiff = false
       } catch {
         guard !model.isClosed, model.diffRequestID == requestID,
               self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
-        diff = error.localizedDescription
-        diffRowsCache = []
-        isLoadingDiff = false
+        model.diff = error.localizedDescription
+        model.diffRowsCache = []
+        model.isLoadingDiff = false
       }
     }
   }
@@ -1962,9 +1962,9 @@ private struct GitRemoteBranchGroup: Identifiable {
     model.refreshRequestID += 1
     let requestID = model.refreshRequestID
     let selectionRevision = model.selectionRevision
-    let selectedPathAtStart = selectedPath
-    let selectedStageAtStart = selectedDiffIsStaged
-    let existingSnapshot = snapshot
+    let selectedPathAtStart = model.selectedPath
+    let selectedStageAtStart = model.selectedDiffIsStaged
+    let existingSnapshot = model.snapshot
     let shouldLoadMetadata = forceFull || existingSnapshot == nil || model.metadataInvalidated
 
     model.isBusy = true
@@ -1987,19 +1987,19 @@ private struct GitRemoteBranchGroup: Identifiable {
 
         let operation = try await GitManager.operationState(directory: directory, executable: gitExecutable)
         guard !model.isClosed, model.refreshRequestID == requestID else { return }
-        snapshot = fresh
+        model.snapshot = fresh
         if shouldLoadMetadata { model.metadataInvalidated = false }
-        rebaseInProgress = operation.rebase
-        cherryPickInProgress = operation.cherryPick
-        if !showingWorkingCopy { loadHistory(ref: historySelectedRef) }
+        model.rebaseInProgress = operation.rebase
+        model.cherryPickInProgress = operation.cherryPick
+        if !model.showingWorkingCopy { loadHistory(ref: model.historySelectedRef) }
         model.isBusy = false
         model.busyTitle = ""
 
         // A refresh may update repository data, but it must never replace a newer
         // user selection made while the background Git commands were running.
         guard model.selectionRevision == selectionRevision,
-              selectedPath == selectedPathAtStart,
-              selectedDiffIsStaged == selectedStageAtStart,
+              model.selectedPath == selectedPathAtStart,
+              model.selectedDiffIsStaged == selectedStageAtStart,
               let path = selectedPathAtStart else { return }
         let stillPresent = selectedStageAtStart
           ? fresh.staged.contains(where: { $0.path == path })
@@ -2008,9 +2008,9 @@ private struct GitRemoteBranchGroup: Identifiable {
           loadDiff()
         } else {
           model.diffRequestID += 1
-          diff = "此文件在当前暂存状态下已没有差异。请在左侧选择另一个状态或文件。"
-          diffRowsCache = []
-          isLoadingDiff = false
+          model.diff = "此文件在当前暂存状态下已没有差异。请在左侧选择另一个状态或文件。"
+          model.diffRowsCache = []
+          model.isLoadingDiff = false
         }
       } catch {
         guard !model.isClosed, model.refreshRequestID == requestID else { return }
