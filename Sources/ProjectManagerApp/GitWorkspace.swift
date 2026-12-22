@@ -1389,9 +1389,29 @@ private struct GitRemoteBranchGroup: Identifiable {
   private func changeSection(_ title: String, changes: [GitChange], staged: Bool) -> some View {
     VStack(spacing: 0) {
       HStack(spacing: 7) {
-        Image(systemName: staged ? "checkmark.square.fill" : "square")
-          .font(.system(size: 13, weight: .medium))
-          .foregroundStyle(staged ? Color.accentColor : Color.secondary)
+        if !staged && !model.selectedDiscardPaths.isEmpty {
+          Button("丢弃所选 \(model.selectedDiscardPaths.count) 个") {
+            model.pendingDiscardChanges = changes.filter { model.selectedDiscardPaths.contains($0.path) }
+          }
+          .font(.caption2)
+          .foregroundStyle(.red)
+          .disabled(model.isBusy)
+        }
+        Button {
+          run(staged ? "取消全部暂存" : "暂存全部") {
+            if staged {
+              try await GitManager.unstageAll(directory: directory, executable: gitExecutable)
+            } else {
+              try await GitManager.stageAll(directory: directory, executable: gitExecutable)
+            }
+          }
+        } label: {
+          Image(systemName: staged ? "checkmark.square.fill" : "square")
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(staged ? Color.accentColor : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .disabled(changes.isEmpty || model.isBusy)
         Text(title).font(.caption.weight(.semibold))
         Spacer()
         Text("\(changes.count)")
@@ -1441,7 +1461,21 @@ private struct GitRemoteBranchGroup: Identifiable {
               let components = change.path.split(separator: "/")
               let fileName = components.last.map(String.init) ?? change.path
               let parentPath = components.dropLast().joined(separator: "/")
-              HStack(spacing: 0) {
+              HStack(spacing: 5) {
+                Button {
+                  run(staged ? "取消暂存文件" : "暂存文件") {
+                    if staged {
+                      try await GitManager.unstage(directory: directory, executable: gitExecutable, paths: [change.path])
+                    } else {
+                      try await GitManager.stage(directory: directory, executable: gitExecutable, paths: [change.path])
+                    }
+                  }
+                } label: {
+                  Image(systemName: staged ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(staged ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.isBusy)
                 Button {
                   select(change, staged: staged)
                 } label: {
@@ -1458,7 +1492,8 @@ private struct GitRemoteBranchGroup: Identifiable {
                       .font(.system(size: 9, weight: .medium))
                       .foregroundStyle(.secondary)
                   }
-                  .padding(.horizontal, 7)
+                  .padding(.leading, CGFloat(max(0, components.count - 1)) * 12 + 7)
+                  .padding(.trailing, 7)
                   .frame(maxWidth: .infinity, minHeight: 29, alignment: .leading)
                   .background(
                     model.selectedPath == change.path && model.selectedDiffIsStaged == staged
