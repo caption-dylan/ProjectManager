@@ -111,6 +111,9 @@ private struct GitReferenceTreeNode: Identifiable {
 
   @ObservedObject var model: GitWorkspaceModel
   @State private var workingCopyDragStartWidth: CGFloat?
+  @State private var workingCopyDragWidth: CGFloat?
+  @State private var commitDetailDragStartHeight: CGFloat?
+  @State private var commitDetailHeight: CGFloat = 260
   private var snapshot: GitRepositorySnapshot? {
     get { model.snapshot }
     set { model.snapshot = newValue }
@@ -355,19 +358,28 @@ private struct GitReferenceTreeNode: Identifiable {
             Rectangle().fill(.quaternary).frame(width: 1)
             if model.showingWorkingCopy {
               workingCopyFileList(snapshot)
-                .frame(width: model.workingCopyListWidth)
+                .frame(width: workingCopyDragWidth ?? model.workingCopyListWidth)
               Rectangle()
                 .fill(.quaternary)
                 .frame(width: 5)
                 .overlay {
                   Rectangle().fill(.clear).frame(width: 9)
                     .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0)
+                    .gesture(DragGesture(minimumDistance: 2)
                       .onChanged { value in
-                        if workingCopyDragStartWidth == nil { workingCopyDragStartWidth = model.workingCopyListWidth }
-                        model.workingCopyListWidth = min(620, max(240, (workingCopyDragStartWidth ?? model.workingCopyListWidth) + value.translation.width))
+                        if workingCopyDragStartWidth == nil {
+                          workingCopyDragStartWidth = model.workingCopyListWidth
+                        }
+                        let startWidth = workingCopyDragStartWidth ?? model.workingCopyListWidth
+                        workingCopyDragWidth = min(620, max(240, startWidth + value.translation.width))
                       }
-                      .onEnded { _ in workingCopyDragStartWidth = nil })
+                      .onEnded { _ in
+                        if let finalWidth = workingCopyDragWidth {
+                          model.workingCopyListWidth = finalWidth
+                        }
+                        workingCopyDragWidth = nil
+                        workingCopyDragStartWidth = nil
+                      })
                     .onHover { hovering in
                       if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
                     }
@@ -766,11 +778,33 @@ private struct GitReferenceTreeNode: Identifiable {
         .padding(.horizontal, 8)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      Divider()
+      Rectangle()
+        .fill(.quaternary)
+        .frame(height: 6)
+        .overlay {
+          Rectangle()
+            .fill(.clear)
+            .frame(height: 12)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 2)
+              .onChanged { value in
+                if commitDetailDragStartHeight == nil {
+                  commitDetailDragStartHeight = commitDetailHeight
+                }
+                let startHeight = commitDetailDragStartHeight ?? commitDetailHeight
+                commitDetailHeight = min(680, max(120, startHeight - value.translation.height))
+              }
+              .onEnded { _ in
+                commitDetailDragStartHeight = nil
+              })
+            .onHover { hovering in
+              if hovering { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+            }
+        }
       if selectedChange != nil {
-        diffPanel.frame(height: 260)
+        diffPanel.frame(height: commitDetailHeight)
       } else {
-        selectedCommitDetail.frame(height: 260)
+        selectedCommitDetail.frame(height: commitDetailHeight)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -824,7 +858,7 @@ private struct GitReferenceTreeNode: Identifiable {
         "文件状态",
         symbol: "doc.text.magnifyingglass",
         detail: value.changeCount == 0 ? nil : "\(value.changeCount)",
-        selected: false
+        selected: model.showingWorkingCopy
       ) {
         model.showingWorkingCopy = true
       }
