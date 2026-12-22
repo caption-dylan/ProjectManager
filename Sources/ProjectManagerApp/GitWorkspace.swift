@@ -836,6 +836,7 @@ private struct GitReferenceTreeNode: Identifiable {
   private func referenceTreeNode(
     _ node: GitReferenceTreeNode,
     depth: Int,
+    displaysRemoteNames: Bool = false,
     leaf: @escaping (String) -> AnyView
   ) -> AnyView {
     if node.children.isEmpty {
@@ -866,7 +867,7 @@ private struct GitReferenceTreeNode: Identifiable {
               Image(systemName: expanded ? "folder.fill" : "folder")
                 .foregroundStyle(.secondary)
                 .frame(width: 15)
-              Text(node.name)
+              Text(displaysRemoteNames && node.name == "origin" ? "远程仓库" : node.name)
                 .font(.system(.caption, weight: .medium))
               Spacer(minLength: 0)
               Text("\(node.children.count)")
@@ -884,7 +885,7 @@ private struct GitReferenceTreeNode: Identifiable {
 
         if expanded {
           ForEach(node.children) { child in
-            referenceTreeNode(child, depth: depth + 1, leaf: leaf)
+            referenceTreeNode(child, depth: depth + 1, displaysRemoteNames: displaysRemoteNames, leaf: leaf)
           }
         }
       }
@@ -935,7 +936,7 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private var remoteBranchReferenceSections: some View {
     ForEach(makeReferenceTree(model.snapshot?.remoteBranches ?? []), id: \.id) { remoteNode in
-      referenceTreeNode(remoteNode, depth: 1) { branch in
+      referenceTreeNode(remoteNode, depth: 1, displaysRemoteNames: true) { branch in
         let remote = String(branch.split(separator: "/", maxSplits: 1).first ?? Substring(branch))
         return AnyView(remoteBranchReferenceItem(branch, remote: remote))
       }
