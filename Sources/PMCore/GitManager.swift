@@ -655,7 +655,7 @@ public enum GitManager {
       for commit in commits {
         let patch = try run(
           directory, executable,
-          ["format-patch", "--stdout", "--no-numbered", "--no-signature", "\(commit)^!"],
+          ["format-patch", "--root", "--stdout", "--no-numbered", "--no-signature", "\(commit)^!"],
           trimOutput: false
         ).output
         if !patch.isEmpty { patches.append(patch.hasSuffix("\n") ? patch : patch + "\n") }
