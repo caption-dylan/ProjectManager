@@ -222,6 +222,7 @@
                 repository: repository,
                 directory: URL(fileURLWithPath: gitTab.directoryPath, isDirectory: true),
                 gitExecutable: gitExecutable,
+                isActive: selectedWorkspaceTabID == gitTab.id,
                 model: gitTab.model
               )
               .id(gitTab.id)
