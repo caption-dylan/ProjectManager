@@ -22,6 +22,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var busyTitle = ""
   @Published var errorMessage: String?
   @Published var commitMessage: String = ""
+  @Published var pushAfterCommit: Bool = true
   @Published var showCreateBranch: Bool = false
   @Published var newBranchName: String = ""
   @Published var selectedCommitHash: String?
@@ -777,7 +778,7 @@ private struct GitReferenceTreeNode: Identifiable {
         "文件状态",
         symbol: "doc.text.magnifyingglass",
         detail: value.changeCount == 0 ? nil : "\(value.changeCount)",
-        selected: model.showingWorkingCopy
+        selected: false
       ) {
         model.showingWorkingCopy = true
       }
@@ -855,7 +856,7 @@ private struct GitReferenceTreeNode: Identifiable {
                 .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(.tertiary)
                 .frame(width: 10)
-              Image(systemName: expanded ? "folder.fill" : "folder")
+              Image(systemName: displaysRemoteNames && depth == 0 ? "cloud" : (expanded ? "folder.fill" : "folder"))
                 .foregroundStyle(.secondary)
                 .frame(width: 15)
               Text(displaysRemoteNames && node.name == "origin" ? "远端分支" : node.name)
@@ -890,6 +891,7 @@ private struct GitReferenceTreeNode: Identifiable {
       symbol: branch == value.branch ? "checkmark.circle.fill" : "arrow.branch",
       detail: branch == value.branch ? "当前" : nil,
       selected: model.historySelectedRef == "refs/heads/\(branch)" || (model.historySelectedRef == nil && branch == value.branch),
+      selectedColor: branch == value.branch ? graphColor(0) : .accentColor,
       action: {
         model.showingWorkingCopy = false
         loadHistory(ref: "refs/heads/\(branch)")
@@ -1055,6 +1057,7 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func referenceItem(
     _ title: String, symbol: String, detail: String?, selected: Bool,
+    selectedColor: Color = .accentColor,
     action: @escaping () -> Void, doubleClick: (() -> Void)? = nil
   ) -> some View {
     Button(action: action) {
@@ -1069,9 +1072,9 @@ private struct GitReferenceTreeNode: Identifiable {
       .font(.system(.caption, weight: selected ? .semibold : .regular))
       .padding(.horizontal, 7)
       .padding(.vertical, 6)
-      .foregroundStyle(selected ? Color.accentColor : Color.primary)
+      .foregroundStyle(selected ? selectedColor : Color.primary)
       .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-      .background(selected ? Color.accentColor.opacity(0.12) : .clear,
+      .background(selected ? selectedColor.opacity(0.14) : .clear,
                   in: RoundedRectangle(cornerRadius: 6))
       .contentShape(Rectangle())
     }
@@ -1552,6 +1555,25 @@ private struct GitReferenceTreeNode: Identifiable {
     }
   }
 
+  private func changeStatusSymbol(_ change: GitChange) -> String {
+    if change.isConflict { return "!" }
+    if change.isUntracked || change.indexStatus == "A" || change.workTreeStatus == "A" { return "A" }
+    if change.indexStatus == "D" || change.workTreeStatus == "D" { return "D" }
+    if change.indexStatus == "R" || change.workTreeStatus == "R" { return "R" }
+    if change.indexStatus == "C" || change.workTreeStatus == "C" { return "C" }
+    return "M"
+  }
+
+  private func changeStatusColor(_ change: GitChange) -> Color {
+    if change.isConflict { return .orange }
+    switch changeStatusSymbol(change) {
+    case "A": return .green
+    case "D": return .red
+    case "R", "C": return .blue
+    default: return .orange
+    }
+  }
+
   private func changeSection(_ title: String, changes: [GitChange], staged: Bool) -> some View {
     VStack(spacing: 0) {
       HStack(spacing: 7) {
@@ -1647,8 +1669,9 @@ private struct GitReferenceTreeNode: Identifiable {
                 } label: {
                   HStack(spacing: 0) {
                     HStack(spacing: 7) {
-                      Image(systemName: change.isConflict ? "exclamationmark.triangle.fill" : (change.isUntracked ? "plus.circle.fill" : "doc.text"))
-                        .foregroundStyle(change.isConflict ? Color.orange : (change.isUntracked ? Color.green : Color.secondary))
+                      Text(changeStatusSymbol(change))
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(changeStatusColor(change))
                         .frame(width: 15)
                       Text(fileName)
                         .font(.system(.caption, weight: .medium))
@@ -1842,15 +1865,18 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private func commitBar(_ value: GitRepositorySnapshot) -> some View {
-    VStack(spacing: 9) {
+    VStack(spacing: 7) {
       HStack(spacing: 8) {
         TextField("输入 Commit Message…", text: $model.commitMessage)
           .textFieldStyle(.roundedBorder)
           .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress || value.staged.isEmpty)
         Button {
-          run("Commit") {
+          run(model.pushAfterCommit ? "提交并推送" : "Commit") {
             try await GitManager.commit(directory: directory, executable: gitExecutable, message: model.commitMessage)
             model.commitMessage = ""
+            if model.pushAfterCommit {
+              try await GitManager.push(directory: directory, executable: gitExecutable)
+            }
           }
         } label: {
           Label("Commit", systemImage: "checkmark.circle")
@@ -1860,8 +1886,15 @@ private struct GitReferenceTreeNode: Identifiable {
                   model.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
       HStack(spacing: 8) {
+        Toggle("立即推送变更到远端", isOn: $model.pushAfterCommit)
+          .toggleStyle(.checkbox)
+          .font(.caption)
+          .help("提交成功后立即执行 Git Push")
+        Spacer()
         Label(value.upstream ?? "未关联远程分支", systemImage: "arrow.triangle.branch")
           .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+      HStack(spacing: 8) {
         Spacer()
         if value.ahead > 0 {
           Label("\(value.ahead) 待推送", systemImage: "arrow.up")
