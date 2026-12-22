@@ -1258,7 +1258,7 @@ private struct GitReferenceTreeNode: Identifiable {
     })
     let hashes = commits.map(\\.hash)
     let autoCommit = autoCommitOption.state == .on
-    let includeCommitIDs = includeCommitIDOption.state == .on
+    let includeCommitIDs = autoCommit && includeCommitIDOption.state == .on
     let title = autoCommit ? "遴选 \\(commits.count) 个提交" : "遴选 \\(commits.count) 个提交（保留在暂存区）"
     run(title) {
       try await GitManager.cherryPickSelection(
