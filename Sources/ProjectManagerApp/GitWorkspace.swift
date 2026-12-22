@@ -21,6 +21,9 @@ import SwiftUI
   @State private var showCreateBranch = false
   @State private var newBranchName = ""
   @State private var showHistory = false
+  @State private var selectedCommitHash: String?
+  @State private var selectedCommitDiff = ""
+  @State private var isLoadingCommitDiff = false
   @State private var showConflictResolver = false
   @State private var conflictPath: String?
   @State private var conflictVersions: GitConflictVersions?
@@ -34,6 +37,15 @@ import SwiftUI
   @State private var rebaseInProgress = false
   @State private var cherryPickInProgress = false
   private var diffRows: [GitDiffRow] { GitManager.diffRows(diff) }
+  private var selectedCommit: GitCommit? {
+    snapshot?.commits.first { $0.hash == selectedCommitHash }
+  }
+  private var commitGraphRows: [GitCommitGraphRow] {
+    GitManager.commitGraphRows(snapshot?.commits ?? [])
+  }
+  private var selectedCommitDiffRows: [GitDiffRow] {
+    GitManager.diffRows(selectedCommitDiff)
+  }
   private var rebaseTargets: [String] {
     Array(Set((snapshot?.branches ?? []) + (snapshot?.remoteBranches ?? [])))
       .sorted().filter { $0 != snapshot?.branch }
@@ -54,15 +66,20 @@ import SwiftUI
       header
       Divider()
       if let snapshot {
-        HStack(spacing: 0) {
-          changeSidebar(snapshot)
-            .frame(width: 270)
-          Rectangle().fill(.quaternary).frame(width: 1)
-          diffPanel
+        if showHistory {
+          commitHistoryWorkspace(snapshot)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+          HStack(spacing: 0) {
+            changeSidebar(snapshot)
+              .frame(width: 270)
+            Rectangle().fill(.quaternary).frame(width: 1)
+            diffPanel
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          Divider()
+          commitBar(snapshot)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        Divider()
-        commitBar(snapshot)
       } else if isBusy {
         ProgressView(busyTitle.isEmpty ? "正在读取 Git 状态…" : busyTitle)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -134,6 +151,16 @@ import SwiftUI
         Text("\(projectName) · \(repository.displayName)").font(.headline).lineLimit(1)
         Text(directory.path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }
+      HStack(spacing: 4) {
+        modeButton("文件状态", symbol: "doc.text.magnifyingglass", selected: !showHistory) {
+          showHistory = false
+        }
+        modeButton("提交历史", symbol: "point.3.connected.trianglepath.dotted", selected: showHistory) {
+          showHistory = true
+          if selectedCommitHash == nil { selectedCommitHash = snapshot?.commits.first?.hash }
+          if selectedCommitHash != nil { loadSelectedCommitDiff() }
+        }
+      }
       Spacer()
       if let snapshot {
         Menu {
@@ -162,6 +189,18 @@ import SwiftUI
         }
         .disabled(isBusy)
       }
+      WorkspaceIconButton(symbol: "arrow.down.to.line", title: "Fetch 远程更新") {
+        run("Fetch") { try await GitManager.fetch(directory: directory, executable: gitExecutable) }
+      }
+      .disabled(isBusy)
+      WorkspaceIconButton(symbol: "arrow.down.circle", title: "Pull 拉取更新") {
+        run("Pull") { try await GitManager.pull(directory: directory, executable: gitExecutable) }
+      }
+      .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+      WorkspaceIconButton(symbol: "arrow.up.to.line", title: "Push 推送提交") {
+        run("Push") { try await GitManager.push(directory: directory, executable: gitExecutable) }
+      }
+      .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
       if isBusy { ProgressView().controlSize(.small) }
       WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新 Git 状态") { refresh() }
         .disabled(isBusy)
@@ -174,6 +213,18 @@ import SwiftUI
         }
         Button("Push", systemImage: "arrow.up.to.line") {
           run("Push") { try await GitManager.push(directory: directory, executable: gitExecutable) }
+        }
+        if let snapshot {
+          Menu("合并分支", systemImage: "arrow.triangle.merge") {
+            ForEach(snapshot.branches.filter { $0 != snapshot.branch }, id: \.self) { branch in
+              Button(branch) {
+                run("合并分支 \\(branch)") {
+                  try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
+                }
+              }
+            }
+          }
+          .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
         }
         Divider()
         Button("保存 Stash…", systemImage: "archivebox") {
@@ -213,8 +264,11 @@ import SwiftUI
           }
         }
         Divider()
-        Button(showHistory ? "隐藏提交历史" : "查看提交历史", systemImage: "clock.arrow.circlepath") {
-          showHistory.toggle()
+        Button("文件状态", systemImage: "doc.text.magnifyingglass") { showHistory = false }
+        Button("提交历史", systemImage: "point.3.connected.trianglepath.dotted") {
+          showHistory = true
+          if selectedCommitHash == nil { selectedCommitHash = snapshot?.commits.first?.hash }
+          loadSelectedCommitDiff()
         }
       } label: {
         Image(systemName: "ellipsis.circle")
@@ -228,6 +282,327 @@ import SwiftUI
     .padding(.horizontal, WorkspaceDesign.page)
     .padding(.vertical, WorkspaceDesign.row)
     .background(.bar)
+  }
+
+
+  private func modeButton(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Label(title, systemImage: symbol)
+        .font(.caption.weight(selected ? .semibold : .regular))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(selected ? Color.accentColor.opacity(0.13) : .clear,
+                    in: RoundedRectangle(cornerRadius: 7))
+        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+    }
+    .buttonStyle(.plain)
+  }
+
+  private func commitHistoryWorkspace(_ value: GitRepositorySnapshot) -> some View {
+    HStack(spacing: 0) {
+      referenceSidebar(value)
+        .frame(width: 218)
+      Rectangle().fill(.quaternary).frame(width: 1)
+      VStack(spacing: 0) {
+        HStack {
+          Label("提交记录", systemImage: "point.3.connected.trianglepath.dotted")
+            .font(.headline)
+          Spacer()
+          Text("\(value.commits.count) 条")
+            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新提交记录") { refresh() }
+            .disabled(isBusy)
+        }
+        .padding(.horizontal, WorkspaceDesign.page)
+        .padding(.vertical, WorkspaceDesign.row)
+        Divider()
+        ScrollView {
+          LazyVStack(spacing: 0) {
+            ForEach(commitGraphRows) { row in
+              commitGraphItem(row)
+              Divider().opacity(0.35)
+            }
+          }
+          .padding(.horizontal, 8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Divider()
+        selectedCommitDetail
+          .frame(height: 260)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+
+  private func referenceSidebar(_ value: GitRepositorySnapshot) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack {
+        Label("仓库", systemImage: "externaldrive")
+          .font(.headline)
+        Spacer()
+        Text("\(value.changeCount) 变更")
+          .font(.caption2).foregroundStyle(.secondary)
+      }
+      .padding(WorkspaceDesign.row)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 12) {
+          referenceSection("工作副本", symbol: "tray.full") {
+            referenceItem("文件状态", symbol: "doc.text", detail: "\(value.changeCount)", selected: false) {
+              showHistory = false
+            }
+          }
+          referenceSection("本地分支", symbol: "arrow.triangle.branch") {
+            ForEach(value.branches, id: \.self) { branch in
+              referenceItem(branch, symbol: branch == value.branch ? "checkmark.circle.fill" : "arrow.branch",
+                            detail: branch == value.branch ? "当前" : nil,
+                            selected: branch == value.branch) {
+                guard branch != value.branch else { return }
+                run("切换到 \(branch)") {
+                  try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
+                }
+              }
+            }
+          }
+          referenceSection("远程分支", symbol: "network") {
+            ForEach(value.remoteBranches, id: \.self) { branch in
+              referenceItem(branch, symbol: "arrow.triangle.branch", detail: nil, selected: false) {
+                // Remote refs are shown for navigation context; checkout is intentionally explicit.
+                errorMessage = "远程分支请先在本地创建跟踪分支后再切换：\(branch)"
+              }
+            }
+          }
+          referenceSection("标签", symbol: "tag") {
+            if value.tags.isEmpty {
+              Text("暂无标签").font(.caption).foregroundStyle(.tertiary).padding(.leading, 26)
+            } else {
+              ForEach(value.tags, id: \.self) { tag in
+                referenceItem(tag, symbol: "tag", detail: nil, selected: false) {
+                run("检出标签（Detached HEAD）") {
+                  try await GitManager.checkoutTag(directory: directory, executable: gitExecutable, tag: tag)
+                }
+              }
+              }
+            }
+          }
+          referenceSection("储藏", symbol: "archivebox") {
+            referenceItem("Stash 管理", symbol: "tray.full", detail: nil, selected: false) {
+              loadStashes()
+              showStashPanel = true
+            }
+          }
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, WorkspaceDesign.page)
+      }
+    }
+    .background(Color(nsColor: .controlBackgroundColor).opacity(0.35))
+  }
+
+  private func referenceSection<Content: View>(
+    _ title: String, symbol: String, @ViewBuilder content: () -> Content
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      Label(title, systemImage: symbol)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 7)
+      content()
+    }
+  }
+
+  private func referenceItem(
+    _ title: String, symbol: String, detail: String?, selected: Bool,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      HStack(spacing: 7) {
+        Image(systemName: symbol).frame(width: 15)
+        Text(title).lineLimit(1).truncationMode(.middle)
+        Spacer(minLength: 2)
+        if let detail {
+          Text(detail).font(.caption2).foregroundStyle(.tertiary)
+        }
+      }
+      .font(.system(.caption, weight: selected ? .semibold : .regular))
+      .padding(.horizontal, 7)
+      .padding(.vertical, 6)
+      .foregroundStyle(selected ? Color.accentColor : Color.primary)
+      .background(selected ? Color.accentColor.opacity(0.12) : .clear,
+                  in: RoundedRectangle(cornerRadius: 6))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+
+  private func commitGraphItem(_ row: GitCommitGraphRow) -> some View {
+    let commit = row.commit
+    return Button {
+      selectedCommitHash = commit.hash
+      loadSelectedCommitDiff()
+    } label: {
+      HStack(spacing: 8) {
+        commitGraph(row)
+          .frame(width: CGFloat(max(1, row.laneCount)) * 16 + 12, height: 38)
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(spacing: 6) {
+            Text(commit.message)
+              .font(.system(.callout, weight: selectedCommitHash == commit.hash ? .semibold : .regular))
+              .lineLimit(1)
+            if commit.isMerge {
+              Text("MERGE")
+                .font(.system(size: 8, weight: .bold))
+                .padding(.horizontal, 4).padding(.vertical, 2)
+                .background(Color.purple.opacity(0.12), in: Capsule())
+                .foregroundStyle(.purple)
+            }
+          }
+          HStack(spacing: 7) {
+            Text(commit.shortHash).font(.system(.caption2, design: .monospaced))
+            Text(commit.author).lineLimit(1)
+            Text(commit.date)
+            ForEach(commit.decorations, id: \.self) { decoration in
+              Text(decoration)
+                .font(.system(size: 9, weight: .medium))
+                .padding(.horizontal, 5).padding(.vertical, 2)
+                .background(decoration.contains("HEAD") ? Color.green.opacity(0.14) : Color.accentColor.opacity(0.10),
+                            in: Capsule())
+                .foregroundStyle(decoration.contains("HEAD") ? Color.green : Color.accentColor)
+                .lineLimit(1)
+            }
+          }
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+        }
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, 8)
+      .padding(.vertical, 2)
+      .background(selectedCommitHash == commit.hash ? Color.accentColor.opacity(0.11) : .clear,
+                  in: RoundedRectangle(cornerRadius: 6))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .contextMenu {
+      Button("Cherry-pick 此提交", systemImage: "arrow.turn.down.right") {
+        run("Cherry-pick \(commit.shortHash)") {
+          try await GitManager.cherryPick(directory: directory, executable: gitExecutable, commit: commit.hash)
+        }
+      }
+      Button("复制 Commit SHA", systemImage: "doc.on.doc") {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(commit.hash, forType: .string)
+      }
+    }
+    .disabled(isBusy)
+  }
+
+  private func commitGraph(_ row: GitCommitGraphRow) -> some View {
+    Canvas { context, size in
+      let spacing: CGFloat = 16
+      let centerY = size.height / 2
+      func x(_ lane: Int) -> CGFloat { 8 + CGFloat(lane) * spacing }
+      for lane in 0..<row.lanesBefore where lane != row.lane {
+        var path = Path()
+        path.move(to: CGPoint(x: x(lane), y: 0))
+        path.addLine(to: CGPoint(x: x(lane), y: size.height))
+        context.stroke(path, with: .color(graphColor(lane)), lineWidth: 2)
+      }
+      var incoming = Path()
+      incoming.move(to: CGPoint(x: x(row.lane), y: 0))
+      incoming.addLine(to: CGPoint(x: x(row.lane), y: centerY))
+      context.stroke(incoming, with: .color(graphColor(row.lane)), lineWidth: 2)
+      for parentLane in row.parentLanes {
+        var outgoing = Path()
+        outgoing.move(to: CGPoint(x: x(row.lane), y: centerY))
+        outgoing.addQuadCurve(to: CGPoint(x: x(parentLane), y: size.height),
+                              control: CGPoint(x: x(row.lane), y: size.height - 3))
+        context.stroke(outgoing, with: .color(graphColor(parentLane)), lineWidth: 2)
+      }
+      let node = CGRect(x: x(row.lane) - 4.5, y: centerY - 4.5, width: 9, height: 9)
+      context.fill(Path(ellipseIn: node), with: .color(graphColor(row.lane)))
+      context.stroke(Path(ellipseIn: node.insetBy(dx: -1.2, dy: -1.2)),
+                     with: .color(Color(nsColor: .windowBackgroundColor)), lineWidth: 1.5)
+    }
+  }
+
+  private func graphColor(_ lane: Int) -> Color {
+    let colors: [Color] = [.blue, .orange, .purple, .green, .pink, .cyan, .brown]
+    return colors[lane % colors.count]
+  }
+
+  private var selectedCommitDetail: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(selectedCommit?.message ?? "选择一条提交记录")
+            .font(.callout.weight(.semibold)).lineLimit(1)
+          if let commit = selectedCommit {
+            Text("\(commit.shortHash) · \(commit.author) · \(commit.date)")
+              .font(.caption2).foregroundStyle(.secondary)
+          }
+        }
+        Spacer()
+        if let commit = selectedCommit {
+          Button {
+            run("Cherry-pick \(commit.shortHash)") {
+              try await GitManager.cherryPick(directory: directory, executable: gitExecutable, commit: commit.hash)
+            }
+          } label: {
+            Label("Cherry-pick", systemImage: "arrow.turn.down.right")
+          }
+          .buttonStyle(.bordered)
+          .disabled(isBusy || rebaseInProgress || cherryPickInProgress)
+        }
+      }
+      .padding(.horizontal, WorkspaceDesign.page)
+      .padding(.vertical, WorkspaceDesign.row)
+      Divider()
+      if isLoadingCommitDiff {
+        ProgressView("正在读取提交差异…")
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if !selectedCommitDiffRows.isEmpty {
+        ScrollView([.vertical, .horizontal]) {
+          LazyVStack(spacing: 1) {
+            ForEach(selectedCommitDiffRows) { row in diffLine(row) }
+          }
+          .padding(WorkspaceDesign.row)
+        }
+      } else if !selectedCommitDiff.isEmpty {
+        ScrollView([.vertical, .horizontal]) {
+          Text(selectedCommitDiff)
+            .font(.system(.caption, design: .monospaced))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(WorkspaceDesign.row)
+        }
+      } else {
+        ContentUnavailableView("没有提交差异", systemImage: "doc.text")
+      }
+    }
+  }
+
+  private func loadSelectedCommitDiff() {
+    guard let commit = selectedCommit else {
+      selectedCommitDiff = ""
+      return
+    }
+    let hash = commit.hash
+    isLoadingCommitDiff = true
+    selectedCommitDiff = ""
+    Task {
+      do {
+        let value = try await GitManager.commitDiff(
+          directory: directory, executable: gitExecutable, commit: hash
+        )
+        guard selectedCommitHash == hash else { return }
+        selectedCommitDiff = value
+        isLoadingCommitDiff = false
+      } catch {
+        guard selectedCommitHash == hash else { return }
+        selectedCommitDiff = error.localizedDescription
+        isLoadingCommitDiff = false
+      }
+    }
   }
 
   private func changeSidebar(_ value: GitRepositorySnapshot) -> some View {
@@ -769,6 +1144,13 @@ import SwiftUI
         let operation = try await GitManager.operationState(directory: directory, executable: gitExecutable)
         rebaseInProgress = operation.rebase
         cherryPickInProgress = operation.cherryPick
+        if showHistory {
+          let selectionExists = snapshot?.commits.contains(where: { $0.hash == selectedCommitHash }) ?? false
+          if !selectionExists {
+            selectedCommitHash = snapshot?.commits.first?.hash
+          }
+          loadSelectedCommitDiff()
+        }
         isBusy = false
         busyTitle = ""
         if let selectedPath {

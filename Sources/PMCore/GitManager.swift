@@ -25,11 +25,23 @@ public struct GitChange: Identifiable, Hashable, Sendable {
 
 public struct GitCommit: Identifiable, Hashable, Sendable {
   public let hash: String
+  public let parents: [String]
   public let shortHash: String
   public let message: String
   public let author: String
   public let date: String
+  public let decorations: [String]
   public var id: String { hash }
+  public var isMerge: Bool { parents.count > 1 }
+}
+
+public struct GitCommitGraphRow: Identifiable, Hashable, Sendable {
+  public let commit: GitCommit
+  public let lane: Int
+  public let lanesBefore: Int
+  public let parentLanes: [Int]
+  public let laneCount: Int
+  public var id: String { commit.hash }
 }
 
 public struct GitRepositorySnapshot: Sendable {
@@ -42,6 +54,7 @@ public struct GitRepositorySnapshot: Sendable {
   public let unstaged: [GitChange]
   public let branches: [String]
   public let remoteBranches: [String]
+  public let tags: [String]
   public let commits: [GitCommit]
   public var isClean: Bool { staged.isEmpty && unstaged.isEmpty }
   public var changeCount: Int { Set(staged.map(\.path) + unstaged.map(\.path)).count }
@@ -101,19 +114,64 @@ public enum GitManager {
         .split(separator: "\n").map(String.init)
       let remoteBranches = try run(directory, executable, ["for-each-ref", "--format=%(refname:short)", "refs/remotes"]).output
         .split(separator: "\n").map(String.init).filter { !$0.hasSuffix("/HEAD") }
-      let log = try run(directory, executable, ["log", "--all", "-n", "100", "--date=short", "--pretty=format:%H%x1f%h%x1f%s%x1f%an%x1f%ad"], allowFailure: true)
-      let commits = log.output.split(separator: "\n").compactMap { line -> GitCommit? in
-        let fields = line.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
-        guard fields.count == 5 else { return nil }
-        return GitCommit(hash: fields[0], shortHash: fields[1], message: fields[2], author: fields[3], date: fields[4])
-      }
+      let log = try run(directory, executable, ["log", "--all", "--topo-order", "-n", "200", "--date=short", "--decorate=short", "--pretty=format:%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%ad%x1f%D"], allowFailure: true)
+      let commits = parseCommitLog(log.output)
+      let tags = try run(directory, executable, ["for-each-ref", "--format=%(refname:short)", "refs/tags"]).output
+        .split(separator: "\n").map(String.init)
       let changes = parseStatusOutput(statusOutput)
       return GitRepositorySnapshot(
         branch: branch, upstream: upstream, ahead: ahead, behind: behind,
         remoteURL: remoteResult.status == 0 && !remoteResult.output.isEmpty ? sanitized(remoteResult.output) : nil,
         staged: changes.filter(\.isStaged), unstaged: changes.filter(\.isUnstaged),
-        branches: branches, remoteBranches: remoteBranches, commits: commits
+        branches: branches, remoteBranches: remoteBranches, tags: tags, commits: commits
       )
+    }.value
+  }
+
+  public static func parseCommitLog(_ output: String) -> [GitCommit] {
+    output.split(separator: "\n").compactMap { line -> GitCommit? in
+      let fields = line.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
+      guard fields.count == 7 else { return nil }
+      let parents = fields[1].split(whereSeparator: \.isWhitespace).map(String.init)
+      let decorations = fields[6].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+      return GitCommit(hash: fields[0], parents: parents, shortHash: fields[2],
+                       message: fields[3], author: fields[4], date: fields[5],
+                       decorations: decorations)
+    }
+  }
+
+  public static func commitGraphRows(_ commits: [GitCommit]) -> [GitCommitGraphRow] {
+    var lanes: [String] = []
+    var rows: [GitCommitGraphRow] = []
+    for commit in commits {
+      let lane = lanes.firstIndex(of: commit.hash) ?? lanes.count
+      if lane == lanes.count { lanes.append(commit.hash) }
+      let lanesBefore = lanes.count
+      lanes.remove(at: lane)
+      var parentLanes: [Int] = []
+      for (parentIndex, parent) in commit.parents.enumerated() {
+        if let existing = lanes.firstIndex(of: parent) {
+          parentLanes.append(existing)
+        } else {
+          let insertion = min(lane + parentIndex, lanes.count)
+          lanes.insert(parent, at: insertion)
+          parentLanes.append(insertion)
+        }
+      }
+      rows.append(GitCommitGraphRow(
+        commit: commit, lane: lane, lanesBefore: lanesBefore,
+        parentLanes: parentLanes, laneCount: max(lanesBefore, lanes.count)
+      ))
+    }
+    return rows
+  }
+
+  public static func commitDiff(directory: URL, executable: String, commit: String) async throws -> String {
+    try validateCommit(commit)
+    return try await Task.detached(priority: .utility) {
+      try run(directory, executable,
+              ["show", "--format=fuller", "--no-ext-diff", "--no-color", "--find-renames", commit],
+              trimOutput: false).output
     }.value
   }
 
@@ -193,6 +251,41 @@ public enum GitManager {
     }.value
   }
 
+  public static func checkoutRemoteBranch(directory: URL, executable: String, remoteBranch: String) async throws {
+    guard let separator = remoteBranch.firstIndex(of: "/") else {
+      throw PMError("远程分支名称无效")
+    }
+    let localBranch = String(remoteBranch[remoteBranch.index(after: separator)...])
+    try validateBranch(localBranch, directory: directory, executable: executable)
+    try await Task.detached(priority: .userInitiated) {
+      let localRef = try run(directory, executable,
+                             ["show-ref", "--verify", "--quiet", "refs/heads/\\(localBranch)"],
+                             allowFailure: true)
+      if localRef.status == 0 {
+        _ = try run(directory, executable, ["switch", localBranch])
+      } else {
+        _ = try run(directory, executable, ["switch", "--track", "-c", localBranch, remoteBranch])
+      }
+    }.value
+  }
+
+  public static func merge(directory: URL, executable: String, branch: String) async throws {
+    try validateBranch(branch, directory: directory, executable: executable)
+    try await perform(directory, executable, ["merge", "--no-edit", branch])
+  }
+
+  public static func checkoutTag(directory: URL, executable: String, tag: String) async throws {
+    guard !tag.isEmpty, !tag.contains(".."), !tag.hasPrefix("-"),
+          !tag.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+      throw PMError("标签名称无效")
+    }
+    try await Task.detached(priority: .userInitiated) {
+      _ = try run(directory, executable, ["check-ref-format", "refs/tags/\\(tag)"])
+      _ = try run(directory, executable, ["rev-parse", "--verify", "refs/tags/\\(tag)"])
+      _ = try run(directory, executable, ["switch", "--detach", tag])
+    }.value
+  }
+
   public static func createBranch(directory: URL, executable: String, branch: String) async throws {
     try await Task.detached(priority: .userInitiated) {
       try validateBranch(branch, directory: directory, executable: executable)
@@ -226,6 +319,8 @@ public enum GitManager {
       if line.hasPrefix("diff --git ") {
         flushChanges()
         inHunk = false
+        rows.append(GitDiffRow(id: rows.count, oldLine: nil, newLine: nil,
+                               leftText: line, rightText: line, kind: .header))
         continue
       }
       if line.hasPrefix("@@") {

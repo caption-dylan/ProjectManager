@@ -46,19 +46,22 @@ final class GitManagerTests: XCTestCase {
      tail
     """
     let rows = GitManager.diffRows(diff)
-    XCTAssertEqual(rows.count, 4)
+    XCTAssertEqual(rows.count, 5)
     XCTAssertEqual(rows[0].kind, .header)
-    XCTAssertEqual(rows[1].kind, .context)
-    XCTAssertEqual(rows[1].oldLine, 1)
-    XCTAssertEqual(rows[1].newLine, 1)
-    XCTAssertEqual(rows[2].kind, .change)
-    XCTAssertEqual(rows[2].oldLine, 2)
-    XCTAssertEqual(rows[2].newLine, 2)
-    XCTAssertEqual(rows[2].leftText, "old value")
-    XCTAssertEqual(rows[2].rightText, "new value")
-    XCTAssertEqual(rows[3].kind, .context)
-    XCTAssertEqual(rows[3].oldLine, 3)
-    XCTAssertEqual(rows[3].newLine, 3)
+    XCTAssertTrue(rows[0].leftText.hasPrefix("diff --git"))
+    XCTAssertEqual(rows[1].kind, .header)
+    XCTAssertTrue(rows[1].leftText.hasPrefix("@@"))
+    XCTAssertEqual(rows[2].kind, .context)
+    XCTAssertEqual(rows[2].oldLine, 1)
+    XCTAssertEqual(rows[2].newLine, 1)
+    XCTAssertEqual(rows[3].kind, .change)
+    XCTAssertEqual(rows[3].oldLine, 2)
+    XCTAssertEqual(rows[3].newLine, 2)
+    XCTAssertEqual(rows[3].leftText, "old value")
+    XCTAssertEqual(rows[3].rightText, "new value")
+    XCTAssertEqual(rows[4].kind, .context)
+    XCTAssertEqual(rows[4].oldLine, 3)
+    XCTAssertEqual(rows[4].newLine, 3)
   }
 
   func testDiffParserKeepsContentBeginningWithDiffHeaderCharacters() {
@@ -71,10 +74,12 @@ final class GitManagerTests: XCTestCase {
     +++new-leading
     """
     let rows = GitManager.diffRows(diff)
-    XCTAssertEqual(rows.count, 2)
-    XCTAssertEqual(rows[1].kind, .change)
-    XCTAssertEqual(rows[1].leftText, "--old-leading")
-    XCTAssertEqual(rows[1].rightText, "++new-leading")
+    XCTAssertEqual(rows.count, 3)
+    XCTAssertEqual(rows[0].kind, .header)
+    XCTAssertEqual(rows[1].kind, .header)
+    XCTAssertEqual(rows[2].kind, .change)
+    XCTAssertEqual(rows[2].leftText, "--old-leading")
+    XCTAssertEqual(rows[2].rightText, "++new-leading")
   }
 
   func testDiffParserPreservesAddedAndRemovedLineNumbers() {
@@ -93,6 +98,39 @@ final class GitManagerTests: XCTestCase {
     XCTAssertEqual(rows[2].kind, .addition)
     XCTAssertNil(rows[2].oldLine)
     XCTAssertEqual(rows[2].newLine, 10)
+  }
+
+  func testParsesCommitHistoryDecorationsAndParents() {
+    let output = [
+      "merge\u{1f}left right\u{1f}merge\u{1f}Merge feature\u{1f}Dylan\u{1f}2026-12-22\u{1f}HEAD -> main, origin/main",
+      "left\u{1f}root\u{1f}left\u{1f}Feature work\u{1f}Dylan\u{1f}2026-12-21\u{1f}",
+      "right\u{1f}root\u{1f}right\u{1f}Other work\u{1f}Alex\u{1f}2026-12-20\u{1f}",
+      "root\u{1f}\u{1f}root\u{1f}Initial commit\u{1f}Dylan\u{1f}2026-12-19\u{1f}"
+    ].joined(separator: "\n")
+    let commits = GitManager.parseCommitLog(output)
+    XCTAssertEqual(commits.count, 4)
+    XCTAssertEqual(commits[0].parents, ["left", "right"])
+    XCTAssertEqual(commits[0].decorations, ["HEAD -> main", "origin/main"])
+    XCTAssertTrue(commits[0].isMerge)
+  }
+
+  func testBuildsCommitGraphWithMergeLanes() {
+    let commits = [
+      GitCommit(hash: "merge", parents: ["left", "right"], shortHash: "merge",
+                message: "Merge feature", author: "Dylan", date: "2026-12-22", decorations: ["HEAD -> main"]),
+      GitCommit(hash: "left", parents: ["root"], shortHash: "left",
+                message: "Feature work", author: "Dylan", date: "2026-12-21", decorations: []),
+      GitCommit(hash: "right", parents: ["root"], shortHash: "right",
+                message: "Other work", author: "Alex", date: "2026-12-20", decorations: []),
+      GitCommit(hash: "root", parents: [], shortHash: "root",
+                message: "Initial commit", author: "Dylan", date: "2026-12-19", decorations: [])
+    ]
+    let rows = GitManager.commitGraphRows(commits)
+    XCTAssertEqual(rows.count, 4)
+    XCTAssertEqual(rows[0].parentLanes, [0, 1])
+    XCTAssertEqual(rows[0].laneCount, 2)
+    XCTAssertEqual(rows[1].lane, 0)
+    XCTAssertEqual(rows[2].lane, 1)
   }
 
   func testRenameConsumesTheFollowingOriginalPathRecord() {
