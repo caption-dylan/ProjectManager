@@ -752,6 +752,7 @@ private struct GitReferenceTreeNode: Identifiable {
           ForEach(Array(model.filteredCommitGraphRows.enumerated()), id: \.element.commit.hash) { index, row in
             commitGraphItem(
               row,
+              previousRow: index > 0 ? model.filteredCommitGraphRows[index - 1] : nil,
               isFirstRow: index == 0,
               isLastRow: index == model.filteredCommitGraphRows.count - 1 && !model.historyCanLoadMore
             )
@@ -1162,6 +1163,7 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func commitGraphItem(
     _ row: GitCommitGraphRow,
+    previousRow: GitCommitGraphRow?,
     isFirstRow: Bool = false,
     isLastRow: Bool = false
   ) -> some View {
@@ -1170,7 +1172,7 @@ private struct GitReferenceTreeNode: Identifiable {
       selectCommit(row)
     } label: {
       HStack(spacing: 8) {
-        commitGraph(row, isFirstRow: isFirstRow, isLastRow: isLastRow)
+        commitGraph(row, previousRow: previousRow, isFirstRow: isFirstRow, isLastRow: isLastRow)
           .frame(width: commitGraphColumnWidth, height: 40, alignment: .leading)
         HStack(spacing: 6) {
           Text(commit.message)
@@ -1476,6 +1478,7 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func commitGraph(
     _ row: GitCommitGraphRow,
+    previousRow: GitCommitGraphRow?,
     isFirstRow: Bool = false,
     isLastRow: Bool = false
   ) -> some View {
@@ -1485,6 +1488,18 @@ private struct GitReferenceTreeNode: Identifiable {
       let laneSpacing: CGFloat = 16
       func x(_ column: Int) -> CGFloat { 8 + CGFloat(column) * 6 }
       let graphLines = row.commit.graphLines
+
+      func incomingConnects(to column: Int) -> Bool {
+        guard let previousRow,
+              let previousConnector = previousRow.commit.graphLines.dropFirst().last else {
+          return false
+        }
+        let glyphs = Array(previousConnector)
+        if glyphs.indices.contains(column), glyphs[column] == "|" { return true }
+        if column > 0, glyphs.indices.contains(column - 1), glyphs[column - 1] == "\\" { return true }
+        if glyphs.indices.contains(column + 1), glyphs[column + 1] == "/" { return true }
+        return false
+      }
 
       if !graphLines.isEmpty {
         // Git's --graph output is the source of truth for branch topology.
@@ -1496,7 +1511,7 @@ private struct GitReferenceTreeNode: Identifiable {
           let pointX = x(column)
           switch glyph {
           case "*":
-            if !isFirstRow {
+            if incomingConnects(to: column) {
               var incoming = Path()
               incoming.move(to: CGPoint(x: pointX, y: 0))
               incoming.addLine(to: CGPoint(x: pointX, y: centerY))
@@ -1515,21 +1530,27 @@ private struct GitReferenceTreeNode: Identifiable {
           case "|":
             // A vertical lane in Git's graph prefix spans the entire commit row.
             // Drawing only the upper half creates visible gaps between adjacent rows.
-            var path = Path()
-            path.move(to: CGPoint(x: pointX, y: isFirstRow ? centerY : 0))
-            path.addLine(to: CGPoint(x: pointX, y: isLastRow ? centerY : size.height))
-            context.stroke(path, with: .color(graphColor(column / 2)),
-                           style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            if incomingConnects(to: column) {
+              var path = Path()
+              path.move(to: CGPoint(x: pointX, y: 0))
+              path.addLine(to: CGPoint(x: pointX, y: centerY))
+              context.stroke(path, with: .color(graphColor(column / 2)),
+                             style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            }
           case "/":
-            var path = Path()
-            path.move(to: CGPoint(x: pointX + 6, y: isFirstRow ? centerY : 0))
-            path.addLine(to: CGPoint(x: pointX - 6, y: centerY))
-            context.stroke(path, with: .color(graphColor(column / 2)), lineWidth: 2)
+            if incomingConnects(to: column) {
+              var path = Path()
+              path.move(to: CGPoint(x: pointX + 6, y: 0))
+              path.addLine(to: CGPoint(x: pointX - 6, y: centerY))
+              context.stroke(path, with: .color(graphColor(column / 2)), lineWidth: 2)
+            }
           case "\\":
-            var path = Path()
-            path.move(to: CGPoint(x: pointX - 6, y: isFirstRow ? centerY : 0))
-            path.addLine(to: CGPoint(x: pointX + 6, y: centerY))
-            context.stroke(path, with: .color(graphColor(column / 2)), lineWidth: 2)
+            if incomingConnects(to: column) {
+              var path = Path()
+              path.move(to: CGPoint(x: pointX - 6, y: 0))
+              path.addLine(to: CGPoint(x: pointX + 6, y: centerY))
+              context.stroke(path, with: .color(graphColor(column / 2)), lineWidth: 2)
+            }
           default:
             break
           }
