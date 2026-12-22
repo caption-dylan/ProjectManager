@@ -47,6 +47,60 @@ final class GitManagerTests: XCTestCase {
     XCTAssertEqual(withHistory.commits.first?.message, "initial commit")
   }
 
+  func testWorkingTreeChangesPreservesPorcelainStatusWhitespace() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ProjectManager-GitStatus-Whitespace-\\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    func git(_ arguments: [String]) throws {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+      process.arguments = ["-C", root.path] + arguments
+      process.environment = ProcessInfo.processInfo.environment.merging([
+        "GIT_AUTHOR_NAME": "ProjectManager Test",
+        "GIT_AUTHOR_EMAIL": "pm-test@example.invalid",
+        "GIT_COMMITTER_NAME": "ProjectManager Test",
+        "GIT_COMMITTER_EMAIL": "pm-test@example.invalid"
+      ]) { _, new in new }
+      let pipe = Pipe()
+      process.standardOutput = pipe
+      process.standardError = pipe
+      try process.run()
+      let output = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      XCTAssertEqual(process.terminationStatus, 0, String(decoding: output, as: UTF8.self))
+    }
+
+    try git(["init", "-q"])
+    try git(["config", "user.name", "ProjectManager Test"])
+    try git(["config", "user.email", "pm-test@example.invalid"])
+    try "original\\n".write(to: root.appendingPathComponent("Activity.java"), atomically: true, encoding: .utf8)
+    try git(["add", "Activity.java"])
+    try git(["commit", "-q", "-m", "initial"])
+
+    // The first porcelain record starts with a space in the X column.
+    // Trimming command output used to remove it and shift the XY columns.
+    try "unstaged content\\n".write(to: root.appendingPathComponent("Activity.java"), atomically: true, encoding: .utf8)
+    var changes = try await GitManager.workingTreeChanges(directory: root, executable: "/usr/bin/git")
+    XCTAssertEqual(changes.count, 1)
+    XCTAssertEqual(changes[0].path, "Activity.java")
+    XCTAssertFalse(changes[0].isStaged)
+    XCTAssertTrue(changes[0].isUnstaged)
+
+    try git(["add", "Activity.java"])
+    changes = try await GitManager.workingTreeChanges(directory: root, executable: "/usr/bin/git")
+    XCTAssertEqual(changes.count, 1)
+    XCTAssertTrue(changes[0].isStaged)
+    XCTAssertFalse(changes[0].isUnstaged)
+
+    try "additional unstaged content\\n".write(to: root.appendingPathComponent("Activity.java"), atomically: true, encoding: .utf8)
+    changes = try await GitManager.workingTreeChanges(directory: root, executable: "/usr/bin/git")
+    XCTAssertEqual(changes.count, 1)
+    XCTAssertTrue(changes[0].isStaged)
+    XCTAssertTrue(changes[0].isUnstaged)
+  }
+
   func testDiffShowsStagedAndUnstagedChangesForSameFile() async throws {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("ProjectManager-GitDiff-Staged-\(UUID().uuidString)", isDirectory: true)
