@@ -1072,7 +1072,11 @@
     private var mainWindow: some Scene {
       WindowGroup {
         GeometryReader { geometry in
-          Dashboard().environment(\.workspaceSize, geometry.size)
+          Dashboard()
+            // Native window/split frames remain pixel-accurate. Only the
+            // expensive SwiftUI layout environment is quantized to meaningful
+            // responsive steps, avoiding a full subtree update per resize pixel.
+            .environment(\.workspaceSize, WorkspaceResizeMetrics.layoutSize(for: geometry.size))
         }.frame(minWidth: CGFloat(WorkspaceWindowLayout.minimumWidth), minHeight: 520)
           .environmentObject(model).environmentObject(model.buildLaunch)
           .environmentObject(model.buildActionsState)
@@ -1128,6 +1132,24 @@
   // Sheets use the presenting window's content size, not their form's ideal size.
   private struct WorkspaceSizeKey: EnvironmentKey {
     static let defaultValue = CGSize(width: 1050, height: 760)
+  }
+
+  /// Window resize can emit hundreds of pixel-level geometry updates per
+  /// gesture. Most workspace decisions are breakpoint-based, so publish a
+  /// quantized layout size to SwiftUI and let AppKit resize native view frames
+  /// continuously. This prevents every drag frame from invalidating the full
+  /// dashboard/detail environment while keeping responsive layout changes.
+  private enum WorkspaceResizeMetrics {
+    static func layoutSize(for size: CGSize) -> CGSize {
+      CGSize(
+        width: quantize(max(1, size.width), step: 24),
+        height: quantize(max(1, size.height), step: 32)
+      )
+    }
+
+    private static func quantize(_ value: CGFloat, step: CGFloat) -> CGFloat {
+      floor(value / step) * step
+    }
   }
   extension EnvironmentValues {
     var workspaceSize: CGSize {
