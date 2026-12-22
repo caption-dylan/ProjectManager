@@ -1061,13 +1061,10 @@
     @NSApplicationDelegateAdaptor(ProjectAppDelegate.self) private var delegate
     @StateObject private var model = AppModel()
     var body: some Scene {
-      if #available(macOS 15.0, *) {
-        mainWindow.windowIdealSize(.maximum)
-      }
-      // SceneBuilder supports availability branches, but not if/else.
-      if #available(macOS 14.0, *), ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 15 {
-        mainWindow
-      }
+      // Keep the window's preferred size explicit. Asking SwiftUI for the
+      // maximum ideal content size makes AppKit's title-bar zoom perform an
+      // expensive ideal-size negotiation across the entire workspace.
+      mainWindow
     }
     private var mainWindow: some Scene {
       WindowGroup {
