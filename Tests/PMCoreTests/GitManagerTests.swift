@@ -457,7 +457,7 @@ final class GitManagerTests: XCTestCase {
   }
   func testIncrementalWorkingTreeRefreshPreservesRepositoryMetadata() async throws {
     let root = FileManager.default.temporaryDirectory
-      .appendingPathComponent("ProjectManager-GitIncremental-\\(UUID().uuidString)", isDirectory: true)
+      .appendingPathComponent("ProjectManager-GitIncremental-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
 
@@ -483,14 +483,14 @@ final class GitManagerTests: XCTestCase {
     try git(["init", "-q"])
     try git(["config", "user.name", "ProjectManager Test"])
     try git(["config", "user.email", "pm-test@example.invalid"])
-    try "base\\n".write(to: root.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+    try "base\n".write(to: root.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
     try git(["add", "README.md"])
     try git(["commit", "-q", "-m", "initial"])
 
     let original = try await GitManager.snapshot(
       directory: root, executable: "/usr/bin/git", includeHistory: false
     )
-    try "new content\\n".write(
+    try "new content\n".write(
       to: root.appendingPathComponent("new file.txt"), atomically: true, encoding: .utf8
     )
     let changes = try await GitManager.workingTreeChanges(directory: root, executable: "/usr/bin/git")
@@ -504,7 +504,7 @@ final class GitManagerTests: XCTestCase {
 
   func testDiffShowsUntrackedFileWithSpacesInPath() async throws {
     let root = FileManager.default.temporaryDirectory
-      .appendingPathComponent("ProjectManager-GitUntrackedDiff-\\(UUID().uuidString)", isDirectory: true)
+      .appendingPathComponent("ProjectManager-GitUntrackedDiff-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
 
@@ -515,7 +515,7 @@ final class GitManagerTests: XCTestCase {
     process.waitUntilExit()
     XCTAssertEqual(process.terminationStatus, 0)
 
-    try "line one\\nline two\\n".write(
+    try "line one\nline two\n".write(
       to: root.appendingPathComponent("new file.txt"), atomically: true, encoding: .utf8
     )
     let patch = try await GitManager.diff(
