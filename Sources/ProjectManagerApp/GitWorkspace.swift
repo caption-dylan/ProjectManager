@@ -355,11 +355,11 @@ private struct GitReferenceTreeNode: Identifiable {
               .frame(width: 230)
             Rectangle().fill(.quaternary).frame(width: 1)
             if model.showingWorkingCopy {
-              WorkingCopyResizableColumns(
+              NativeWorkingCopySplit(
                 width: model.workingCopyListWidth,
                 onResize: { model.workingCopyListWidth = $0 },
-                leading: { workingCopyFileList(snapshot) },
-                trailing: { fileStatusWorkspace(snapshot) }
+                leading: workingCopyFileList(snapshot),
+                trailing: fileStatusWorkspace(snapshot)
               )
             } else {
               commitHistoryWorkspace(snapshot)
@@ -727,6 +727,8 @@ private struct GitReferenceTreeNode: Identifiable {
             commitGraphItem(
               row,
               previousRow: index > 0 ? model.filteredCommitGraphRows[index - 1] : nil,
+              nextRow: index + 1 < model.filteredCommitGraphRows.count
+                ? model.filteredCommitGraphRows[index + 1] : nil,
               isFirstRow: index == 0,
               isLastRow: index == model.filteredCommitGraphRows.count - 1 && !model.historyCanLoadMore
             )
@@ -1138,6 +1140,7 @@ private struct GitReferenceTreeNode: Identifiable {
   private func commitGraphItem(
     _ row: GitCommitGraphRow,
     previousRow: GitCommitGraphRow?,
+    nextRow: GitCommitGraphRow?,
     isFirstRow: Bool = false,
     isLastRow: Bool = false
   ) -> some View {
@@ -1146,7 +1149,7 @@ private struct GitReferenceTreeNode: Identifiable {
       selectCommit(row)
     } label: {
       HStack(spacing: 8) {
-        commitGraph(row, previousRow: previousRow, isFirstRow: isFirstRow, isLastRow: isLastRow)
+        commitGraph(row, previousRow: previousRow, nextRow: nextRow, isFirstRow: isFirstRow, isLastRow: isLastRow)
           .frame(width: commitGraphColumnWidth, height: 40, alignment: .leading)
         HStack(spacing: 6) {
           Text(commit.message)
@@ -1453,6 +1456,7 @@ private struct GitReferenceTreeNode: Identifiable {
   private func commitGraph(
     _ row: GitCommitGraphRow,
     previousRow: GitCommitGraphRow?,
+    nextRow: GitCommitGraphRow?,
     isFirstRow: Bool = false,
     isLastRow: Bool = false
   ) -> some View {
@@ -1463,17 +1467,17 @@ private struct GitReferenceTreeNode: Identifiable {
       func x(_ column: Int) -> CGFloat { 8 + CGFloat(column) * 6 }
       let graphLines = row.commit.graphLines
 
-      func incomingConnects(to column: Int) -> Bool {
-        guard let previousRow,
-              let previousConnector = previousRow.commit.graphLines.dropFirst().last else {
-          return false
-        }
-        let glyphs = Array(previousConnector)
-        if glyphs.indices.contains(column), glyphs[column] == "|" { return true }
-        if column > 0, glyphs.indices.contains(column - 1), glyphs[column - 1] == "\\" { return true }
-        if glyphs.indices.contains(column + 1), glyphs[column + 1] == "/" { return true }
-        return false
+      func nodeColumn(_ commit: GitCommit) -> Int? {
+        guard let prefix = commit.graphLines.first,
+              let node = prefix.firstIndex(of: "*") else { return nil }
+        return prefix.distance(from: prefix.startIndex, to: node)
       }
+
+      let currentNodeColumn = nodeColumn(row.commit)
+      let previousNodeColumn = previousRow.flatMap { nodeColumn($0.commit) }
+      let nextNodeColumn = nextRow.flatMap { nodeColumn($0.commit) }
+      let hasPreviousParentEdge = previousRow?.commit.parents.contains(row.commit.hash) == true
+      let hasNextParentEdge = nextRow?.commit.parents.contains(row.commit.hash) == true
 
       if !graphLines.isEmpty {
         // Git's --graph output is the source of truth for branch topology.
@@ -1485,9 +1489,10 @@ private struct GitReferenceTreeNode: Identifiable {
           let pointX = x(column)
           switch glyph {
           case "*":
-            if incomingConnects(to: column) {
+            if hasPreviousParentEdge, let previousNodeColumn {
+              let boundaryX = (x(previousNodeColumn) + pointX) / 2
               var incoming = Path()
-              incoming.move(to: CGPoint(x: pointX, y: 0))
+              incoming.move(to: CGPoint(x: boundaryX, y: 0))
               incoming.addLine(to: CGPoint(x: pointX, y: centerY))
               context.stroke(incoming, with: .color(graphColor(column / 2)), lineWidth: 2)
             }
@@ -1510,14 +1515,14 @@ private struct GitReferenceTreeNode: Identifiable {
             context.stroke(path, with: .color(graphColor(column / 2)),
                            style: StrokeStyle(lineWidth: 2, lineCap: .round))
           case "/":
-            if incomingConnects(to: column) {
+            if !isFirstRow {
               var path = Path()
               path.move(to: CGPoint(x: pointX + 6, y: 0))
               path.addLine(to: CGPoint(x: pointX - 6, y: centerY))
               context.stroke(path, with: .color(graphColor(column / 2)), lineWidth: 2)
             }
           case "\\":
-            if incomingConnects(to: column) {
+            if !isFirstRow {
               var path = Path()
               path.move(to: CGPoint(x: pointX - 6, y: 0))
               path.addLine(to: CGPoint(x: pointX + 6, y: centerY))
@@ -1528,15 +1533,16 @@ private struct GitReferenceTreeNode: Identifiable {
           }
         }
 
-        let connectorLines = Array(graphLines.dropFirst())
-        if !isLastRow, !row.commit.parents.isEmpty, connectorLines.isEmpty,
-           let nodeColumn = firstLine.firstIndex(of: "*") {
-          let pointX = x(nodeColumn)
+        if hasNextParentEdge, let currentNodeColumn, let nextNodeColumn, !isLastRow {
+          let startX = x(currentNodeColumn)
+          let boundaryX = (startX + x(nextNodeColumn)) / 2
           var outgoing = Path()
-          outgoing.move(to: CGPoint(x: pointX, y: centerY))
-          outgoing.addLine(to: CGPoint(x: pointX, y: size.height))
-          context.stroke(outgoing, with: .color(graphColor(nodeColumn / 2)), lineWidth: 2)
+          outgoing.move(to: CGPoint(x: startX, y: centerY))
+          outgoing.addLine(to: CGPoint(x: boundaryX, y: size.height))
+          context.stroke(outgoing, with: .color(graphColor(currentNodeColumn / 2)), lineWidth: 2)
         }
+
+        let connectorLines = Array(graphLines.dropFirst())
         if !connectorLines.isEmpty && !isLastRow {
           let step = (size.height - centerY) / CGFloat(connectorLines.count)
           for (lineIndex, line) in connectorLines.enumerated() {
@@ -2963,60 +2969,83 @@ private struct GitReferenceTreeNode: Identifiable {
 /// Keeps high-frequency divider drag state out of GitWorkspace so resizing the
 /// working-copy file list does not invalidate the repository sidebar, header,
 /// commit bar, and other expensive workspace content on every mouse event.
-private struct WorkingCopyResizableColumns<Leading: View, Trailing: View>: View {
-  let width: CGFloat
-  let onResize: (CGFloat) -> Void
-  @ViewBuilder let leading: () -> Leading
-  @ViewBuilder let trailing: () -> Trailing
+private final class NativeWorkingCopyNSSplitView: NSSplitView {
+  var onDividerDragEnded: (() -> Void)?
 
-  @State private var dragStartWidth: CGFloat?
-  @State private var dragWidth: CGFloat?
-
-  var body: some View {
-    HStack(spacing: 0) {
-      leading()
-        .frame(width: dragWidth ?? width)
-        .clipped()
-
-      Rectangle()
-        .fill(.quaternary)
-        .frame(width: 5)
-        .overlay {
-          Rectangle()
-            .fill(.clear)
-            .frame(width: 11)
-            .contentShape(Rectangle())
-            .gesture(
-              DragGesture(minimumDistance: 3)
-                .onChanged { value in
-                  let start = dragStartWidth ?? width
-                  if dragStartWidth == nil { dragStartWidth = width }
-                  let next = min(620, max(240, start + value.translation.width))
-                  var transaction = Transaction()
-                  transaction.animation = nil
-                  withTransaction(transaction) {
-                    dragWidth = next
-                  }
-                }
-                .onEnded { _ in
-                  if let dragWidth {
-                    onResize(dragWidth)
-                  }
-                  dragWidth = nil
-                  dragStartWidth = nil
-                }
-            )
-            .onHover { hovering in
-              if hovering { NSCursor.resizeLeftRight.push() }
-              else { NSCursor.pop() }
-            }
-        }
-
-      trailing()
-        .frame(maxWidth: 900, maxHeight: .infinity)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  override func mouseDown(with event: NSEvent) {
+    super.mouseDown(with: event)
+    onDividerDragEnded?()
   }
 }
 
+private struct NativeWorkingCopySplit<Leading: View, Trailing: View>: NSViewRepresentable {
+  let width: CGFloat
+  let onResize: (CGFloat) -> Void
+  let leading: Leading
+  let trailing: Trailing
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator(onResize: onResize)
+  }
+
+  func makeNSView(context: Context) -> NativeWorkingCopyNSSplitView {
+    let splitView = NativeWorkingCopyNSSplitView()
+    splitView.isVertical = true
+    splitView.dividerStyle = .thin
+    splitView.delegate = context.coordinator
+    splitView.autosaveName = NSSplitView.AutosaveName("ProjectManager.WorkingCopy")
+    splitView.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
+
+    let leadingHost = NSHostingView(rootView: leading)
+    let trailingHost = NSHostingView(rootView: trailing)
+    leadingHost.sizingOptions = []
+    trailingHost.sizingOptions = []
+    splitView.addArrangedSubview(leadingHost)
+    splitView.addArrangedSubview(trailingHost)
+
+    context.coordinator.splitView = splitView
+    context.coordinator.leadingHost = leadingHost
+    context.coordinator.trailingHost = trailingHost
+    splitView.setPosition(width, ofDividerAt: 0)
+    splitView.onDividerDragEnded = { [weak coordinator = context.coordinator, weak splitView] in
+      guard let splitView, let leadingWidth = splitView.arrangedSubviews.first?.frame.width else { return }
+      coordinator?.onResize(leadingWidth)
+    }
+    return splitView
+  }
+
+  func updateNSView(_ splitView: NativeWorkingCopyNSSplitView, context: Context) {
+    let coordinator = context.coordinator
+    coordinator.onResize = onResize
+    coordinator.leadingHost?.rootView = leading
+    coordinator.trailingHost?.rootView = trailing
+
+    if abs(coordinator.lastAppliedWidth - width) > 0.5 {
+      coordinator.lastAppliedWidth = width
+      if !splitView.inLiveResize {
+        splitView.setPosition(width, ofDividerAt: 0)
+      }
+    }
+  }
+
+  @MainActor
+  final class Coordinator: NSObject, NSSplitViewDelegate {
+    var onResize: (CGFloat) -> Void
+    weak var splitView: NativeWorkingCopyNSSplitView?
+    weak var leadingHost: NSHostingView<Leading>?
+    weak var trailingHost: NSHostingView<Trailing>?
+    var lastAppliedWidth: CGFloat = -1
+
+    init(onResize: @escaping (CGFloat) -> Void) {
+      self.onResize = onResize
+    }
+
+    func splitView(_ splitView: NSSplitView,
+                   constrainSplitPosition proposedPosition: CGFloat,
+                   ofSubviewAt dividerIndex: Int) -> CGFloat {
+      guard dividerIndex == 0 else { return proposedPosition }
+      let maximum = min(620, max(240, splitView.bounds.width - 320))
+      return min(maximum, max(240, proposedPosition))
+    }
+  }
+}
