@@ -1,6 +1,8 @@
 #if os(macOS)
 import AppKit
 import Foundation
+import CoreFoundation
+import os.log
 
 /// Lightweight diagnostics for window and main-thread stalls.
 /// Writes JSONL off the main thread and never publishes SwiftUI state.
@@ -17,6 +19,10 @@ final class PerformanceDiagnostics {
   private var geometryUpdateCount = 0
   private var lastGeometryLogAt: UInt64 = 0
   private var started = false
+  private var runLoopObserver: CFRunLoopObserver?
+  private var sourcePhaseStartedAt: UInt64?
+  private let signpostLog = OSLog(subsystem: "com.captiondylan.ProjectManager", category: .pointsOfInterest)
+  private var context: [String: Any] = [:]
 
   private var logURL: URL {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -45,6 +51,7 @@ final class PerformanceDiagnostics {
         Task { @MainActor in self?.recordWindowEvent(note) }
       })
     }
+    installRunLoopObserver()
     let source = DispatchSource.makeTimerSource(queue: .main)
     source.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100), leeway: .milliseconds(20))
     source.setEventHandler { [weak self] in self?.heartbeat() }
@@ -53,6 +60,53 @@ final class PerformanceDiagnostics {
     record("diagnostics_started", ["version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
                                    "os": ProcessInfo.processInfo.operatingSystemVersionString,
                                    "processors": ProcessInfo.processInfo.processorCount])
+  }
+
+  /// Update low-cardinality context so stall records identify the active workspace.
+  func updateContext(_ values: [String: Any]) {
+    context.merge(values) { _, new in new }
+  }
+
+  func beginSpan(_ name: StaticString, id: OSSignpostID = .exclusive) -> OSSignpostID {
+    os_signpost(.begin, log: signpostLog, name: name, signpostID: id)
+    return id
+  }
+
+  func endSpan(_ name: StaticString, id: OSSignpostID = .exclusive) {
+    os_signpost(.end, log: signpostLog, name: name, signpostID: id)
+  }
+
+  func recordDuration(_ name: String, startedAt: UInt64, fields: [String: Any] = [:]) {
+    let now = DispatchTime.now().uptimeNanoseconds
+    var values = fields
+    values["duration_ms"] = Double(now >= startedAt ? now - startedAt : 0) / 1_000_000
+    record(name, values)
+  }
+
+  private func installRunLoopObserver() {
+    let activities: CFRunLoopActivity = [.beforeSources, .beforeWaiting, .afterWaiting, .exit]
+    let observer = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, activities.rawValue, true, 0
+    ) { [weak self] _, activity in
+      guard let self else { return }
+      let now = DispatchTime.now().uptimeNanoseconds
+      if activity == .beforeSources || activity == .afterWaiting {
+        self.sourcePhaseStartedAt = now
+      } else if activity == .beforeWaiting || activity == .exit {
+        if let started = self.sourcePhaseStartedAt {
+          let elapsed = now >= started ? now - started : 0
+          if elapsed >= 100_000_000 {
+            self.record("main_runloop_phase", [
+              "phase": "event_processing",
+              "duration_ms": Double(elapsed) / 1_000_000
+            ])
+          }
+        }
+        self.sourcePhaseStartedAt = nil
+      }
+    }
+    runLoopObserver = observer
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
 
   func recordGeometryUpdate(_ size: CGSize) {
@@ -72,8 +126,10 @@ final class PerformanceDiagnostics {
     // A 100ms heartbeat delayed beyond 250ms is a useful approximation of
     // main-run-loop blockage; log only meaningful stalls to keep overhead low.
     if elapsed > 250_000_000 {
+      let mainWindow = NSApp.windows.first(where: isMainWorkspaceWindow)
       record("main_thread_stall", ["delay_ms": Double(elapsed) / 1_000_000,
-                                   "window": NSApp.keyWindow.map(windowInfo) ?? [:]])
+                                   "window": mainWindow.map(windowInfo) ?? [:],
+                                   "context": context])
     }
   }
 
@@ -86,15 +142,18 @@ final class PerformanceDiagnostics {
       let now = DispatchTime.now().uptimeNanoseconds
       let duration = resizeStartedAt.map { Double(now - $0) / 1_000_000 } ?? 0
       resizeStartedAt = nil
+      guard isMainWorkspaceWindow(window) else { return }
       record("window_resize_ended", windowInfo(window).merging(["duration_ms": duration], uniquingKeysWith: { _, new in new }))
     } else if note.name == NSWindow.didResizeNotification {
       let now = DispatchTime.now().uptimeNanoseconds
       if resizeStartedAt == nil {
         resizeStartedAt = now
+        guard isMainWorkspaceWindow(window) else { return }
         record("window_resize_started", windowInfo(window))
       }
       // Coalesce high-frequency AppKit resize notifications so diagnostics
       // cannot become a source of disk pressure during a live resize.
+      guard isMainWorkspaceWindow(window) else { return }
       if now - lastResizeLogAt >= 250_000_000 {
         lastResizeLogAt = now
         record("window_resize_sample", windowInfo(window))
@@ -103,8 +162,14 @@ final class PerformanceDiagnostics {
       if note.name == NSWindow.didBecomeKeyNotification {
         resizeStartedAt = nil
       }
+      guard isMainWorkspaceWindow(window) else { return }
       record(note.name.rawValue, windowInfo(window))
     }
+  }
+
+  private func isMainWorkspaceWindow(_ window: NSWindow) -> Bool {
+    guard window.isVisible else { return false }
+    return window.frame.width >= 500 && window.frame.height >= 400
   }
 
   private func windowInfo(_ window: NSWindow) -> [String: Any] {
@@ -121,6 +186,7 @@ final class PerformanceDiagnostics {
       "event": event
     ]
     fields.forEach { item[$0.key] = $0.value }
+    if !context.isEmpty && event != "diagnostics_started" { item["context"] = context }
     guard JSONSerialization.isValidJSONObject(item),
           let data = try? JSONSerialization.data(withJSONObject: item, options: [.sortedKeys]),
           let line = String(data: data, encoding: .utf8) else { return }
