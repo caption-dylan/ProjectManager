@@ -325,10 +325,10 @@ private struct GitRemoteBranchGroup: Identifiable {
 
   private var selectedChange: GitChange? {
     guard let selectedPath = model.selectedPath else { return nil }
-    let preferred = model.selectedDiffIsStaged ? model.snapshot?.staged : model.snapshot?.unstaged
-    let fallback = model.selectedDiffIsStaged ? model.snapshot?.unstaged : model.snapshot?.staged
-    return preferred?.first { $0.path == selectedPath }
-      ?? fallback?.first { $0.path == selectedPath }
+    // Never resolve a selection from the opposite status bucket. Doing so
+    // makes an unstaged file look selected as staged and requests the wrong diff.
+    let source = model.selectedDiffIsStaged ? model.snapshot?.staged : model.snapshot?.unstaged
+    return source?.first { $0.path == selectedPath }
   }
 
   var body: some View {
@@ -1946,7 +1946,14 @@ private struct GitRemoteBranchGroup: Identifiable {
   private func select(_ change: GitChange, staged: Bool) {
     model.selectionRevision += 1
     model.selectedPath = change.path
-    model.selectedDiffIsStaged = staged
+    let existsInStaged = model.snapshot?.staged.contains { $0.path == change.path } ?? false
+    let existsInUnstaged = model.snapshot?.unstaged.contains { $0.path == change.path } ?? false
+    // A file may legitimately exist in both buckets when it has staged and
+    // additional unstaged edits. In that case preserve the exact clicked list.
+    // Otherwise derive the state from the current Git snapshot, not stale UI state.
+    model.selectedDiffIsStaged = existsInStaged && existsInUnstaged
+      ? staged
+      : existsInStaged
     model.selectedDiffRowIDs.removeAll()
     loadDiff()
   }
@@ -1958,7 +1965,24 @@ private struct GitRemoteBranchGroup: Identifiable {
       model.isLoadingDiff = false
       return
     }
-    let staged = model.selectedDiffIsStaged
+    let requestedStage = model.selectedDiffIsStaged
+    let existsInStaged = model.snapshot?.staged.contains { $0.path == path } ?? false
+    let existsInUnstaged = model.snapshot?.unstaged.contains { $0.path == path } ?? false
+    guard existsInStaged || existsInUnstaged else {
+      model.diffRequestID += 1
+      model.diff = "该文件已不在当前 Git 变更列表中，请刷新状态后重新选择。"
+      model.diffRowsCache = []
+      model.isLoadingDiff = false
+      return
+    }
+    // Self-heal stale selection flags after refresh/reopen. Keep the user's
+    // explicit bucket only when Git reports the same path in both buckets.
+    let staged = existsInStaged && existsInUnstaged
+      ? requestedStage
+      : existsInStaged
+    if model.selectedDiffIsStaged != staged {
+      model.selectedDiffIsStaged = staged
+    }
     model.diffRequestID += 1
     let requestID = model.diffRequestID
     model.diff = ""
@@ -2030,16 +2054,20 @@ private struct GitRemoteBranchGroup: Identifiable {
         // user selection made while the background Git commands were running.
         guard model.selectionRevision == selectionRevision,
               model.selectedPath == selectedPathAtStart,
-              model.selectedDiffIsStaged == selectedStageAtStart,
               let path = selectedPathAtStart else { return }
-        let stillPresent = selectedStageAtStart
-          ? fresh.staged.contains(where: { $0.path == path })
-          : fresh.unstaged.contains(where: { $0.path == path })
-        if stillPresent {
+        let existsInStaged = fresh.staged.contains { $0.path == path }
+        let existsInUnstaged = fresh.unstaged.contains { $0.path == path }
+        if existsInStaged || existsInUnstaged {
+          // Refresh may move a file between staged/unstaged buckets. Reconcile
+          // the selection against the new porcelain status before requesting diff.
+          let resolvedStage = existsInStaged && existsInUnstaged
+            ? selectedStageAtStart
+            : existsInStaged
+          model.selectedDiffIsStaged = resolvedStage
           loadDiff()
         } else {
           model.diffRequestID += 1
-          model.diff = "此文件在当前暂存状态下已没有差异。请在左侧选择另一个状态或文件。"
+          model.diff = "此文件已不在 Git 变更列表中。请刷新后重新选择文件。"
           model.diffRowsCache = []
           model.isLoadingDiff = false
         }
