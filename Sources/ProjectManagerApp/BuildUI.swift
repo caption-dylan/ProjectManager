@@ -87,7 +87,7 @@
             try? await refreshBuilds()
           }
           // The pending/detail sheet can read this message directly.
-          buildActionsState.buildNotice = b.type.title + " · " + message
+          buildNotice = b.type.title + " · " + message
         }
       }
     }
@@ -97,7 +97,7 @@
       let eligible = jobs.filter { !active($0) && !hidden.contains($0.type) }
       let slots = RepoType.ordered((projectsByID[projectID]?.repositories.map(\.type) ?? []) + jobs.map(\.type))
       let skipped = slots.filter { t in !eligible.contains { $0.type == t } }
-      buildActionsState.buildNotice =
+      buildNotice =
         skipped.isEmpty
         ? "" : "已跳过：" + skipped.map(\.title).joined(separator: "、") + "（未配置或本软件正在构建）"
       for b in eligible { startBuild(b, branch: branches[b.type] ?? "test") }
@@ -261,7 +261,7 @@
             try c.authenticate()
             try c.stop(record: current)
           }.value
-          buildActionsState.buildNotice = "已处理停止请求，等待 Jenkins 确认远程状态"
+          buildNotice = "已处理停止请求，等待 Jenkins 确认远程状态"
           shouldResume = true
         } catch { buildActionsState.buildActionErrors[r.id] = error.localizedDescription }
       }
