@@ -578,7 +578,7 @@
     let projectID: Int64
     let route: BuildLogRoute
     @EnvironmentObject var m: AppModel
-    @EnvironmentObject var runtime: BuildRuntimeState
+    @EnvironmentObject var launchState: BuildLaunchState
     @EnvironmentObject var history: BuildHistoryState
     @Environment(\.dismiss) var dismiss
     @State private var resolvedID: Int64?
