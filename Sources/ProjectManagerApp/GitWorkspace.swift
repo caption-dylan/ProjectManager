@@ -770,6 +770,11 @@ private struct GitReferenceTreeNode: Identifiable {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .onAppear {
+      if !model.historyHasLoaded && model.historySelectedRef == nil {
+        loadHistory(ref: nil)
+      }
+    }
   }
 
   private func referenceSidebar(_ value: GitRepositorySnapshot) -> some View {
@@ -1464,13 +1469,13 @@ private struct GitReferenceTreeNode: Identifiable {
                            style: StrokeStyle(lineWidth: 2, lineCap: .round))
           case "/":
             var path = Path()
-            path.move(to: CGPoint(x: pointX + 6, y: centerY))
-            path.addLine(to: CGPoint(x: pointX - 6, y: size.height))
+            path.move(to: CGPoint(x: pointX + 6, y: 0))
+            path.addLine(to: CGPoint(x: pointX - 6, y: centerY))
             context.stroke(path, with: .color(graphColor(column / 2)), lineWidth: 2)
           case "\\":
             var path = Path()
-            path.move(to: CGPoint(x: pointX - 6, y: centerY))
-            path.addLine(to: CGPoint(x: pointX + 6, y: size.height))
+            path.move(to: CGPoint(x: pointX - 6, y: 0))
+            path.addLine(to: CGPoint(x: pointX + 6, y: centerY))
             context.stroke(path, with: .color(graphColor(column / 2)), lineWidth: 2)
           default:
             break
