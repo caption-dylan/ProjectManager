@@ -889,8 +889,7 @@ private struct GitRemoteBranchGroup: Identifiable {
         run("切换分支 \(branch)") {
           try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
         }
-      },
-      treeDepth: max(0, branch.split(separator: "/").count - 1)
+      }
     )
     .contextMenu {
       Button("切换到此分支", systemImage: "arrow.triangle.branch") {
@@ -945,8 +944,7 @@ private struct GitRemoteBranchGroup: Identifiable {
             directory: directory, executable: gitExecutable, remoteBranch: branch
           )
         }
-      },
-      treeDepth: 1
+      }
     )
     .contextMenu {
       Button("检出远程分支", systemImage: "arrow.down.to.branch") {
@@ -992,8 +990,7 @@ private struct GitRemoteBranchGroup: Identifiable {
       action: {
         model.showingWorkingCopy = false
         loadHistory(ref: "refs/tags/\(tag)")
-      },
-      treeDepth: 1
+      }
     )
     .contextMenu {
       Button("检出此标签（分离 HEAD）", systemImage: "tag") {
@@ -1052,17 +1049,10 @@ private struct GitRemoteBranchGroup: Identifiable {
 
   private func referenceItem(
     _ title: String, symbol: String, detail: String?, selected: Bool,
-    action: @escaping () -> Void, doubleClick: (() -> Void)? = nil,
-    treeDepth: Int = 0
+    action: @escaping () -> Void, doubleClick: (() -> Void)? = nil
   ) -> some View {
     Button(action: action) {
       HStack(spacing: 7) {
-        if treeDepth > 0 {
-          Text(String(repeating: "│   ", count: max(0, treeDepth - 1)) + "└─")
-            .font(.system(size: 10, design: .monospaced))
-            .foregroundStyle(Color.secondary.opacity(0.7))
-            .fixedSize(horizontal: true, vertical: false)
-        }
         Image(systemName: symbol).frame(width: 15)
         Text(title).lineLimit(1).truncationMode(.middle)
         Spacer(minLength: 2)
