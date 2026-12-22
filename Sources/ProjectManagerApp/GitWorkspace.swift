@@ -1232,13 +1232,12 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private func exportCommitPatches(for contextCommit: GitCommit) {
-    let selected = model.selectedCommitHashes.contains(contextCommit.hash)
-      ? model.historyCommits.filter { model.selectedCommitHashes.contains($0.hash) }.reversed()
+    let commits: [GitCommit] = model.selectedCommitHashes.contains(contextCommit.hash)
+      ? model.historyCommits.filter { model.selectedCommitHashes.contains($0.hash) }.reversed().map { $0 }
       : [contextCommit]
-    let commits = Array(selected)
     guard !commits.isEmpty else { return }
 
-    let preview = commits.prefix(8).map { "• \\$0.shortHash  \\$0.message" }.joined(separator: "\n")
+    let preview = commits.prefix(8).map { "• \\($0.shortHash)  \\($0.message)" }.joined(separator: "\n")
     let remainder = commits.count > 8 ? "\n…以及另外 \\(commits.count - 8) 个提交" : ""
     let separateOption = NSButton(checkboxWithTitle: "每个提交单独生成补丁（按顺序编号）", target: nil, action: nil)
     separateOption.state = .off
