@@ -647,6 +647,23 @@ public enum GitManager {
     }.value
   }
 
+  public static func commitPatches(directory: URL, executable: String, commits: [String]) async throws -> String {
+    guard !commits.isEmpty else { throw PMError("请至少选择一个提交") }
+    try commits.forEach(validateCommit)
+    return try await Task.detached(priority: .userInitiated) {
+      var patches: [String] = []
+      for commit in commits {
+        let patch = try run(
+          directory, executable,
+          ["format-patch", "--stdout", "--no-numbered", "--no-signature", "\(commit)^!"],
+          trimOutput: false
+        ).output
+        if !patch.isEmpty { patches.append(patch.hasSuffix("\n") ? patch : patch + "\n") }
+      }
+      return patches.joined(separator: "\n")
+    }.value
+  }
+
   public static func createBranch(directory: URL, executable: String, branch: String) async throws {
     try await Task.detached(priority: .userInitiated) {
       try validateBranch(branch, directory: directory, executable: executable)
