@@ -13,6 +13,7 @@ final class PerformanceDiagnostics {
   private var observers: [NSObjectProtocol] = []
   private var lastHeartbeat = DispatchTime.now().uptimeNanoseconds
   private var resizeStartedAt: UInt64?
+  private var lastResizeLogAt: UInt64 = 0
   private var geometryUpdateCount = 0
   private var lastGeometryLogAt: UInt64 = 0
   private var started = false
@@ -82,8 +83,16 @@ final class PerformanceDiagnostics {
     }
     if note.name == NSWindow.didResizeNotification {
       let now = DispatchTime.now().uptimeNanoseconds
-      if resizeStartedAt == nil { resizeStartedAt = now }
-      record("window_resize", windowInfo(window))
+      if resizeStartedAt == nil {
+        resizeStartedAt = now
+        record("window_resize_started", windowInfo(window))
+      }
+      // Coalesce high-frequency AppKit resize notifications so diagnostics
+      // cannot become a source of disk pressure during a live resize.
+      if now - lastResizeLogAt >= 250_000_000 {
+        lastResizeLogAt = now
+        record("window_resize_sample", windowInfo(window))
+      }
     } else {
       if note.name == NSWindow.didBecomeKeyNotification {
         resizeStartedAt = nil
