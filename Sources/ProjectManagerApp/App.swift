@@ -1052,6 +1052,9 @@
   }
   @MainActor final class ProjectAppDelegate: NSObject, NSApplicationDelegate {
     weak var model: AppModel?
+    func applicationDidFinishLaunching(_ notification: Notification) {
+      PerformanceDiagnostics.shared.start()
+    }
     func applicationWillTerminate(_ notification: Notification) {
       model?.detailTabs.items.flatMap(\.terminals).forEach { $0.stop() }
       model?.stopMonitoring()
@@ -1070,6 +1073,9 @@
       WindowGroup {
         GeometryReader { geometry in
           Dashboard()
+            .onChange(of: geometry.size) { _, size in
+              PerformanceDiagnostics.shared.recordGeometryUpdate(size)
+            }
             // Native window/split frames remain pixel-accurate. Only the
             // expensive SwiftUI layout environment is quantized to meaningful
             // responsive steps, avoiding a full subtree update per resize pixel.
@@ -1111,6 +1117,11 @@
         Button("设置…") { presentation?.wrappedValue = true }
           .keyboardShortcut(",", modifiers: .command)
           .disabled(presentation == nil || presentation?.wrappedValue == true)
+      }
+      CommandGroup(after: .appInfo) {
+        Button("导出性能诊断日志…") {
+          PerformanceDiagnostics.shared.exportLog()
+        }
       }
       // Replace the system Close Window command, rather than competing for Cmd-W.
       // The permanent dashboard is not a closable tab.
