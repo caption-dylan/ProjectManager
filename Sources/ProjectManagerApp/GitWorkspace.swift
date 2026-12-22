@@ -940,13 +940,10 @@ private struct GitRemoteBranchGroup: Identifiable {
   }
 
   private var remoteBranchReferenceSections: some View {
-    ForEach(remoteBranchGroups) { group in
-      referenceSection(group.remote, symbol: "network") {
-        ForEach(makeReferenceTree(group.branches.map { $0.replacingOccurrences(of: "\(group.remote)/", with: "") }), id: \.id) { node in
-          referenceTreeNode(node, depth: 1) { branch in
-            AnyView(remoteBranchReferenceItem("\(group.remote)/\(branch)", remote: group.remote))
-          }
-        }
+    ForEach(makeReferenceTree(model.snapshot?.remoteBranches ?? []), id: \.id) { remoteNode in
+      referenceTreeNode(remoteNode, depth: 1) { branch in
+        let remote = String(branch.split(separator: "/", maxSplits: 1).first ?? Substring(branch))
+        return AnyView(remoteBranchReferenceItem(branch, remote: remote))
       }
     }
   }
