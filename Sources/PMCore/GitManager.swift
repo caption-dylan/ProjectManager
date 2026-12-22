@@ -109,7 +109,9 @@ public enum GitManager {
     let data: Data
   }
 
-  public static func snapshot(directory: URL, executable: String) async throws -> GitRepositorySnapshot {
+  public static func snapshot(
+    directory: URL, executable: String, includeHistory: Bool = true
+  ) async throws -> GitRepositorySnapshot {
     try await Task.detached(priority: .utility) {
       let statusOutput = try run(directory, executable, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).output
       let branchResult = try run(directory, executable, ["rev-parse", "--abbrev-ref", "HEAD"])
@@ -131,8 +133,13 @@ public enum GitManager {
         .split(separator: "\n").map(String.init)
       let remoteBranches = try run(directory, executable, ["for-each-ref", "--format=%(refname:short)", "refs/remotes"]).output
         .split(separator: "\n").map(String.init).filter { !$0.hasSuffix("/HEAD") }
-      let log = try run(directory, executable, ["log", "--all", "--topo-order", "-n", "50", "--date=iso-strict", "--decorate=short", "--pretty=format:%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D"], allowFailure: true)
-      let commits = parseCommitLog(log.output)
+      let commits: [GitCommit]
+      if includeHistory {
+        let log = try run(directory, executable, ["log", "--all", "--topo-order", "-n", "50", "--date=iso-strict", "--decorate=short", "--pretty=format:%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D"], allowFailure: true)
+        commits = parseCommitLog(log.output)
+      } else {
+        commits = []
+      }
       let tags = try run(directory, executable, ["for-each-ref", "--format=%(refname:short)", "refs/tags"]).output
         .split(separator: "\n").map(String.init)
       let changes = parseStatusOutput(statusOutput)
@@ -693,14 +700,12 @@ public enum GitManager {
 
   public static func operationState(directory: URL, executable: String) async throws -> (rebase: Bool, cherryPick: Bool) {
     try await Task.detached(priority: .utility) {
-      let rebaseMerge = try run(directory, executable, ["rev-parse", "--git-path", "rebase-merge"]).output
-      let rebaseApply = try run(directory, executable, ["rev-parse", "--git-path", "rebase-apply"]).output
-      let cherryHead = try run(directory, executable, ["rev-parse", "--git-path", "CHERRY_PICK_HEAD"]).output
-      func exists(_ path: String) -> Bool {
-        let url = URL(fileURLWithPath: path, relativeTo: directory).standardizedFileURL
-        return FileManager.default.fileExists(atPath: url.path)
+      let gitDirectory = try run(directory, executable, ["rev-parse", "--absolute-git-dir"]).output
+      let gitURL = URL(fileURLWithPath: gitDirectory, isDirectory: true)
+      func exists(_ name: String) -> Bool {
+        FileManager.default.fileExists(atPath: gitURL.appendingPathComponent(name).path)
       }
-      return (exists(rebaseMerge) || exists(rebaseApply), exists(cherryHead))
+      return (exists("rebase-merge") || exists("rebase-apply"), exists("CHERRY_PICK_HEAD"))
     }.value
   }
 

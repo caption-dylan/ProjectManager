@@ -20,6 +20,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   @State private var selectedDiffIsStaged = false
   @State private var selectedDiffRowIDs: Set<Int> = []
   @State private var diff = ""
+  @State private var diffRowsCache: [GitDiffRow] = []
   @State private var isLoadingDiff = false
   @State private var commitMessage = ""
   @State private var isBusy = false
@@ -29,6 +30,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   @State private var newBranchName = ""
   @State private var selectedCommitHash: String?
   @State private var historyCommits: [GitCommit] = []
+  @State private var filteredCommitGraphRows: [GitCommitGraphRow] = []
   @State private var historyHasLoaded = false
   @State private var historyOffset = 0
   @State private var historyCanLoadMore = true
@@ -43,7 +45,8 @@ private struct GitRemoteBranchGroup: Identifiable {
   @State private var pendingDeleteBranch: String?
   @State private var selectedCommitFiles: [GitCommitFile] = []
   @State private var selectedCommitFilePath: String?
-  @State private var selectedCommitFileDiff = ""
+  @State private var setSelectedCommitFileDiff("")
+  @State private var selectedCommitFileDiffRowsCache: [GitDiffRow] = []
   @State private var isLoadingCommitDiff = false
   @State private var isLoadingSelectedCommitFileDiff = false
   @State private var historySearchText = ""
@@ -60,25 +63,10 @@ private struct GitRemoteBranchGroup: Identifiable {
   @State private var rebaseTarget = ""
   @State private var rebaseInProgress = false
   @State private var cherryPickInProgress = false
-  private var diffRows: [GitDiffRow] { GitManager.diffRows(diff) }
+  private var diffRows: [GitDiffRow] { diffRowsCache }
   private var selectedCommit: GitCommit? {
     (!historyHasLoaded && historySelectedRef == nil ? snapshot?.commits : historyCommits)?
       .first { $0.hash == selectedCommitHash }
-  }
-  private var commitGraphRows: [GitCommitGraphRow] {
-    GitManager.commitGraphRows(!historyHasLoaded && historySelectedRef == nil ? (snapshot?.commits ?? []) : historyCommits)
-  }
-  private var filteredCommitGraphRows: [GitCommitGraphRow] {
-    let query = historySearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    return commitGraphRows.filter { row in
-      let commit = row.commit
-      let labels = visibleDecorations(for: commit)
-      return query.isEmpty ||
-        commit.message.localizedCaseInsensitiveContains(query) ||
-        commit.author.localizedCaseInsensitiveContains(query) ||
-        commit.hash.localizedCaseInsensitiveContains(query) ||
-        labels.contains { $0.localizedCaseInsensitiveContains(query) }
-    }
   }
   private func formattedCommitDate(_ value: String) -> String {
     guard let date = Self.commitDateParser.date(from: value) else { return value }
@@ -104,9 +92,7 @@ private struct GitRemoteBranchGroup: Identifiable {
       ? commit.decorations
       : commit.decorations.filter { !$0.hasPrefix("origin/") && !$0.contains("origin/") }
   }
-  private var selectedCommitFileDiffRows: [GitDiffRow] {
-    GitManager.diffRows(selectedCommitFileDiff)
-  }
+  private var selectedCommitFileDiffRows: [GitDiffRow] { selectedCommitFileDiffRowsCache }
   private var rebaseTargets: [String] {
     Array(Set((snapshot?.branches ?? []) + (snapshot?.remoteBranches ?? [])))
       .sorted().filter { $0 != snapshot?.branch }
@@ -162,6 +148,7 @@ private struct GitRemoteBranchGroup: Identifiable {
       }
     }
     .task(id: directory.path) { refresh() }
+    .onChange(of: historySearchText) { _ in rebuildCommitGraphCache() }
     .alert("Git 操作失败", isPresented: Binding(
       get: { errorMessage != nil },
       set: { if !$0 { errorMessage = nil } }
@@ -692,6 +679,7 @@ private struct GitRemoteBranchGroup: Identifiable {
     return Button {
       selectedPath = nil
       diff = ""
+      diffRowsCache = []
       isLoadingDiff = false
       selectedCommitHash = commit.hash
       loadSelectedCommitDiff()
@@ -962,6 +950,7 @@ private struct GitRemoteBranchGroup: Identifiable {
     let requestID = historyRequestID
     historySelectedRef = ref
     historyCommits = []
+    filteredCommitGraphRows = []
     historyHasLoaded = false
     historyOffset = 0
     historyCanLoadMore = true
@@ -970,7 +959,7 @@ private struct GitRemoteBranchGroup: Identifiable {
     isLoadingCommitDiff = true
     selectedCommitFiles = []
     selectedCommitFilePath = nil
-    selectedCommitFileDiff = ""
+    setSelectedCommitFileDiff("")
     Task {
       do {
         let commits = try await GitManager.commitHistoryPage(
@@ -979,6 +968,7 @@ private struct GitRemoteBranchGroup: Identifiable {
         )
         guard historyRequestID == requestID, historySelectedRef == ref else { return }
         historyCommits = commits
+        rebuildCommitGraphCache()
         historyHasLoaded = true
         historyOffset = commits.count
         historyCanLoadMore = commits.count == 100
@@ -989,6 +979,7 @@ private struct GitRemoteBranchGroup: Identifiable {
         guard historyRequestID == requestID, historySelectedRef == ref else { return }
         historyHasLoaded = true
         historyCommits = []
+        rebuildCommitGraphCache()
         historyCanLoadMore = false
         isLoadingCommitDiff = false
         errorMessage = error.localizedDescription
@@ -1016,6 +1007,7 @@ private struct GitRemoteBranchGroup: Identifiable {
         } else {
           var known = Set(historyCommits.map(\.hash))
           historyCommits.append(contentsOf: commits.filter { known.insert($0.hash).inserted })
+          rebuildCommitGraphCache()
           historyOffset += commits.count
           historyCanLoadMore = commits.count == 100
         }
@@ -1050,18 +1042,37 @@ private struct GitRemoteBranchGroup: Identifiable {
     }
   }
 
+  private func setSelectedCommitFileDiff(_ value: String) {
+    selectedCommitFileDiff = value
+    selectedCommitFileDiffRowsCache = value.isEmpty ? [] : GitManager.diffRows(value)
+  }
+
+  private func rebuildCommitGraphCache() {
+    let rows = GitManager.commitGraphRows(historyCommits)
+    let query = historySearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    filteredCommitGraphRows = rows.filter { row in
+      let commit = row.commit
+      let labels = visibleDecorations(for: commit)
+      return query.isEmpty ||
+        commit.message.localizedCaseInsensitiveContains(query) ||
+        commit.author.localizedCaseInsensitiveContains(query) ||
+        commit.hash.localizedCaseInsensitiveContains(query) ||
+        labels.contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+  }
+
   private func loadSelectedCommitDiff() {
     guard let commit = selectedCommit else {
       selectedCommitFiles = []
       selectedCommitFilePath = nil
-      selectedCommitFileDiff = ""
+      setSelectedCommitFileDiff("")
       return
     }
     let hash = commit.hash
     isLoadingCommitDiff = true
     selectedCommitFiles = []
     selectedCommitFilePath = nil
-    selectedCommitFileDiff = ""
+    setSelectedCommitFileDiff("")
     Task {
       do {
         let files = try await GitManager.commitFiles(
@@ -1074,7 +1085,7 @@ private struct GitRemoteBranchGroup: Identifiable {
       } catch {
         guard selectedCommitHash == hash else { return }
         selectedCommitFiles = []
-        selectedCommitFileDiff = error.localizedDescription
+        setSelectedCommitFileDiff(error.localizedDescription)
         isLoadingCommitDiff = false
       }
     }
@@ -1083,7 +1094,7 @@ private struct GitRemoteBranchGroup: Identifiable {
   private func loadSelectedCommitFileDiff(_ path: String) {
     guard let hash = selectedCommitHash else { return }
     selectedCommitFilePath = path
-    selectedCommitFileDiff = ""
+    setSelectedCommitFileDiff("")
     isLoadingSelectedCommitFileDiff = true
     Task {
       do {
@@ -1091,11 +1102,11 @@ private struct GitRemoteBranchGroup: Identifiable {
           directory: directory, executable: gitExecutable, commit: hash, path: path
         )
         guard selectedCommitHash == hash, selectedCommitFilePath == path else { return }
-        selectedCommitFileDiff = value
+        setSelectedCommitFileDiff(value)
         isLoadingSelectedCommitFileDiff = false
       } catch {
         guard selectedCommitHash == hash, selectedCommitFilePath == path else { return }
-        selectedCommitFileDiff = error.localizedDescription
+        setSelectedCommitFileDiff(error.localizedDescription)
         isLoadingSelectedCommitFileDiff = false
       }
     }
@@ -1670,12 +1681,14 @@ private struct GitRemoteBranchGroup: Identifiable {
   private func loadDiff() {
     guard let selectedPath else {
       diff = ""
+      diffRowsCache = []
       isLoadingDiff = false
       return
     }
     let path = selectedPath
     let staged = selectedDiffIsStaged
     diff = ""
+    diffRowsCache = []
     isLoadingDiff = true
     Task {
       do {
@@ -1685,10 +1698,12 @@ private struct GitRemoteBranchGroup: Identifiable {
         )
         guard self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
         diff = value
+        diffRowsCache = GitManager.diffRows(value)
         isLoadingDiff = false
       } catch {
         guard self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
         diff = error.localizedDescription
+        diffRowsCache = []
         isLoadingDiff = false
       }
     }
@@ -1700,11 +1715,11 @@ private struct GitRemoteBranchGroup: Identifiable {
     busyTitle = "正在读取 Git 状态…"
     Task {
       do {
-        snapshot = try await GitManager.snapshot(directory: directory, executable: gitExecutable)
+        snapshot = try await GitManager.snapshot(directory: directory, executable: gitExecutable, includeHistory: false)
         let operation = try await GitManager.operationState(directory: directory, executable: gitExecutable)
         rebaseInProgress = operation.rebase
         cherryPickInProgress = operation.cherryPick
-        loadHistory(ref: historySelectedRef)
+        if !showingWorkingCopy { loadHistory(ref: historySelectedRef) }
         isBusy = false
         busyTitle = ""
         if let selectedPath {
@@ -1721,6 +1736,7 @@ private struct GitRemoteBranchGroup: Identifiable {
           } else {
             self.selectedPath = nil
             diff = ""
+            diffRowsCache = []
             isLoadingDiff = false
           }
         }

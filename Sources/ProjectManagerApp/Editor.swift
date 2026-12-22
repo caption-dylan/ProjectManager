@@ -1168,7 +1168,11 @@
       isDraggingDivider = false
       setPosition(position, ofDividerAt: 0)
       let width = subviews.last?.frame.width ?? initialTrailingWidth
-      onResizeEnded?(min(460, max(260, width)))
+      let boundedWidth = min(460, max(260, width))
+      if abs(boundedWidth - initialTrailingWidth) > 1 {
+        initialTrailingWidth = boundedWidth
+        onResizeEnded?(boundedWidth)
+      }
     }
 
     var isDividerBeingDragged: Bool { isDraggingDivider }
@@ -1178,9 +1182,10 @@
     let leading: AnyView
     let trailing: AnyView
     let trailingWidth: CGFloat
+    let contentRevision: String
     let onResize: (CGFloat) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onResize: onResize) }
+    func makeCoordinator() -> Coordinator { Coordinator(onResize: onResize, contentRevision: contentRevision) }
 
     func makeNSView(context: Context) -> ProjectDetailNSSplitView {
       let split = ProjectDetailNSSplitView()
@@ -1200,6 +1205,7 @@
       context.coordinator.leadingHost = leadingHost
       context.coordinator.trailingHost = trailingHost
       context.coordinator.splitView = split
+      context.coordinator.contentRevision = contentRevision
       split.delegate = context.coordinator
       split.onResizeEnded = { [weak coordinator = context.coordinator] width in
         coordinator?.onResize(width)
@@ -1211,9 +1217,10 @@
       context.coordinator.onResize = onResize
       // Do not rebuild either SwiftUI hosting tree while the divider is being dragged.
       // The divider is a lightweight preview; actual pane layout happens on mouse-up.
-      if !split.isDividerBeingDragged {
+      if !split.isDividerBeingDragged && context.coordinator.contentRevision != contentRevision {
         context.coordinator.leadingHost?.rootView = leading
         context.coordinator.trailingHost?.rootView = trailing
+        context.coordinator.contentRevision = contentRevision
       }
       if !split.didSetInitialPosition {
         split.initialTrailingWidth = trailingWidth
@@ -1223,12 +1230,14 @@
 
     @MainActor final class Coordinator: NSObject, NSSplitViewDelegate {
       var onResize: (CGFloat) -> Void
+      var contentRevision: String
       weak var splitView: ProjectDetailNSSplitView?
       var leadingHost: NSHostingView<AnyView>?
       var trailingHost: NSHostingView<AnyView>?
 
-      init(onResize: @escaping (CGFloat) -> Void) {
+      init(onResize: @escaping (CGFloat) -> Void, contentRevision: String) {
         self.onResize = onResize
+        self.contentRevision = contentRevision
       }
 
       func splitView(_ splitView: NSSplitView,
@@ -1331,7 +1340,8 @@
                 .environment(\.workspaceSize, workspaceSize).environment(\.colorScheme, colorScheme)),
               trailing: AnyView(resourcePanel.environmentObject(m).environmentObject(cloneHistory)
                 .environment(\.workspaceSize, workspaceSize).environment(\.colorScheme, colorScheme)),
-              trailingWidth: resourceWidth
+              trailingWidth: resourceWidth,
+              contentRevision: splitContentRevision
             ) { width in
               resourceWidth = width
             }
@@ -1394,6 +1404,25 @@
         }
       }
     }
+    private var splitContentRevision: String {
+      let widthClass = workspaceSize.width < 420 ? "compact" : (workspaceSize.width < 800 ? "medium" : "wide")
+      let widthBucket = Int(workspaceSize.width / 160)
+      let heightBucket = Int(workspaceSize.height / 160)
+      return [
+        String(projectID),
+        String(describing: session.revision),
+        p?.repositories.map { "\($0.id):\($0.displayName):\($0.effectivePath)" }.joined(separator: ",") ?? "",
+        section,
+        selectedWorkspaceTabID,
+        gitTabs.map { "\($0.id):\($0.repositoryName):\($0.directoryPath)" }.joined(separator: ","),
+        internationalizationTabs.map { "\($0.id):\($0.name):\($0.rootPath)" }.joined(separator: ","),
+        resourceWidth < 420 ? "resource-compact" : "resource-regular",
+        widthClass,
+        String(widthBucket),
+        String(heightBucket)
+      ].joined(separator: "|")
+    }
+
     private var terminalPanel: some View {
       TerminalPanel(
         tab: session,

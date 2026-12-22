@@ -3,6 +3,50 @@ import XCTest
 @testable import PMCore
 
 final class GitManagerTests: XCTestCase {
+  func testSnapshotCanSkipCommitHistoryForFastWorkingCopyOpen() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ProjectManager-GitSnapshot-Lightweight-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    func git(_ arguments: [String]) throws {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+      process.arguments = ["-C", root.path] + arguments
+      process.environment = ProcessInfo.processInfo.environment.merging([
+        "GIT_AUTHOR_NAME": "ProjectManager Test",
+        "GIT_AUTHOR_EMAIL": "pm-test@example.invalid",
+        "GIT_COMMITTER_NAME": "ProjectManager Test",
+        "GIT_COMMITTER_EMAIL": "pm-test@example.invalid"
+      ]) { _, new in new }
+      let pipe = Pipe()
+      process.standardOutput = pipe
+      process.standardError = pipe
+      try process.run()
+      let output = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      XCTAssertEqual(process.terminationStatus, 0, String(decoding: output, as: UTF8.self))
+    }
+
+    try git(["init", "-q"])
+    try git(["config", "user.name", "ProjectManager Test"])
+    try git(["config", "user.email", "pm-test@example.invalid"])
+    try "initial\n".write(to: root.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+    try git(["add", "README.md"])
+    try git(["commit", "-q", "-m", "initial commit"])
+
+    let lightweight = try await GitManager.snapshot(
+      directory: root, executable: "/usr/bin/git", includeHistory: false
+    )
+    XCTAssertTrue(lightweight.commits.isEmpty)
+
+    let withHistory = try await GitManager.snapshot(
+      directory: root, executable: "/usr/bin/git", includeHistory: true
+    )
+    XCTAssertEqual(withHistory.commits.count, 1)
+    XCTAssertEqual(withHistory.commits.first?.message, "initial commit")
+  }
+
   func testDiffShowsStagedAndUnstagedChangesForSameFile() async throws {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("ProjectManager-GitDiff-Staged-\(UUID().uuidString)", isDirectory: true)
