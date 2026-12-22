@@ -34,6 +34,26 @@ public struct GitCommit: Identifiable, Hashable, Sendable {
   public let graphLines: [String]
   public var id: String { hash }
   public var isMerge: Bool { parents.count > 1 }
+
+  public init(
+    hash: String,
+    parents: [String],
+    shortHash: String,
+    message: String,
+    author: String,
+    date: String,
+    decorations: [String],
+    graphLines: [String] = []
+  ) {
+    self.hash = hash
+    self.parents = parents
+    self.shortHash = shortHash
+    self.message = message
+    self.author = author
+    self.date = date
+    self.decorations = decorations
+    self.graphLines = graphLines
+  }
 }
 
 public struct GitCommitGraphRow: Identifiable, Hashable, Sendable {
