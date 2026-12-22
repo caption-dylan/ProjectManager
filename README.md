@@ -1,3 +1,9 @@
+## V0.4.66 — 性能采样与 Git 操作 Signpost
+
+- 为 Git Refresh、Git Diff、Git History 增加 Instruments Points of Interest 区间，便于与 Time Profiler 主线程调用栈对齐；原有 JSONL 耗时记录保留。
+- 新增 `docs/性能采样_Instruments_0.4.66.md`，规范 Release 下窗口最大化/还原、拖拽调整、188 项目 Dashboard 与 Git 工作流的复现步骤及采样分析方法。
+- 当前性能 JSONL 已证明主线程存在明显停顿，但无法提供停顿期间的调用栈；因此本次不对未经证实的 SwiftUI 布局或 ObservableObject 传播链做高风险重构。需要按采样文档取得 Time Profiler trace 后，再依据热点调用栈实施定点治理。
+
 ## V0.4.65 — 明确原生窗口缩放尺寸
 
 - macOS 15 及以上使用 SwiftUI 原生 `windowIdealSize(.maximum)` 指定放大目标，窗口缩放、原尺寸恢复和动画继续由系统处理。macOS 14 保留默认原生行为。
