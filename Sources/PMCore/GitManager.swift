@@ -805,8 +805,39 @@ public enum GitManager {
   }
 
   public static func cherryPick(directory: URL, executable: String, commit: String) async throws {
-    try validateCommit(commit)
-    try await perform(directory, executable, ["cherry-pick", commit])
+    try await cherryPickSelection(
+      directory: directory, executable: executable, commits: [commit],
+      mainlineParents: [:], autoCommit: true, includeCommitIDs: false
+    )
+  }
+
+  public static func cherryPickSelection(
+    directory: URL,
+    executable: String,
+    commits: [String],
+    mainlineParents: [String: Int],
+    autoCommit: Bool,
+    includeCommitIDs: Bool
+  ) async throws {
+    guard !commits.isEmpty else { throw PMError("请至少选择一个提交") }
+    for commit in commits { try validateCommit(commit) }
+    for (commit, parent) in mainlineParents {
+      guard commits.contains(commit), parent > 0 else {
+        throw PMError("合并提交的主线父提交选择无效")
+      }
+    }
+    try await Task.detached(priority: .userInitiated) {
+      for commit in commits {
+        var arguments = ["cherry-pick"]
+        if !autoCommit { arguments.append("--no-commit") }
+        if includeCommitIDs { arguments.append("-x") }
+        if let parent = mainlineParents[commit] {
+          arguments.append(contentsOf: ["-m", String(parent)])
+        }
+        arguments.append(commit)
+        _ = try run(directory, executable, arguments)
+      }
+    }.value
   }
 
   public static func cherryPickContinue(directory: URL, executable: String) async throws {
