@@ -967,8 +967,10 @@ private struct GitReferenceTreeNode: Identifiable {
       selected: model.historySelectedRef == "refs/heads/\(branch)" || (model.historySelectedRef == nil && branch == value.branch),
       selectedColor: branch == value.branch ? branchGraphColor(branch) : .accentColor,
       action: {
+        // A single click in the local-branch sidebar must not change the
+        // history scope. The scope menu is the only place that switches
+        // between "All branches" and a specific branch history.
         model.showingWorkingCopy = false
-        loadHistory(ref: "refs/heads/\(branch)")
       },
       doubleClick: {
         run("切换分支 \(branch)") {
