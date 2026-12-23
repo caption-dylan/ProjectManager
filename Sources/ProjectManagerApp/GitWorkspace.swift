@@ -423,7 +423,7 @@ private struct GitReferenceTreeNode: Identifiable {
       Text(model.errorMessage ?? "")
     }
     .confirmationDialog(
-      !model.pendingDiscardChanges.isEmpty ? "丢弃所选的 \(model.pendingDiscardChanges.count) 个文件？" : (model.pendingDiscardChange != nil ? "丢弃未暂存的文件更改？" : (model.pendingDropStashReference != nil ? "删除此 Stash？" : "删除本地分支？")),
+      !model.pendingDiscardChanges.isEmpty ? (model.pendingDiscardChanges.allSatisfy { $0.isUntracked } ? "移除所选的 \(model.pendingDiscardChanges.count) 个文件？" : "丢弃所选的 \(model.pendingDiscardChanges.count) 个文件？") : (model.pendingDiscardChange != nil ? "丢弃未暂存的文件更改？" : (model.pendingDropStashReference != nil ? "删除此 Stash？" : "删除本地分支？")),
       isPresented: Binding(
         get: { model.pendingDiscardChange != nil || !model.pendingDiscardChanges.isEmpty || model.pendingDropStashReference != nil || model.pendingDeleteBranch != nil },
         set: { if !$0 { model.pendingDiscardChange = nil; model.pendingDiscardChanges = []; model.pendingDropStashReference = nil; model.pendingDeleteBranch = nil } }
@@ -431,7 +431,7 @@ private struct GitReferenceTreeNode: Identifiable {
       titleVisibility: .visible
     ) {
       if !model.pendingDiscardChanges.isEmpty {
-        Button("丢弃所选 \(model.pendingDiscardChanges.count) 个文件", role: .destructive) {
+        Button(model.pendingDiscardChanges.allSatisfy { $0.isUntracked } ? "移除所选 \(model.pendingDiscardChanges.count) 个文件" : "丢弃所选 \(model.pendingDiscardChanges.count) 个文件", role: .destructive) {
           let changes = model.pendingDiscardChanges
           model.pendingDiscardChanges = []
           run("批量丢弃文件更改") {
@@ -2368,7 +2368,7 @@ private struct GitReferenceTreeNode: Identifiable {
                     }
                     .disabled(model.isBusy || change.isConflict)
                     if model.selectedDiscardPaths.contains(change.path) && model.selectedDiscardPaths.count > 1 {
-                      Button("丢弃所选文件…", systemImage: "trash", role: .destructive) {
+                      Button(changes.filter { model.selectedDiscardPaths.contains($0.path) && !$0.isConflict }.allSatisfy { $0.isUntracked } ? "移除所选文件…" : "丢弃所选文件…", systemImage: "trash", role: .destructive) {
                         model.pendingDiscardChanges = changes.filter { model.selectedDiscardPaths.contains($0.path) && !$0.isConflict }
                       }
                       .disabled(model.isBusy)
@@ -3310,7 +3310,7 @@ private struct UnstagedSelectionKeyboard: ViewModifier {
 
   @ViewBuilder func body(content: Content) -> some View {
     if enabled {
-      content.focusable().focused(focused)
+      content.focusable().focusEffectDisabled().focused(focused)
         .onKeyPress("a") {
           guard NSEvent.modifierFlags.contains(.command) else { return .ignored }
           selectAll()
