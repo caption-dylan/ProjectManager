@@ -225,7 +225,7 @@
       } label: {
         Group {
           if status == .running {
-            ProgressView().controlSize(.mini).frame(width: WorkspaceDesign.iconSize, height: WorkspaceDesign.iconSize)
+            Color.clear.frame(width: WorkspaceDesign.iconSize, height: WorkspaceDesign.iconSize)
           } else {
             Image(systemName: symbol)
               .foregroundStyle(status == .success ? Color.green : status == .failure ? Color.red : Color.primary)
@@ -239,6 +239,16 @@
         }
       }.workspaceIconAction()
         .disabled(!available || repository.status != "SUCCESS" || gitExecutable == nil || state.progress.isRunning(repositoryID: repository.id))
+        .overlay {
+          if status == .running {
+            RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius)
+              .fill(Color.accentColor.opacity(0.16))
+              .overlay {
+                ProgressView().controlSize(.regular).tint(Color.accentColor)
+              }
+              .allowsHitTesting(false).accessibilityHidden(true)
+          }
+        }
         .workspaceTooltip(title + " · " + statusText)
         .accessibilityLabel(title).accessibilityValue(statusText)
     }
