@@ -1985,6 +1985,10 @@ private struct GitReferenceTreeNode: Identifiable {
           commit.hash.localizedCaseInsensitiveContains(query) ||
           labels.contains { $0.localizedCaseInsensitiveContains(query) }
       }
+      if let selectedHash = model.selectedCommitHash,
+         model.filteredCommitGraphRows.contains(where: { $0.commit.hash == selectedHash }) {
+        model.pendingHistoryScrollHash = selectedHash
+      }
     }
   }
 
