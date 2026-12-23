@@ -2328,6 +2328,38 @@ private struct GitReferenceTreeNode: Identifiable {
       }
       .padding(WorkspaceDesign.row)
       Divider()
+      if !model.selectedDiffRowIDs.isEmpty {
+        HStack(spacing: 8) {
+          Text("已选择 \(model.selectedDiffRowIDs.count) 行")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          Spacer()
+          Button(model.selectedDiffIsStaged ? "取消暂存所选行" : "暂存所选行",
+                 systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
+            stageDiffRows(diffRows.filter {
+              model.selectedDiffRowIDs.contains($0.id) &&
+              ($0.kind == .addition || $0.kind == .deletion || $0.kind == .change)
+            })
+          }
+          .buttonStyle(.borderless)
+          .disabled(model.isBusy)
+          if !model.selectedDiffIsStaged {
+            Button("放弃所选行", systemImage: "trash") {
+              discardDiffRows(diffRows.filter {
+                model.selectedDiffRowIDs.contains($0.id) &&
+                ($0.kind == .addition || $0.kind == .deletion || $0.kind == .change)
+              })
+            }
+            .buttonStyle(.borderless)
+            .tint(.red)
+            .disabled(model.isBusy)
+          }
+        }
+        .padding(.horizontal, WorkspaceDesign.row)
+        .padding(.vertical, 6)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+        Divider()
+      }
 
       // Give the diff renderer the complete area below its fixed header.
       // The scroll content is at least viewport-sized and explicitly anchored
@@ -2630,7 +2662,6 @@ private struct GitReferenceTreeNode: Identifiable {
       Text(text.isEmpty ? " " : text)
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .textSelection(.enabled)
     }
     .font(.system(.caption, design: .monospaced))
     .padding(.horizontal, 5)
