@@ -295,11 +295,11 @@ public enum GitManager {
       lanes.remove(at: lane)
       laneColors.remove(at: lane)
 
-      var parentLanes: [Int] = []
+      var parentHashes: [String] = []
       var parentLaneColors: [Int] = []
       for (parentIndex, parent) in commit.parents.enumerated() {
         if let existing = lanes.firstIndex(of: parent) {
-          parentLanes.append(existing)
+          parentHashes.append(parent)
           parentLaneColors.append(laneColors[existing])
         } else {
           let insertion = min(lane + parentIndex, lanes.count)
@@ -307,10 +307,13 @@ public enum GitManager {
           if parentIndex > 0 { nextLaneColor += 1 }
           lanes.insert(parent, at: insertion)
           laneColors.insert(inheritedColor, at: insertion)
-          parentLanes.append(insertion)
+          parentHashes.append(parent)
           parentLaneColors.append(inheritedColor)
         }
       }
+      // Resolve positions only after every parent lane has been inserted.
+      // Later insertions can shift lanes that were discovered earlier.
+      let parentLanes = parentHashes.compactMap { lanes.firstIndex(of: $0) }
 
       rows.append(GitCommitGraphRow(
         commit: commit,
