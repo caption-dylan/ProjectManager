@@ -338,15 +338,13 @@ private struct GitReferenceTreeNode: Identifiable {
       Label("Stash 管理", systemImage: "archivebox")
         .font(.headline).lineLimit(1)
       Spacer()
-      Button { reload() } label: { Image(systemName: "arrow.clockwise") }
-        .help("刷新储藏记录").accessibilityLabel("刷新储藏记录")
+      WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新储藏记录") { reload() }
         .disabled(browser.loadingList || workspace.isBusy)
       Button {
         browser.showComposer.toggle()
       } label: { Label("新建 Stash", systemImage: "plus") }
-        .buttonStyle(.borderedProminent).disabled(!canMutate)
-      Button { workspace.showStashPanel = false } label: { Image(systemName: "xmark") }
-        .keyboardShortcut(.cancelAction).help("关闭").accessibilityLabel("关闭 Stash 管理")
+        .workspacePrimaryAction().disabled(!canMutate)
+      WorkspaceCloseButton(title: "关闭 Stash 管理") { workspace.showStashPanel = false }
     }
     .controlSize(.small).padding(.horizontal, 12).frame(height: 44).background(.bar)
     .overlay(alignment: .bottom) { Divider() }
