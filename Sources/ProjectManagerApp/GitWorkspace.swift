@@ -1138,7 +1138,6 @@ private struct GitReferenceTreeNode: Identifiable {
   private func commitGraphItem(
     _ row: GitCommitGraphRow,
     previousRow: GitCommitGraphRow?,
-    nextRow: GitCommitGraphRow?,
     isFirstRow: Bool = false,
     isLastRow: Bool = false
   ) -> some View {
@@ -1147,7 +1146,7 @@ private struct GitReferenceTreeNode: Identifiable {
       selectCommit(row)
     } label: {
       HStack(spacing: 8) {
-        commitGraph(row, previousRow: previousRow, nextRow: nextRow, isFirstRow: isFirstRow, isLastRow: isLastRow)
+        commitGraph(row, previousRow: previousRow, isFirstRow: isFirstRow, isLastRow: isLastRow)
           .frame(width: commitGraphColumnWidth, height: 40, alignment: .leading)
         HStack(spacing: 6) {
           Text(commit.message)
