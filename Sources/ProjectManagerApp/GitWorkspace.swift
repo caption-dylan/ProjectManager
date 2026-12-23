@@ -1182,12 +1182,23 @@ private struct GitReferenceTreeNode: Identifiable {
             let decorationColor: Color = decoration.contains("HEAD")
               ? .green
               : (decoration.hasPrefix("tag:") ? .orange : graphColor(row.laneColor))
-            Text([decoration, trackingDescription(for: decoration)].compactMap { $0 }.joined(separator: "  "))
-              .font(.system(size: 9, weight: .medium))
-              .padding(.horizontal, 5).padding(.vertical, 2)
-              .background(decorationColor.opacity(0.14), in: Capsule())
-              .foregroundStyle(decorationColor)
-              .lineLimit(1)
+            HStack(spacing: 4) {
+              Image(systemName: decoration.hasPrefix("tag:") ? "tag" : "arrow.triangle.branch")
+                .font(.system(size: 8, weight: .semibold))
+              Text(decoration)
+                .font(.system(size: 9, weight: .semibold))
+                .lineLimit(1)
+              if let tracking = trackingDescription(for: decoration) {
+                Text(tracking)
+                  .font(.system(size: 9, weight: .medium))
+                  .foregroundStyle(decorationColor.opacity(0.82))
+                  .lineLimit(1)
+              }
+            }
+            .padding(.horizontal, 5).padding(.vertical, 3)
+            .background(decorationColor.opacity(0.14), in: Capsule())
+            .foregroundStyle(decorationColor)
+            .fixedSize(horizontal: true, vertical: false)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
