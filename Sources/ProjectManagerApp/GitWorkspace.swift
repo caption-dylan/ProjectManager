@@ -2945,6 +2945,20 @@ private struct GitReferenceTreeNode: Identifiable {
 /// commit bar, and other expensive workspace content on every mouse event.
 private final class NativeWorkingCopyNSSplitView: NSSplitView {
   var onDividerDragEnded: (() -> Void)?
+  var pendingInitialPosition: CGFloat?
+  var didApplyInitialPosition = false
+
+  override func layout() {
+    super.layout()
+    guard !didApplyInitialPosition,
+          bounds.width > 0,
+          let initialPosition = pendingInitialPosition else { return }
+    // Wait until AppKit has assigned the real split-view bounds. Applying the
+    // divider position from makeNSView can be clamped against a zero-width view.
+    setPosition(initialPosition, ofDividerAt: 0)
+    didApplyInitialPosition = true
+    pendingInitialPosition = nil
+  }
 
   override func mouseDown(with event: NSEvent) {
     super.mouseDown(with: event)
@@ -2976,11 +2990,11 @@ private struct NativeWorkingCopySplit<Leading: View, Trailing: View>: NSViewRepr
     splitView.addArrangedSubview(leadingHost)
     splitView.addArrangedSubview(trailingHost)
     splitView.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
+    splitView.pendingInitialPosition = width
 
     context.coordinator.splitView = splitView
     context.coordinator.leadingHost = leadingHost
     context.coordinator.trailingHost = trailingHost
-    splitView.setPosition(width, ofDividerAt: 0)
     splitView.onDividerDragEnded = { [weak coordinator = context.coordinator, weak splitView] in
       guard let splitView, let leadingWidth = splitView.arrangedSubviews.first?.frame.width else { return }
       coordinator?.onResize(leadingWidth)
@@ -2994,11 +3008,13 @@ private struct NativeWorkingCopySplit<Leading: View, Trailing: View>: NSViewRepr
     coordinator.leadingHost?.rootView = leading
     coordinator.trailingHost?.rootView = trailing
 
-    if abs(coordinator.lastAppliedWidth - width) > 0.5 {
+    if abs(coordinator.lastAppliedWidth - width) > 0.5,
+       !splitView.inLiveResize,
+       splitView.bounds.width > 0 {
       coordinator.lastAppliedWidth = width
-      if !splitView.inLiveResize {
-        splitView.setPosition(width, ofDividerAt: 0)
-      }
+      splitView.setPosition(width, ofDividerAt: 0)
+      splitView.didApplyInitialPosition = true
+      splitView.pendingInitialPosition = nil
     }
   }
 
