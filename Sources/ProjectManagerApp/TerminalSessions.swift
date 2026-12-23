@@ -254,11 +254,16 @@
                   }
                 }
               }
-            } label: { Image(systemName: "plus").frame(width: 20, height: 28) }
+            } label: {
+              Image(systemName: "plus")
+                .font(.callout.weight(.regular))
+                .frame(width: 32, height: 28)
+                .contentShape(Rectangle())
+            }
               .menuStyle(.borderlessButton)
               .fixedSize().help("新建终端或 Git 工作区").accessibilityLabel("新建终端或 Git 工作区")
           }
-          if project != nil && !tab.workspaceTabOrder.isEmpty {
+          if project != nil {
             WorkspaceActionDivider()
           }
           if !tab.workspaceTabOrder.isEmpty {
@@ -280,8 +285,12 @@
                 reader.scrollTo(id, anchor: id == tab.workspaceTabOrder.last ? .trailing : .center)
               }
             }
+          } else {
+            Spacer(minLength: 0)
           }
         }
+        .frame(height: 28)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(3)
         .background(Color.primary.opacity(0.025), in: Capsule())
         .overlay { Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1) }
