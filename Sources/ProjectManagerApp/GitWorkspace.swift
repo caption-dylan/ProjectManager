@@ -2328,39 +2328,6 @@ private struct GitReferenceTreeNode: Identifiable {
       }
       .padding(WorkspaceDesign.row)
       Divider()
-      if !model.selectedDiffRowIDs.isEmpty {
-        HStack(spacing: 8) {
-          Text("已选择 \(model.selectedDiffRowIDs.count) 行")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-          Spacer()
-          Button(model.selectedDiffIsStaged ? "取消暂存所选行" : "暂存所选行",
-                 systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
-            stageDiffRows(diffRows.filter {
-              model.selectedDiffRowIDs.contains($0.id) &&
-              ($0.kind == .addition || $0.kind == .deletion || $0.kind == .change)
-            })
-          }
-          .buttonStyle(.borderless)
-          .disabled(model.isBusy)
-          if !model.selectedDiffIsStaged {
-            Button("放弃所选行", systemImage: "trash") {
-              discardDiffRows(diffRows.filter {
-                model.selectedDiffRowIDs.contains($0.id) &&
-                ($0.kind == .addition || $0.kind == .deletion || $0.kind == .change)
-              })
-            }
-            .buttonStyle(.borderless)
-            .tint(.red)
-            .disabled(model.isBusy)
-          }
-        }
-        .padding(.horizontal, WorkspaceDesign.row)
-        .padding(.vertical, 6)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
-        Divider()
-      }
-
       // Give the diff renderer the complete area below its fixed header.
       // The scroll content is at least viewport-sized and explicitly anchored
       // to the top, avoiding an intrinsic-height gap inside NSHostingView.
@@ -2547,15 +2514,34 @@ private struct GitReferenceTreeNode: Identifiable {
             .foregroundStyle(.secondary)
           Spacer()
           if selectedChange != nil {
-            Button(model.selectedDiffIsStaged ? "取消暂存区块" : "暂存区块",
-                   systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
-              stageDiffRows(rowsInHunk(startingAt: row.id))
+            let hasLineSelection = !model.selectedDiffRowIDs.isEmpty
+            Button(
+              hasLineSelection
+                ? (model.selectedDiffIsStaged ? "取消暂存所选行" : "暂存所选行")
+                : (model.selectedDiffIsStaged ? "取消暂存区块" : "暂存区块"),
+              systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle"
+            ) {
+              if hasLineSelection {
+                stageDiffRows(diffRows.filter {
+                  model.selectedDiffRowIDs.contains($0.id) &&
+                  ($0.kind == .addition || $0.kind == .deletion || $0.kind == .change)
+                })
+              } else {
+                stageDiffRows(rowsInHunk(startingAt: row.id))
+              }
             }
             .buttonStyle(.borderless)
             .disabled(model.isBusy)
             if !model.selectedDiffIsStaged {
-              Button("放弃区块", systemImage: "trash") {
-                discardDiffRows(rowsInHunk(startingAt: row.id))
+              Button(hasLineSelection ? "放弃所选行" : "放弃区块", systemImage: "trash") {
+                if hasLineSelection {
+                  discardDiffRows(diffRows.filter {
+                    model.selectedDiffRowIDs.contains($0.id) &&
+                    ($0.kind == .addition || $0.kind == .deletion || $0.kind == .change)
+                  })
+                } else {
+                  discardDiffRows(rowsInHunk(startingAt: row.id))
+                }
               }
               .buttonStyle(.borderless)
               .tint(.red)
