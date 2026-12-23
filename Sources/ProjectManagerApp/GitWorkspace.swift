@@ -2936,11 +2936,10 @@ private struct GitReferenceTreeNode: Identifiable {
         Text(model.selectedPath ?? "选择文件查看差异")
           .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
         Spacer()
-        if diffCopyAnchor != nil && diffCopyEnd != nil {
-          Button("复制", systemImage: "doc.on.doc") { copyDraggedDiffRows() }
-            .workspaceSecondaryAction()
-            .keyboardShortcut("c", modifiers: .command)
-        }
+        Button("复制", systemImage: "doc.on.doc") { copyDraggedDiffRows() }
+          .workspaceSecondaryAction()
+          .keyboardShortcut("c", modifiers: .command)
+          .disabled(diffCopyAnchor == nil || diffCopyEnd == nil)
         if selectedChange != nil {
           Text(model.selectedDiffIsStaged ? "暂存区 Diff" : "工作区 Diff")
             .font(.caption).foregroundStyle(.secondary)
