@@ -1836,25 +1836,32 @@ private struct GitReferenceTreeNode: Identifiable {
     return "指定引用"
   }
 
-  private func loadHistory(ref: String?) {
+  private func loadHistory(ref: String?, preservingExisting: Bool = false) {
     model.historyRequestID += 1
     let requestID = model.historyRequestID
     model.historyScopeInitialized = true
+    let sameScope = model.historySelectedRef == ref
+    let existingCommits = preservingExisting && sameScope ? model.historyCommits : []
+    let existingOffset = preservingExisting && sameScope ? model.historyOffset : 0
+    let existingCanLoadMore = preservingExisting && sameScope ? model.historyCanLoadMore : true
+    let existingSelectedHash = preservingExisting && sameScope ? model.selectedCommitHash : nil
     model.historySelectedRef = ref
     model.historyShowsAllBranches = ref == nil
-    model.historyCommits = []
-    model.filteredCommitGraphRows = []
-    model.historyHasLoaded = false
-    model.historyOffset = 0
-    model.historyCanLoadMore = true
-    model.isLoadingMoreHistory = false
-    model.selectedCommitHash = nil
-    model.selectedCommitHashes.removeAll()
-    model.commitSelectionAnchorHash = nil
-    model.isLoadingCommitDiff = true
-    model.selectedCommitFiles = []
-    model.selectedCommitFilePath = nil
-    setSelectedCommitFileDiff("")
+    if !preservingExisting || !sameScope {
+      model.historyCommits = []
+      model.filteredCommitGraphRows = []
+      model.historyHasLoaded = false
+      model.historyOffset = 0
+      model.historyCanLoadMore = true
+      model.isLoadingMoreHistory = false
+      model.selectedCommitHash = nil
+      model.selectedCommitHashes.removeAll()
+      model.commitSelectionAnchorHash = nil
+      model.isLoadingCommitDiff = true
+      model.selectedCommitFiles = []
+      model.selectedCommitFilePath = nil
+      setSelectedCommitFileDiff("")
+    }
     let diagnosticsStartedAt = DispatchTime.now().uptimeNanoseconds
     let signpostID = PerformanceDiagnostics.shared.beginSpan("Git History")
     PerformanceDiagnostics.shared.updateContext(["screen": "git", "operation": "history", "repository": directory.lastPathComponent])
@@ -1870,10 +1877,15 @@ private struct GitReferenceTreeNode: Identifiable {
           includeRemoteBranches: model.historyShowRemoteBranches || model.pendingRemoteBranchNavigation != nil
         )
         guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
+        let fetchedCount = commits.count
+        if preservingExisting, sameScope {
+          var seen = Set(commits.map(\.hash))
+          commits.append(contentsOf: existingCommits.filter { seen.insert($0.hash).inserted })
+        }
         model.historyCommits = commits
         model.historyHasLoaded = true
-        model.historyOffset = commits.count
-        model.historyCanLoadMore = commits.count == 100
+        model.historyOffset = max(existingOffset, fetchedCount)
+        model.historyCanLoadMore = fetchedCount == 100 || (preservingExisting && sameScope && existingCanLoadMore)
 
         // A branch-navigation request must not be overwritten by the default
         // first-row selection below. Match the exact remote ref decoration
@@ -1909,10 +1921,14 @@ private struct GitReferenceTreeNode: Identifiable {
           } else {
             model.errorMessage = "已解析远端分支，但其提交不在当前历史结果中：\(pendingBranch)。请刷新仓库状态后重试。"
           }
+        } else if let existingSelectedHash,
+                  commits.contains(where: { $0.hash == existingSelectedHash }) {
+          model.selectedCommitHash = existingSelectedHash
         } else {
           model.selectedCommitHash = commits.first?.hash
         }
         model.isLoadingCommitDiff = false
+        rebuildCommitGraphCache()
         loadSelectedCommitDiff()
       } catch {
         guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
@@ -2967,7 +2983,7 @@ private struct GitReferenceTreeNode: Identifiable {
         if shouldLoadMetadata { model.metadataInvalidated = false }
         model.rebaseInProgress = operation.rebase
         model.cherryPickInProgress = operation.cherryPick
-        if !model.showingWorkingCopy { loadHistory(ref: model.historySelectedRef) }
+        if !model.showingWorkingCopy { loadHistory(ref: model.historySelectedRef, preservingExisting: true) }
         model.isBusy = false
         model.busyTitle = ""
         model.toolbarLoadingOperation = nil
