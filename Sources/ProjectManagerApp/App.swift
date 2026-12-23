@@ -369,13 +369,13 @@
         }
       }
     }
-    func edit(_ p: Project? = nil) {
+    func edit(_ p: Project? = nil, section: String = "general") {
       guard store != nil, editing == nil else { return }
       if let p { recordSearchSelection(p.id) }
       // Present synchronously. An existing project's editable snapshot loads
       // inside the sheet; never wait on the store actor before presenting it.
       editing = EditorSession(projectID: p?.id, draft: p == nil ? ProjectDraft() : nil,
-        root: root, projectName: p?.name ?? "")
+        root: root, projectName: p?.name ?? "", initialSection: section)
     }
     // A save error belongs to the editor that initiated the operation, not
     // the dashboard's alert behind its modal sheet. Distinguish commit and refresh.
@@ -1107,6 +1107,7 @@
     let draft: ProjectDraft?
     let root: String
     let projectName: String
+    var initialSection: String = "general"
   }
   @MainActor final class ProjectAppDelegate: NSObject, NSApplicationDelegate {
     weak var model: AppModel?

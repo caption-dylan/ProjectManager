@@ -127,6 +127,7 @@
       self.m = m
       _draft = State(initialValue: initialDraft)
       _projectID = State(initialValue: session.projectID)
+      _section = State(initialValue: session.initialSection)
       _clone = State(initialValue: session.projectID == nil)
     }
     var body: some View {
@@ -1661,7 +1662,7 @@
         if let project = p {
           ProjectInspectorRepositorySection(
             model: m, project: project,
-            onConfigure: { m.edit(project) },
+            onConfigure: { m.edit(project, section: "git") },
             onInternationalization: { openInternationalization(project, $0) },
             onWorkspaceShortcut: { repository, shortcut in
               do {
@@ -1680,7 +1681,7 @@
           Divider()
           ProjectInspectorDatabaseSection(
             draft: draft, expansion: session.inspectorExpansion, tests: session.inspectorTests,
-            onConfigure: { if let project = p { m.edit(project) } },
+            onConfigure: { if let project = p { m.edit(project, section: "databases") } },
             onResult: showNiceDBToast, onTestResult: showDatabaseTestToast)
         }
         if !draft.servers.isEmpty {
@@ -1688,7 +1689,7 @@
           ProjectInspectorServiceSection(title: "Jenkins 服务",
             resources: draft.servers.map { .jenkins($0) }, groupedByEnvironment: false,
             expansion: session.inspectorExpansion,
-            onConfigure: { if let project = p { m.edit(project) } },
+            onConfigure: { if let project = p { m.edit(project, section: "jenkins") } },
             loginFailureHandler: loginFailureHandler)
         }
         inspectorEndpoints(draft, isXXLJob: true)
@@ -1709,7 +1710,7 @@
         ProjectInspectorServiceSection(title: isXXLJob ? "XXL-Job" : "访问地址",
           resources: endpoints.map { .endpoint($0) }, groupedByEnvironment: true,
           expansion: session.inspectorExpansion,
-          onConfigure: { if let project = p { m.edit(project) } },
+          onConfigure: { if let project = p { m.edit(project, section: isXXLJob ? "xxlJob" : "endpoints") } },
           loginFailureHandler: loginFailureHandler)
       }
     }
