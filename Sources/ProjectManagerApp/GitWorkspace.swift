@@ -852,9 +852,7 @@ private struct GitReferenceTreeNode: Identifiable {
             }
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-          Divider()
-          commitBar(snapshot)
-            .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection(); clearAllDiffSelections() })
+
         }
       } else if model.isBusy {
         ProgressView(model.busyTitle.isEmpty ? "正在读取 Git 状态…" : model.busyTitle)
@@ -1158,6 +1156,10 @@ private struct GitReferenceTreeNode: Identifiable {
       Divider()
       changeSection("未暂存文件", changes: value.unstaged, staged: false)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+      Divider()
+      commitBar(value)
+        .fixedSize(horizontal: false, vertical: true)
+        .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection(); clearAllDiffSelections() })
     }
     .background(Color(nsColor: .controlBackgroundColor).opacity(0.42))
   }
