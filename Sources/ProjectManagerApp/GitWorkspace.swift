@@ -1880,6 +1880,8 @@ private struct GitReferenceTreeNode: Identifiable {
         rebuildCommitGraphCache()
         model.historyCanLoadMore = false
         model.isLoadingCommitDiff = false
+        model.pendingRemoteBranchNavigation = nil
+        model.loadingRemoteBranchNavigation = nil
         model.errorMessage = error.localizedDescription
       }
     }
