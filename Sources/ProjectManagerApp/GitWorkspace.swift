@@ -1885,8 +1885,7 @@ private struct GitReferenceTreeNode: Identifiable {
     alert.addButton(withTitle: "回滚")
     alert.addButton(withTitle: "取消")
     guard alert.runModal() == .alertFirstButtonReturn else { return }
-    clearHistoricalSelection()
-    run("回滚历史文件变更") {
+    run("回滚历史文件变更", preserveHistory: true) {
       try await GitManager.rollbackCommitFile(directory: directory, executable: gitExecutable,
         commit: hash, path: path, rows: rows, expectedDiff: expected)
     }
@@ -3151,7 +3150,7 @@ private struct GitReferenceTreeNode: Identifiable {
     }
   }
 
-  private func refresh(forceFull: Bool = false) {
+  private func refresh(forceFull: Bool = false, preserveHistory: Bool = false) {
     guard !model.isBusy, !model.isClosed else { return }
     model.refreshRequestID += 1
     let requestID = model.refreshRequestID
@@ -3192,7 +3191,7 @@ private struct GitReferenceTreeNode: Identifiable {
         if shouldLoadMetadata { model.metadataInvalidated = false }
         model.rebaseInProgress = operation.rebase
         model.cherryPickInProgress = operation.cherryPick
-        if !model.showingWorkingCopy { loadHistory(ref: model.historySelectedRef, preservingExisting: true) }
+        if !model.showingWorkingCopy && !preserveHistory { loadHistory(ref: model.historySelectedRef, preservingExisting: true) }
         model.isBusy = false
         model.busyTitle = ""
         model.toolbarLoadingOperation = nil
@@ -3228,7 +3227,7 @@ private struct GitReferenceTreeNode: Identifiable {
     }
   }
 
-  private func run(_ title: String, action: @escaping () async throws -> Void) {
+  private func run(_ title: String, preserveHistory: Bool = false, action: @escaping () async throws -> Void) {
     guard !model.isBusy else { return }
     let invalidatesMetadata = [
       "Fetch", "Pull", "Push", "Commit", "提交并推送", "检出提交", "切换分支",
@@ -3245,7 +3244,7 @@ private struct GitReferenceTreeNode: Identifiable {
         model.isBusy = false
         model.busyTitle = ""
         if invalidatesMetadata { model.invalidateMetadata() }
-        refresh(forceFull: invalidatesMetadata)
+        refresh(forceFull: invalidatesMetadata, preserveHistory: preserveHistory)
         if toolbarOperation == nil {
           model.toolbarLoadingOperation = nil
         }
@@ -3254,7 +3253,7 @@ private struct GitReferenceTreeNode: Identifiable {
         model.busyTitle = ""
         model.errorMessage = error.localizedDescription
         if invalidatesMetadata { model.invalidateMetadata() }
-        refresh(forceFull: invalidatesMetadata)
+        refresh(forceFull: invalidatesMetadata, preserveHistory: preserveHistory)
       }
     }
   }
