@@ -2344,13 +2344,15 @@ private struct GitReferenceTreeNode: Identifiable {
                   diffLine(row)
                     .background(model.selectedDiffRowIDs.contains(row.id) ? Color.accentColor.opacity(0.18) : .clear)
                     .contentShape(Rectangle())
-                    .onTapGesture {
-                      if row.kind == .addition || row.kind == .deletion || row.kind == .change {
-                        selectDiffRow(row)
-                      } else {
-                        clearDiffRowSelection()
+                    .highPriorityGesture(
+                      TapGesture().onEnded {
+                        if row.kind == .addition || row.kind == .deletion || row.kind == .change {
+                          selectDiffRow(row)
+                        } else {
+                          clearDiffRowSelection()
+                        }
                       }
-                    }
+                    )
                     .contextMenu {
                       if row.kind != .header {
                         Button(model.selectedDiffIsStaged ? "取消暂存此行" : "暂存此行",
@@ -2395,11 +2397,6 @@ private struct GitReferenceTreeNode: Identifiable {
                      minHeight: geometry.size.height,
                      alignment: .topLeading)
             }
-            .background(
-              Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture { clearDiffRowSelection() }
-            )
             .frame(width: geometry.size.width,
                    height: geometry.size.height,
                    alignment: .topLeading)
@@ -2905,13 +2902,24 @@ private struct GitReferenceTreeNode: Identifiable {
     let selectableRows = diffRows.filter {
       $0.kind == .addition || $0.kind == .deletion || $0.kind == .change
     }
-    let shiftPressed = NSEvent.modifierFlags.contains(.shift)
-    if shiftPressed, let anchorID = model.diffSelectionAnchorRowID,
+    let modifiers = NSEvent.modifierFlags
+    let shiftPressed = modifiers.contains(.shift)
+    let commandPressed = modifiers.contains(.command)
+
+    if shiftPressed,
+       let anchorID = model.diffSelectionAnchorRowID,
        let anchorIndex = selectableRows.firstIndex(where: { $0.id == anchorID }),
        let targetIndex = selectableRows.firstIndex(where: { $0.id == row.id }) {
       let lower = min(anchorIndex, targetIndex)
       let upper = max(anchorIndex, targetIndex)
       model.selectedDiffRowIDs = Set(selectableRows[lower...upper].map(\.id))
+    } else if commandPressed {
+      if model.selectedDiffRowIDs.contains(row.id) {
+        model.selectedDiffRowIDs.remove(row.id)
+      } else {
+        model.selectedDiffRowIDs.insert(row.id)
+      }
+      model.diffSelectionAnchorRowID = row.id
     } else {
       model.selectedDiffRowIDs = [row.id]
       model.diffSelectionAnchorRowID = row.id
