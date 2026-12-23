@@ -3047,13 +3047,28 @@ private final class NativeHistoryDetailNSSplitView: NSSplitView {
   var onDividerDragEnded: (() -> Void)?
 
   override func mouseDown(with event: NSEvent) {
-    // AppKit treats a double-click on an NSSplitView divider as a request to
-    // collapse an adjacent pane. For the commit-note/diff area this causes the
-    // detail pane to keep shrinking. Ignore divider double-clicks; normal
-    // single-click dragging remains native.
-    if event.clickCount > 1 { return }
+    let point = convert(event.locationInWindow, from: nil)
+    let dividerIndex = 0
+    let dividerFrame = dividerRect(at: dividerIndex)
+
+    // Only divider interactions may update the saved detail height. Clicks in
+    // either hosted pane must remain ordinary content clicks.
+    guard dividerFrame.insetBy(dx: -3, dy: -3).contains(point) else {
+      super.mouseDown(with: event)
+      return
+    }
+
+    // Prevent AppKit's divider double-click collapse behavior entirely.
+    guard event.clickCount == 1 else { return }
+
+    let initialPosition = isVertical ? dividerFrame.minX : dividerFrame.minY
     super.mouseDown(with: event)
-    onDividerDragEnded?()
+
+    let finalFrame = dividerRect(at: dividerIndex)
+    let finalPosition = isVertical ? finalFrame.minX : finalFrame.minY
+    if abs(finalPosition - initialPosition) > 0.5 {
+      onDividerDragEnded?()
+    }
   }
 }
 
