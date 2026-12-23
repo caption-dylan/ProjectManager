@@ -3,6 +3,82 @@ import XCTest
 @testable import PMCore
 
 final class GitManagerTests: XCTestCase {
+  func testStashBrowserReadsWorktreeAndUntrackedSnapshotsAndRejectsMovedReference() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = "/usr/bin/git"
+    func git(_ arguments: [String]) throws {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: executable)
+      process.arguments = ["-C", root.path] + arguments
+      let pipe = Pipe()
+      process.standardOutput = pipe
+      process.standardError = pipe
+      try process.run()
+      let output = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      guard process.terminationStatus == 0 else {
+        throw PMError(String(decoding: output, as: UTF8.self))
+      }
+    }
+    func write(_ text: String, _ path: String) throws {
+      let url = root.appendingPathComponent(path)
+      try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try text.write(to: url, atomically: true, encoding: .utf8)
+    }
+    try git(["init", "-q"])
+    try git(["config", "user.name", "Stash Test"])
+    try git(["config", "user.email", "stash@example.invalid"])
+    try write("base\n", "src/a.txt")
+    try write("removed\n", "src/removed.txt")
+    try git(["add", "."])
+    try git(["commit", "-qm", "base"])
+    try write("staged\n", "src/a.txt")
+    try git(["add", "src/a.txt"])
+    try write("final\n", "src/a.txt")
+    try FileManager.default.removeItem(at: root.appendingPathComponent("src/removed.txt"))
+    let untracked = "src/nested/[new] 文件.txt"
+    try write("new\n", untracked)
+    try await GitManager.stashSave(directory: root, executable: executable, message: "mixed", includeUntracked: true)
+    let initial = try await GitManager.stashes(directory: root, executable: executable)
+    let stash = try XCTUnwrap(initial.first)
+    XCTAssertEqual(stash.title, "mixed")
+    XCTAssertFalse(stash.date.isEmpty)
+    XCTAssertNotNil(stash.branch)
+    let details = try await GitManager.stashDetails(directory: root, executable: executable, hash: stash.hash)
+    XCTAssertEqual(Set(details.files.map(\.path)), Set(["src/a.txt", "src/removed.txt", untracked]))
+    XCTAssertEqual(details.additions, 2)
+    XCTAssertEqual(details.deletions, 2)
+    XCTAssertEqual(details.tree.first?.name, "src")
+    let nested = try XCTUnwrap(details.tree.first?.children.first { $0.name == "nested" })
+    XCTAssertEqual(nested.children.first?.file?.path, untracked)
+    let trackedFile = try XCTUnwrap(details.files.first { $0.path == "src/a.txt" })
+    let patch = try await GitManager.stashFileDiff(directory: root, executable: executable, hash: stash.hash, file: trackedFile)
+    XCTAssertTrue(patch.contains("-base"))
+    XCTAssertTrue(patch.contains("+final"))
+    XCTAssertFalse(patch.contains("+staged"))
+    let newFile = try XCTUnwrap(details.files.first { $0.path == untracked })
+    XCTAssertTrue(newFile.untracked)
+    let newPatch = try await GitManager.stashFileDiff(directory: root, executable: executable, hash: stash.hash, file: newFile)
+    XCTAssertTrue(newPatch.contains("+new"))
+
+    try write("second\n", "src/a.txt")
+    try await GitManager.stashSave(directory: root, executable: executable, message: "second", includeUntracked: false)
+    do {
+      try await GitManager.stashDrop(directory: root, executable: executable, reference: stash.reference, expectedHash: stash.hash)
+      XCTFail("Must not drop a different stash after the reflog index moves")
+    } catch {}
+    let shifted = try await GitManager.stashes(directory: root, executable: executable)
+    XCTAssertEqual(shifted.count, 2)
+    let original = try XCTUnwrap(shifted.first { $0.hash == stash.hash })
+    try await GitManager.stashBranch(directory: root, executable: executable,
+      reference: original.reference, expectedHash: original.hash, branch: "recovered")
+    let remaining = try await GitManager.stashes(directory: root, executable: executable)
+    XCTAssertEqual(remaining.count, 1)
+    XCTAssertEqual(try String(contentsOf: root.appendingPathComponent(untracked), encoding: .utf8), "new\n")
+  }
+
   func testSnapshotCanSkipCommitHistoryForFastWorkingCopyOpen() async throws {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("ProjectManager-GitSnapshot-Lightweight-\(UUID().uuidString)", isDirectory: true)

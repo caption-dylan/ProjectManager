@@ -158,8 +158,68 @@ public struct GitStash: Identifiable, Hashable, Sendable {
   public let reference: String
   public let hash: String
   public let message: String
+  public let date: String
   public var id: String { reference }
+
+  // Git's default subject is "WIP on branch: ..." or "On branch: ...".
+  public var branch: String? {
+    guard let separator = message.range(of: ": ") else { return nil }
+    let prefix = String(message[..<separator.lowerBound])
+    if prefix.hasPrefix("WIP on ") { return String(prefix.dropFirst(7)) }
+    if prefix.hasPrefix("On ") { return String(prefix.dropFirst(3)) }
+    return nil
+  }
+
+  public var title: String {
+    guard branch != nil, let separator = message.range(of: ": ") else { return message }
+    return String(message[separator.upperBound...])
+  }
 }
+
+public struct GitStashFile: Identifiable, Hashable, Sendable {
+  public let file: GitCommitFile
+  public let untracked: Bool
+  public var id: String { (untracked ? "untracked:" : "tracked:") + file.path }
+  public var path: String { file.path }
+}
+
+public struct GitStashTreeNode: Identifiable, Sendable {
+  public let id: String
+  public let name: String
+  public let file: GitStashFile?
+  public let children: [GitStashTreeNode]
+
+  public static func tree(_ files: [GitStashFile]) -> [GitStashTreeNode] {
+    func nodes(_ files: [GitStashFile], prefix: String) -> [GitStashTreeNode] {
+      var folders: [String: [GitStashFile]] = [:]
+      var leaves: [GitStashTreeNode] = []
+      for file in files {
+        let relative = String(file.path.dropFirst(prefix.count))
+        if let slash = relative.firstIndex(of: "/") {
+          folders[String(relative[..<slash]), default: []].append(file)
+        } else {
+          leaves.append(GitStashTreeNode(id: file.id, name: relative, file: file, children: []))
+        }
+      }
+      let directories = folders.keys.sorted().map { name in
+        let path = prefix + name + "/"
+        return GitStashTreeNode(id: "directory:" + path, name: name, file: nil,
+                                children: nodes(folders[name] ?? [], prefix: path))
+      }
+      return directories + leaves.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
+    }
+    return nodes(files, prefix: "")
+  }
+}
+
+public struct GitStashDetails: Sendable {
+  public let files: [GitStashFile]
+  public let tree: [GitStashTreeNode]
+  public let additions: Int
+  public let deletions: Int
+  public let binaryFiles: Int
+}
+
 
 /// Git CLI adapter. Commands are passed as argv (never through a shell) and run off the UI thread.
 public enum GitManager {
@@ -1064,11 +1124,11 @@ public enum GitManager {
 
   public static func stashes(directory: URL, executable: String) async throws -> [GitStash] {
     try await Task.detached(priority: .utility) {
-      let output = try run(directory, executable, ["stash", "list", "--format=%gd%x1f%H%x1f%gs"]).output
+      let output = try run(directory, executable, ["stash", "list", "--format=%gd%x1f%H%x1f%cI%x1f%gs"]).output
       return output.split(separator: "\n").compactMap { line in
-        let fields = line.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
-        guard fields.count == 3 else { return nil }
-        return GitStash(reference: fields[0], hash: fields[1], message: fields[2])
+        let fields = line.split(separator: "\u{1f}", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
+        guard fields.count == 4 else { return nil }
+        return GitStash(reference: fields[0], hash: fields[1], message: fields[3], date: fields[2])
       }
     }.value
   }
@@ -1081,14 +1141,86 @@ public enum GitManager {
     try await perform(directory, executable, arguments)
   }
 
-  public static func stashApply(directory: URL, executable: String, reference: String, pop: Bool = false) async throws {
-    try validateStashReference(reference)
-    try await perform(directory, executable, ["stash", pop ? "pop" : "apply", reference])
+  /// Stash is a merge commit. Compare its worktree to the original HEAD,
+  /// not to every parent (which double-counts staged changes). The optional
+  /// third parent contains the independent untracked-files snapshot.
+  public static func stashDetails(directory: URL, executable: String, hash: String) async throws -> GitStashDetails {
+    try validateCommit(hash)
+    return try await Task.detached(priority: .utility) {
+      let tracked = ["diff", "--no-renames", "--no-ext-diff", "--no-textconv"]
+      let untracked = ["diff-tree", "--root", "--no-commit-id", "-r", "--no-renames", "--no-ext-diff"]
+      let hasUntracked = try run(directory, executable,
+        ["rev-parse", "--verify", "--quiet", hash + "^3"], allowFailure: true).status == 0
+      var files: [GitStashFile] = []
+      var additions = 0, deletions = 0, binaryFiles = 0
+      func collect(_ arguments: [String], revisions: [String], isUntracked: Bool) throws {
+        let names = try run(directory, executable, arguments + ["--name-status", "-z"] + revisions,
+                            trimOutput: false).output
+        files += parseCommitFiles(names).map { GitStashFile(file: $0, untracked: isUntracked) }
+        let stats = try run(directory, executable, arguments + ["--numstat", "-z"] + revisions,
+                            trimOutput: false).output
+        for line in stats.split(separator: "\0") {
+          let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+          guard fields.count == 3 else { continue }
+          if let added = Int(fields[0]), let deleted = Int(fields[1]) {
+            additions += added; deletions += deleted
+          } else if fields[0] == "-", fields[1] == "-" {
+            binaryFiles += 1
+          }
+        }
+      }
+      try collect(tracked, revisions: [hash + "^1", hash], isUntracked: false)
+      if hasUntracked { try collect(untracked, revisions: [hash + "^3"], isUntracked: true) }
+      return GitStashDetails(files: files, tree: GitStashTreeNode.tree(files),
+                             additions: additions, deletions: deletions, binaryFiles: binaryFiles)
+    }.value
   }
 
-  public static func stashDrop(directory: URL, executable: String, reference: String) async throws {
+  public static func stashFileDiff(directory: URL, executable: String, hash: String, file: GitStashFile) async throws -> String {
+    try validateCommit(hash)
+    try validatePath(file.path)
+    return try await Task.detached(priority: .utility) {
+      let flags = ["--patch", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--binary"]
+      let arguments = file.untracked
+        ? ["diff-tree", "--root", "--no-commit-id", "-r"] + flags + [hash + "^3"]
+        : ["diff"] + flags + [hash + "^1", hash]
+      return try run(directory, executable, arguments + ["--", literalPath(file.path)], trimOutput: false).output
+    }.value
+  }
+
+  // The reflog index can change when another Git client adds or drops a stash.
+  // Revalidate the selected identity before any operation that uses that index.
+  private static func validateStashIdentity(_ reference: String, expectedHash: String?,
+                                            directory: URL, executable: String) throws {
     try validateStashReference(reference)
-    try await perform(directory, executable, ["stash", "drop", reference])
+    guard let expectedHash else { return }
+    try validateCommit(expectedHash)
+    let current = try run(directory, executable, ["rev-parse", "--verify", reference]).output
+    guard current == expectedHash else { throw PMError("Stash 列表已变更，请刷新后重试") }
+  }
+
+  public static func stashApply(directory: URL, executable: String, reference: String, pop: Bool = false,
+                                expectedHash: String? = nil) async throws {
+    try await Task.detached(priority: .userInitiated) {
+      try validateStashIdentity(reference, expectedHash: expectedHash, directory: directory, executable: executable)
+      _ = try run(directory, executable, ["stash", pop ? "pop" : "apply", reference])
+    }.value
+  }
+
+  public static func stashDrop(directory: URL, executable: String, reference: String, expectedHash: String? = nil) async throws {
+    try await Task.detached(priority: .userInitiated) {
+      try validateStashIdentity(reference, expectedHash: expectedHash, directory: directory, executable: executable)
+      _ = try run(directory, executable, ["stash", "drop", reference])
+    }.value
+  }
+
+  public static func stashBranch(directory: URL, executable: String, reference: String, expectedHash: String, branch: String) async throws {
+    try await Task.detached(priority: .userInitiated) {
+      guard !branch.hasPrefix("-") else { throw PMError("分支名称无效") }
+      try validateBranch(branch, directory: directory, executable: executable)
+      try validateStashIdentity(reference, expectedHash: expectedHash, directory: directory, executable: executable)
+      _ = try run(directory, executable, ["stash", "branch", branch, reference])
+    }.value
   }
 
   public static func cherryPick(directory: URL, executable: String, commit: String) async throws {

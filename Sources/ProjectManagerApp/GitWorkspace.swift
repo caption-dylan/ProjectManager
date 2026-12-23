@@ -56,7 +56,6 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var workingCopyListWidth: CGFloat = 345
   @Published var workingCopyPathWidth: CGFloat = 104
   @Published var historyFileListWidth: CGFloat = 245
-  @Published var pendingDropStashReference: String?
   @Published var pendingDeleteBranch: String?
   @Published var historicalSelectedRows: Set<Int> = []
   var historicalAnchor: Int?
@@ -73,9 +72,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var conflictVersions: GitConflictVersions?
   @Published var resolvedConflictText: String = ""
   @Published var showStashPanel: Bool = false
-  @Published var stashes: [GitStash] = []
-  @Published var stashMessage: String = ""
-  @Published var stashIncludeUntracked: Bool = true
+  let stashBrowser = GitStashBrowserModel()
   @Published var showRebasePanel: Bool = false
   @Published var rebaseTarget: String = ""
   @Published var rebaseInProgress: Bool = false
@@ -110,7 +107,486 @@ private struct GitReferenceTreeNode: Identifiable {
     commitSelectionAnchorHash = nil
     selectedCommitFileDiff = ""
     selectedCommitFileDiffRowsCache.removeAll()
-    stashes.removeAll()
+    showStashPanel = false
+    stashBrowser.close()
+  }
+}
+
+// Stash state belongs to one Git tab. Publishing here does not invalidate the
+// repository history, working-copy split, or other Git tabs.
+@MainActor final class GitStashBrowserModel: ObservableObject {
+  struct TreeRow: Identifiable {
+    let node: GitStashTreeNode
+    let depth: Int
+    var id: String { node.id }
+  }
+
+  @Published private(set) var stashes: [GitStash] = []
+  @Published private(set) var visibleStashes: [GitStash] = []
+  @Published var search = "" { didSet { filterStashes() } }
+  @Published private(set) var selected: GitStash?
+  @Published private(set) var details: GitStashDetails?
+  @Published private(set) var rows: [TreeRow] = []
+  @Published private(set) var expanded: Set<String> = []
+  @Published private(set) var selectedFile: GitStashFile?
+  @Published private(set) var diff = ""
+  @Published private(set) var diffRows: [GitDiffRow] = []
+  @Published private(set) var loadingList = false
+  @Published private(set) var loadingDetails = false
+  @Published private(set) var loadingDiff = false
+  @Published private(set) var listError: String?
+  @Published private(set) var detailError: String?
+  @Published private(set) var diffError: String?
+  @Published var operationError: String?
+  @Published var message = ""
+  @Published var includeUntracked = true
+  @Published var showComposer = false
+
+  private var listTask: Task<Void, Never>?
+  private var detailTask: Task<Void, Never>?
+  private var diffTask: Task<Void, Never>?
+  private var closed = false
+
+  func close() {
+    closed = true
+    listTask?.cancel(); detailTask?.cancel(); diffTask?.cancel()
+    stashes = []; visibleStashes = []; selected = nil
+    details = nil; rows = []; expanded = []; selectedFile = nil
+    diff = ""; diffRows = []
+  }
+
+  private func filterStashes() {
+    let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+    visibleStashes = query.isEmpty ? stashes : stashes.filter {
+      $0.message.localizedCaseInsensitiveContains(query) ||
+      $0.reference.localizedCaseInsensitiveContains(query) ||
+      $0.hash.localizedCaseInsensitiveContains(query)
+    }
+  }
+
+  func reload(directory: URL, executable: String) {
+    guard !closed else { return }
+    listTask?.cancel()
+    loadingList = true; listError = nil
+    listTask = Task { [weak self] in
+      do {
+        let list = try await GitManager.stashes(directory: directory, executable: executable)
+        guard !Task.isCancelled, let self, !self.closed else { return }
+        self.stashes = list
+        self.filterStashes()
+        self.loadingList = false
+        // Reflog indices change after pop/drop/save. Keep the selected object
+        // by immutable SHA, preferring the exact reflog occurrence.
+        let previous = self.selected
+        let next = list.first { $0.reference == previous?.reference && $0.hash == previous?.hash }
+          ?? list.first { $0.hash == previous?.hash } ?? list.first
+        self.select(next, directory: directory, executable: executable)
+      } catch {
+        guard !Task.isCancelled, let self, !self.closed else { return }
+        self.loadingList = false; self.listError = error.localizedDescription
+      }
+    }
+  }
+
+  func select(_ stash: GitStash?, directory: URL, executable: String, force: Bool = false) {
+    guard !closed else { return }
+    let sameObject = stash?.hash == selected?.hash
+    selected = stash
+    if !force, sameObject, details != nil || loadingDetails { return }
+    detailTask?.cancel(); diffTask?.cancel()
+    details = nil; rows = []; expanded = []; selectedFile = nil
+    diff = ""; diffRows = []; diffError = nil; detailError = nil
+    loadingDiff = false; loadingDetails = false
+    guard let stash else { return }
+    loadingDetails = true
+    detailTask = Task { [weak self] in
+      do {
+        let result = try await GitManager.stashDetails(directory: directory, executable: executable, hash: stash.hash)
+        guard !Task.isCancelled, let self, !self.closed, self.selected?.hash == stash.hash else { return }
+        self.details = result
+        self.expanded = Set(result.tree.filter { $0.file == nil }.map(\.id))
+        self.rebuildRows()
+        self.loadingDetails = false
+      } catch {
+        guard !Task.isCancelled, let self, !self.closed, self.selected?.hash == stash.hash else { return }
+        self.loadingDetails = false; self.detailError = error.localizedDescription
+      }
+    }
+  }
+
+  func toggleFolder(_ id: String) {
+    if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
+    rebuildRows()
+  }
+
+  private func rebuildRows() {
+    var visible: [TreeRow] = []
+    func append(_ nodes: [GitStashTreeNode], depth: Int) {
+      for node in nodes {
+        visible.append(TreeRow(node: node, depth: depth))
+        if expanded.contains(node.id) { append(node.children, depth: depth + 1) }
+      }
+    }
+    append(details?.tree ?? [], depth: 0)
+    rows = visible
+  }
+
+  func selectFile(_ file: GitStashFile, directory: URL, executable: String, force: Bool = false) {
+    guard !closed, let stash = selected, details?.files.contains(file) == true else { return }
+    if !force, selectedFile == file, diffError == nil { return }
+    diffTask?.cancel()
+    selectedFile = file; loadingDiff = true; diffError = nil
+    diff = ""; diffRows = []
+    diffTask = Task { [weak self] in
+      do {
+        let patch = try await GitManager.stashFileDiff(directory: directory, executable: executable, hash: stash.hash, file: file)
+        let parsed = await GitManager.diffRowsAsync(patch)
+        guard !Task.isCancelled, let self, !self.closed,
+              self.selected?.hash == stash.hash, self.selectedFile == file else { return }
+        self.diff = patch
+        // Binary/mode-only patches have no hunks; retain their raw metadata.
+        self.diffRows = parsed.contains { $0.leftText.hasPrefix("@@") && $0.kind == .header } ? parsed : []
+        self.loadingDiff = false
+      } catch {
+        guard !Task.isCancelled, let self, !self.closed,
+              self.selected?.hash == stash.hash, self.selectedFile == file else { return }
+        self.diffError = error.localizedDescription; self.loadingDiff = false
+      }
+    }
+  }
+}
+
+@MainActor private struct GitStashBrowser: View {
+  @ObservedObject var workspace: GitWorkspaceModel
+  @ObservedObject var browser: GitStashBrowserModel
+  let directory: URL
+  let executable: String
+  let onSave: (String, Bool) -> Void
+  let onApply: (GitStash, Bool) -> Void
+  let onDrop: (GitStash) -> Void
+  let onBranch: (GitStash, String) -> Void
+  let renderDiffRow: (GitDiffRow) -> AnyView
+
+  @State private var pendingDrop: GitStash?
+  @State private var pendingBranch: GitStash?
+  @State private var branchName = ""
+  @Environment(\.workspaceSize) private var size
+
+  private var canMutate: Bool {
+    !workspace.isBusy && !workspace.rebaseInProgress && !workspace.cherryPickInProgress
+      && !browser.loadingList && browser.listError == nil && !workspace.isClosed
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      toolbar
+      if browser.showComposer { composer; Divider() }
+      HStack(spacing: 0) {
+        sidebar.frame(width: size.width < 700 ? 188 : 248)
+        Divider()
+        detail.frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+      Divider()
+      HStack(spacing: 8) {
+        Text("\(browser.stashes.count) 条储藏记录")
+        if let branch = workspace.snapshot?.branch {
+          Divider().frame(height: 12)
+          Label(branch, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+            .lineLimit(1)
+        }
+        Spacer()
+        if workspace.isBusy {
+          ProgressView().controlSize(.small)
+          Text(workspace.busyTitle).lineLimit(1)
+        }
+      }
+      .font(.caption).foregroundStyle(.secondary)
+      .padding(.horizontal, 12).frame(height: 28).background(.bar)
+    }
+    .background(Color(nsColor: .windowBackgroundColor))
+    .alert("删除此 Stash？", isPresented: Binding(
+      get: { pendingDrop != nil }, set: { if !$0 { pendingDrop = nil } }
+    ), presenting: pendingDrop) { stash in
+      Button("删除", role: .destructive) { if canMutate { onDrop(stash) }; pendingDrop = nil }
+      Button("取消", role: .cancel) { pendingDrop = nil }
+    } message: { stash in
+      Text("\(stash.reference) · \(stash.title)\n此操作会从储藏列表删除记录。")
+    }
+    .alert("从 Stash 创建分支", isPresented: Binding(
+      get: { pendingBranch != nil }, set: { if !$0 { pendingBranch = nil } }
+    ), presenting: pendingBranch) { stash in
+      TextField("分支名称", text: $branchName)
+      Button("创建并切换") {
+        let name = branchName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if canMutate, !name.isEmpty { onBranch(stash, name) }
+        pendingBranch = nil
+      }.disabled(branchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      Button("取消", role: .cancel) { pendingBranch = nil }
+    } message: { stash in
+      Text("从 \(stash.reference) 的原始基线创建分支并恢复变更。成功后 Git 会移除此 Stash。")
+    }
+    .alert("Stash 操作失败", isPresented: Binding(
+      get: { browser.operationError != nil }, set: { if !$0 { browser.operationError = nil } }
+    )) {
+      Button("确定", role: .cancel) { browser.operationError = nil }
+    } message: { Text(browser.operationError ?? "") }
+  }
+
+  private var toolbar: some View {
+    HStack(spacing: 8) {
+      Label("Stash 管理", systemImage: "archivebox")
+        .font(.headline).lineLimit(1)
+      Spacer()
+      Button { reload() } label: { Image(systemName: "arrow.clockwise") }
+        .help("刷新储藏记录").accessibilityLabel("刷新储藏记录")
+        .disabled(browser.loadingList || workspace.isBusy)
+      Button {
+        browser.showComposer.toggle()
+      } label: { Label("新建 Stash", systemImage: "plus") }
+        .buttonStyle(.borderedProminent).disabled(!canMutate)
+      Button { workspace.showStashPanel = false } label: { Image(systemName: "xmark") }
+        .keyboardShortcut(.cancelAction).help("关闭").accessibilityLabel("关闭 Stash 管理")
+    }
+    .controlSize(.small).padding(.horizontal, 12).frame(height: 44).background(.bar)
+    .overlay(alignment: .bottom) { Divider() }
+  }
+
+  private var composer: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 8) { composerInput; composerActions }
+      VStack(alignment: .leading, spacing: 8) { composerInput; composerActions }
+    }
+    .controlSize(.small).padding(12)
+  }
+
+  private var composerInput: some View {
+    TextField("Stash 备注（可选）", text: $browser.message).textFieldStyle(.roundedBorder)
+      .frame(minWidth: 140)
+  }
+
+  private var composerActions: some View {
+    HStack(spacing: 8) {
+      Toggle("包含未跟踪文件", isOn: $browser.includeUntracked).toggleStyle(.checkbox)
+      Spacer(minLength: 0)
+      Button("取消") { browser.showComposer = false }
+      Button("保存当前工作区") { onSave(browser.message, browser.includeUntracked) }
+        .buttonStyle(.borderedProminent).disabled(!canMutate)
+    }.fixedSize(horizontal: true, vertical: false)
+  }
+
+  private var sidebar: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 6) {
+        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+        TextField("搜索储藏记录", text: $browser.search).textFieldStyle(.plain)
+        if !browser.search.isEmpty {
+          Button { browser.search = "" } label: { Image(systemName: "xmark.circle.fill") }
+            .buttonStyle(.plain).accessibilityLabel("清除搜索")
+        }
+      }
+      .padding(8).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+      .padding(8)
+      if browser.loadingList && browser.stashes.isEmpty {
+        ProgressView("正在读取 Stash…").controlSize(.small).frame(maxHeight: .infinity)
+      } else if let error = browser.listError {
+        messageState("读取失败", symbol: "exclamationmark.triangle", detail: error, retry: reload)
+      } else if browser.visibleStashes.isEmpty {
+        messageState(browser.search.isEmpty ? "没有 Stash" : "没有匹配记录",
+                     symbol: browser.search.isEmpty ? "archivebox" : "magnifyingglass",
+                     detail: browser.search.isEmpty ? "保存工作区后将在这里显示" : nil)
+      } else {
+        ScrollView {
+          LazyVStack(spacing: 4) {
+            ForEach(browser.visibleStashes) { stash in stashRow(stash) }
+          }.padding(.horizontal, 8).padding(.bottom, 8)
+        }
+      }
+    }
+    .frame(maxHeight: .infinity).background(Color(nsColor: .underPageBackgroundColor))
+  }
+
+  private func stashRow(_ stash: GitStash) -> some View {
+    let selected = browser.selected?.reference == stash.reference && browser.selected?.hash == stash.hash
+    return Button {
+      browser.select(stash, directory: directory, executable: executable)
+    } label: {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(stash.title.isEmpty ? stash.message : stash.title).font(.callout.weight(.medium))
+          .lineLimit(2)
+        Text(stash.reference + (stash.branch.map { " · " + $0 } ?? ""))
+          .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+        Text(stash.date.replacingOccurrences(of: "T", with: " "))
+          .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+      .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+      .background(selected ? Color.accentColor.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    .help(stash.message)
+    .contextMenu { actions(stash); Divider(); copyActions(stash) }
+  }
+
+  @ViewBuilder private var detail: some View {
+    if let stash = browser.selected {
+      VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 8) {
+          Text(stash.title.isEmpty ? stash.message : stash.title)
+            .font(.title3.weight(.semibold)).lineLimit(2).textSelection(.enabled)
+          HStack(spacing: 8) {
+            Text(stash.reference).font(.caption.monospaced())
+            if let branch = stash.branch { Text(branch).font(.caption) }
+            Text(String(stash.hash.prefix(8))).font(.caption.monospaced())
+            Spacer(minLength: 0)
+            Menu { copyActions(stash) } label: { Image(systemName: "doc.on.doc") }
+              .menuStyle(.borderlessButton).fixedSize().help("复制 Stash 信息")
+          }.foregroundStyle(.secondary)
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { actions(stash) }.fixedSize(horizontal: true, vertical: false)
+            Menu("Stash 操作") { actions(stash) }.fixedSize()
+          }.controlSize(.small)
+        }.padding(12)
+        Divider()
+        VSplitView {
+          filePane.frame(minHeight: 86, idealHeight: 152)
+          diffPane.frame(minHeight: 92)
+        }
+      }
+    } else {
+      messageState("未选择 Stash", symbol: "archivebox", detail: "选择左侧记录查看变更")
+    }
+  }
+
+  @ViewBuilder private func actions(_ stash: GitStash) -> some View {
+    Button("应用", systemImage: "arrow.uturn.backward") { onApply(stash, false) }
+      .help("应用 Stash，保留储藏记录").disabled(!canMutate)
+    Button("弹出", systemImage: "tray.and.arrow.down") { onApply(stash, true) }
+      .help("恢复变更，成功后删除 Stash").disabled(!canMutate)
+    Button("创建分支", systemImage: "arrow.triangle.branch") {
+      branchName = ""; pendingBranch = stash
+    }.disabled(!canMutate)
+    Button("删除", systemImage: "trash", role: .destructive) { pendingDrop = stash }
+      .tint(.red).disabled(!canMutate)
+  }
+
+  @ViewBuilder private func copyActions(_ stash: GitStash) -> some View {
+    Button("复制 Stash SHA", systemImage: "doc.on.doc") { copy(stash.hash) }
+    Button("复制 Stash 引用", systemImage: "doc.on.doc") { copy(stash.reference) }
+  }
+
+  private var filePane: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        Text("变更文件").font(.callout.weight(.semibold))
+        if let detail = browser.details {
+          Text("\(detail.files.count)").foregroundStyle(.secondary)
+          Spacer(minLength: 4)
+          Text("+\(detail.additions)").foregroundStyle(.green)
+          Text("−\(detail.deletions)").foregroundStyle(.red)
+          if detail.binaryFiles > 0 { Text("\(detail.binaryFiles) 个二进制文件").foregroundStyle(.secondary) }
+        } else { Spacer() }
+      }.font(.caption.monospacedDigit()).padding(.horizontal, 12).frame(height: 30).background(.bar)
+      Divider()
+      if browser.loadingDetails {
+        ProgressView("正在读取文件…").controlSize(.small).frame(maxHeight: .infinity)
+      } else if let error = browser.detailError {
+        messageState("文件读取失败", symbol: "exclamationmark.triangle", detail: error) {
+          browser.select(browser.selected, directory: directory, executable: executable, force: true)
+        }
+      } else if browser.rows.isEmpty {
+        messageState("没有变更文件", symbol: "doc", detail: nil)
+      } else {
+        ScrollView {
+          LazyVStack(spacing: 1) {
+            ForEach(browser.rows) { row in fileRow(row) }
+          }.padding(4)
+        }
+      }
+    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private func fileRow(_ row: GitStashBrowserModel.TreeRow) -> some View {
+    let node = row.node
+    let selected = node.file != nil && node.file == browser.selectedFile
+    return Button {
+      if let file = node.file { browser.selectFile(file, directory: directory, executable: executable) }
+      else { browser.toggleFolder(node.id) }
+    } label: {
+      HStack(spacing: 6) {
+        Image(systemName: node.file == nil ? (browser.expanded.contains(node.id) ? "chevron.down" : "chevron.right") : "doc")
+          .font(.caption).foregroundStyle(.secondary).frame(width: 12)
+        if let file = node.file {
+          Text(file.untracked ? "?" : String(file.file.status.prefix(1)))
+            .font(.caption.monospaced().weight(.medium))
+            .foregroundStyle(file.untracked || file.file.status.hasPrefix("A") ? Color.green :
+                             file.file.status.hasPrefix("D") ? Color.red : .orange)
+            .frame(width: 14)
+        } else {
+          Image(systemName: "folder").foregroundStyle(.secondary).frame(width: 14)
+        }
+        Text(node.name).lineLimit(1).truncationMode(.middle)
+        Spacer(minLength: 0)
+      }
+      .font(.callout).padding(.leading, CGFloat(row.depth) * 14)
+      .padding(.horizontal, 6).frame(height: 26)
+      .background(selected ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 4))
+      .contentShape(Rectangle())
+    }.buttonStyle(.plain)
+      .accessibilityAddTraits(selected ? .isSelected : [])
+      .help(node.file?.path ?? node.name)
+  }
+
+  private var diffPane: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        Text(browser.selectedFile?.path ?? "文件 Diff")
+          .font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
+        Spacer(minLength: 0)
+        if !browser.diff.isEmpty {
+          Button { copy(browser.diff) } label: { Image(systemName: "doc.on.doc") }
+            .buttonStyle(.borderless).help("复制 Diff").accessibilityLabel("复制 Diff")
+        }
+      }.padding(.horizontal, 12).frame(height: 30).background(.bar)
+      Divider()
+      if browser.loadingDiff {
+        ProgressView("正在读取 Diff…").controlSize(.small).frame(maxHeight: .infinity)
+      } else if let error = browser.diffError {
+        messageState("Diff 读取失败", symbol: "exclamationmark.triangle", detail: error) {
+          if let file = browser.selectedFile {
+            browser.selectFile(file, directory: directory, executable: executable, force: true)
+          }
+        }
+      } else if !browser.diffRows.isEmpty {
+        ScrollView {
+          LazyVStack(spacing: 0) {
+            ForEach(browser.diffRows) { row in renderDiffRow(row) }
+          }.textSelection(.enabled)
+        }.id(browser.selectedFile?.id)
+      } else if !browser.diff.isEmpty {
+        ScrollView([.horizontal, .vertical]) {
+          Text(browser.diff).font(.caption.monospaced()).textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+        }.id(browser.selectedFile?.id)
+      } else {
+        messageState(browser.selectedFile == nil ? "选择文件查看 Diff" : "没有文本差异",
+                     symbol: "doc.text.magnifyingglass", detail: nil)
+      }
+    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private func messageState(_ title: String, symbol: String, detail: String?, retry: (() -> Void)? = nil) -> some View {
+    VStack(spacing: 6) {
+      Image(systemName: symbol).foregroundStyle(.secondary).font(.title3)
+      Text(title).font(.callout.weight(.medium))
+      if let detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(3).help(detail) }
+      if let retry { Button("重试", action: retry).controlSize(.small) }
+    }.multilineTextAlignment(.center).padding(8).frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private func reload() { browser.reload(directory: directory, executable: executable) }
+  private func copy(_ value: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(value, forType: .string)
   }
 }
 
@@ -220,10 +696,6 @@ private struct GitReferenceTreeNode: Identifiable {
     get { model.pendingDiscardChange }
     set { model.pendingDiscardChange = newValue }
   }
-  private var pendingDropStashReference: String? {
-    get { model.pendingDropStashReference }
-    set { model.pendingDropStashReference = newValue }
-  }
   private var pendingDeleteBranch: String? {
     get { model.pendingDeleteBranch }
     set { model.pendingDeleteBranch = newValue }
@@ -275,22 +747,6 @@ private struct GitReferenceTreeNode: Identifiable {
   private var resolvedConflictText: String {
     get { model.resolvedConflictText }
     set { model.resolvedConflictText = newValue }
-  }
-  private var showStashPanel: Bool {
-    get { model.showStashPanel }
-    set { model.showStashPanel = newValue }
-  }
-  private var stashes: [GitStash] {
-    get { model.stashes }
-    set { model.stashes = newValue }
-  }
-  private var stashMessage: String {
-    get { model.stashMessage }
-    set { model.stashMessage = newValue }
-  }
-  private var stashIncludeUntracked: Bool {
-    get { model.stashIncludeUntracked }
-    set { model.stashIncludeUntracked = newValue }
   }
   private var showRebasePanel: Bool {
     get { model.showRebasePanel }
@@ -438,10 +894,10 @@ private struct GitReferenceTreeNode: Identifiable {
       Text(model.errorMessage ?? "")
     }
     .confirmationDialog(
-      !model.pendingDiscardChanges.isEmpty ? (model.pendingDiscardChanges.allSatisfy { $0.isUntracked } ? "移除所选的 \(model.pendingDiscardChanges.count) 个文件？" : "丢弃所选的 \(model.pendingDiscardChanges.count) 个文件？") : (model.pendingDiscardChange != nil ? "丢弃未暂存的文件更改？" : (model.pendingDropStashReference != nil ? "删除此 Stash？" : "删除本地分支？")),
+      !model.pendingDiscardChanges.isEmpty ? (model.pendingDiscardChanges.allSatisfy { $0.isUntracked } ? "移除所选的 \(model.pendingDiscardChanges.count) 个文件？" : "丢弃所选的 \(model.pendingDiscardChanges.count) 个文件？") : (model.pendingDiscardChange != nil ? "丢弃未暂存的文件更改？" : "删除本地分支？"),
       isPresented: Binding(
-        get: { model.pendingDiscardChange != nil || !model.pendingDiscardChanges.isEmpty || model.pendingDropStashReference != nil || model.pendingDeleteBranch != nil },
-        set: { if !$0 { model.pendingDiscardChange = nil; model.pendingDiscardChanges = []; model.pendingDropStashReference = nil; model.pendingDeleteBranch = nil } }
+        get: { model.pendingDiscardChange != nil || !model.pendingDiscardChanges.isEmpty || model.pendingDeleteBranch != nil },
+        set: { if !$0 { model.pendingDiscardChange = nil; model.pendingDiscardChanges = []; model.pendingDeleteBranch = nil } }
       ),
       titleVisibility: .visible
     ) {
@@ -469,14 +925,6 @@ private struct GitReferenceTreeNode: Identifiable {
             )
           }
         }
-      } else if let reference = model.pendingDropStashReference {
-        Button("删除 Stash", role: .destructive) {
-          model.pendingDropStashReference = nil
-          run("删除 Stash") {
-            try await GitManager.stashDrop(directory: directory, executable: gitExecutable, reference: reference)
-            loadStashes()
-          }
-        }
       } else if let branch = model.pendingDeleteBranch {
         Button("删除本地分支", role: .destructive) {
           model.pendingDeleteBranch = nil
@@ -487,17 +935,16 @@ private struct GitReferenceTreeNode: Identifiable {
       }
       Button("取消", role: .cancel) {
         model.pendingDiscardChange = nil
-        model.pendingDropStashReference = nil
         model.pendingDeleteBranch = nil
       }
     } message: {
-      Text(!model.pendingDiscardChanges.isEmpty ? "新增的未跟踪文件将被删除，其他选中文件的未暂存修改将被丢弃。此操作无法撤销。\n" + model.pendingDiscardChanges.prefix(10).map(\.path).joined(separator: "\n") : (model.pendingDiscardChange?.path ?? model.pendingDropStashReference ?? model.pendingDeleteBranch ?? "此操作无法撤销。"))
+      Text(!model.pendingDiscardChanges.isEmpty ? "新增的未跟踪文件将被删除，其他选中文件的未暂存修改将被丢弃。此操作无法撤销。\n" + model.pendingDiscardChanges.prefix(10).map(\.path).joined(separator: "\n") : (model.pendingDiscardChange?.path ?? model.pendingDeleteBranch ?? "此操作无法撤销。"))
     }
     .sheet(isPresented: $model.showConflictResolver) {
       conflictResolverSheet
     }
     .sheet(isPresented: $model.showStashPanel) {
-      stashSheet
+      WorkspaceSheet(width: 1000, height: 660) { stashSheet }
     }
     .sheet(isPresented: $model.showRebasePanel) {
       rebaseSheet
@@ -2641,18 +3088,18 @@ private struct GitReferenceTreeNode: Identifiable {
 
   /// SourceTree-style unified diff: changed lines are rendered as deletion
   /// followed by addition, with old/new line-number gutters instead of two panes.
-  private func diffLine(_ row: GitDiffRow) -> some View {
+  private func diffLine(_ row: GitDiffRow, allowActions: Bool = true) -> some View {
     if row.kind == .header {
       return AnyView(
         HStack(spacing: 8) {
           Image(systemName: "rectangle.3.group")
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(.secondary)
-          Text("代码块")
+          Text(allowActions ? "代码块" : row.leftText).lineLimit(1)
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
           Spacer()
-          if selectedChange != nil {
+          if allowActions && selectedChange != nil {
             let selectedRows = diffRows.filter {
               model.selectedDiffRowIDs.contains($0.id) &&
               ($0.kind == .addition || $0.kind == .deletion || $0.kind == .change)
@@ -2873,92 +3320,42 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private var stashSheet: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        Text("Stash 管理").font(.title3.weight(.semibold))
-        Spacer()
-        Button("刷新") { loadStashes() }
-        Button("关闭") { model.showStashPanel = false }
-      }
-      HStack {
-        TextField("Stash 备注（可选）", text: $model.stashMessage)
-          .textFieldStyle(.roundedBorder)
-        Toggle("包含未跟踪文件", isOn: $model.stashIncludeUntracked)
-          .toggleStyle(.checkbox)
-      }
-      Button("保存当前工作区") {
-        let message = model.stashMessage
-        let include = model.stashIncludeUntracked
-        run("保存 Stash") {
-          try await GitManager.stashSave(directory: directory, executable: gitExecutable,
-                                         message: message, includeUntracked: include)
-          model.stashMessage = ""
-          loadStashes()
+    GitStashBrowser(workspace: model, browser: model.stashBrowser, directory: directory, executable: gitExecutable,
+      onSave: { message, include in
+        runStash("保存 Stash") {
+          try await GitManager.stashSave(directory: directory, executable: gitExecutable, message: message, includeUntracked: include)
+          model.stashBrowser.message = ""
+          model.stashBrowser.showComposer = false
         }
-      }
-      .workspacePrimaryAction()
-      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-      Divider()
-      if model.stashes.isEmpty {
-        ContentUnavailableView("没有 Stash", systemImage: "archivebox",
-                               description: Text("保存工作区后会显示在这里。"))
-      } else {
-        List(model.stashes) { stash in
-          HStack {
-            VStack(alignment: .leading, spacing: 3) {
-              Text(stash.message).font(.callout.weight(.medium)).lineLimit(2)
-              Text("\(stash.reference) · \(stash.hash.prefix(8))")
-                .font(.caption.monospaced()).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button("Apply") {
-              run("应用 Stash") {
-                try await GitManager.stashApply(directory: directory, executable: gitExecutable,
-                                                reference: stash.reference)
-              }
-            }.disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-            Button("Pop") {
-              run("恢复并删除 Stash") {
-                try await GitManager.stashApply(directory: directory, executable: gitExecutable,
-                                                reference: stash.reference, pop: true)
-                loadStashes()
-              }
-            }.disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-            Button(role: .destructive) {
-              model.pendingDropStashReference = stash.reference
-            } label: { Image(systemName: "trash") }
-              .buttonStyle(.plain)
-              .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-          }
-          .padding(.vertical, 4)
-          .contextMenu {
-            Button("应用 Stash", systemImage: "arrow.uturn.backward") {
-              run("应用 Stash") {
-                try await GitManager.stashApply(directory: directory, executable: gitExecutable, reference: stash.reference)
-              }
-            }
-            .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-            Button("应用并删除（Pop）", systemImage: "tray.and.arrow.down") {
-              run("恢复并删除 Stash") {
-                try await GitManager.stashApply(directory: directory, executable: gitExecutable,
-                                                reference: stash.reference, pop: true)
-                loadStashes()
-              }
-            }
-            .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-            Divider()
-            Button("复制 Stash SHA", systemImage: "doc.on.doc") { copyToPasteboard(stash.hash) }
-            Button("复制 Stash 引用", systemImage: "doc.on.doc") { copyToPasteboard(stash.reference) }
-            Button("删除 Stash…", systemImage: "trash", role: .destructive) {
-              model.pendingDropStashReference = stash.reference
-            }
-            .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-          }
+      },
+      onApply: { stash, pop in
+        runStash(pop ? "恢复并删除 Stash" : "应用 Stash") {
+          try await GitManager.stashApply(directory: directory, executable: gitExecutable,
+            reference: stash.reference, pop: pop, expectedHash: stash.hash)
         }
-      }
+      },
+      onDrop: { stash in
+        runStash("删除 Stash") {
+          try await GitManager.stashDrop(directory: directory, executable: gitExecutable,
+            reference: stash.reference, expectedHash: stash.hash)
+        }
+      },
+      onBranch: { stash, branch in
+        runStash("创建分支（Stash）") {
+          try await GitManager.stashBranch(directory: directory, executable: gitExecutable,
+            reference: stash.reference, expectedHash: stash.hash, branch: branch)
+        }
+      },
+      renderDiffRow: { AnyView(diffLine($0, allowActions: false)) })
+  }
+
+  private func runStash(_ title: String, action: @escaping () async throws -> Void) {
+    guard !model.isClosed, !model.isBusy, !model.rebaseInProgress, !model.cherryPickInProgress,
+          !model.stashBrowser.loadingList, model.stashBrowser.listError == nil else { return }
+    run(title, onFailure: { model.stashBrowser.operationError = $0 }) {
+      defer { loadStashes() }
+      try await action()
     }
-    .padding(18)
-    .frame(minWidth: 720, minHeight: 430)
   }
 
   private var rebaseSheet: some View {
@@ -3032,16 +3429,11 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private func loadStashes() {
-    Task {
-      do {
-        model.stashes = try await GitManager.stashes(directory: directory, executable: gitExecutable)
-      } catch {
-        model.errorMessage = error.localizedDescription
-      }
-    }
+    model.stashBrowser.reload(directory: directory, executable: gitExecutable)
   }
 
   private func saveStash() {
+    model.stashBrowser.showComposer = true
     model.showStashPanel = true
     loadStashes()
   }
@@ -3300,7 +3692,8 @@ private struct GitReferenceTreeNode: Identifiable {
     }
   }
 
-  private func run(_ title: String, preserveHistory: Bool = false, action: @escaping () async throws -> Void) {
+  private func run(_ title: String, preserveHistory: Bool = false,
+                   onFailure: ((String) -> Void)? = nil, action: @escaping () async throws -> Void) {
     guard !model.isBusy else { return }
     let invalidatesMetadata = [
       "Fetch", "Pull", "Push", "Commit", "提交并推送", "检出提交", "切换分支",
@@ -3324,7 +3717,8 @@ private struct GitReferenceTreeNode: Identifiable {
       } catch {
         model.isBusy = false
         model.busyTitle = ""
-        model.errorMessage = error.localizedDescription
+        if let onFailure { onFailure(error.localizedDescription) }
+        else { model.errorMessage = error.localizedDescription }
         if invalidatesMetadata { model.invalidateMetadata() }
         refresh(forceFull: invalidatesMetadata, preserveHistory: preserveHistory)
       }
