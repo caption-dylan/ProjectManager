@@ -2879,7 +2879,6 @@ private struct GitReferenceTreeNode: Identifiable {
         model.errorMessage = error.localizedDescription
         if invalidatesMetadata { model.invalidateMetadata() }
         refresh(forceFull: invalidatesMetadata)
-        model.toolbarLoadingOperation = nil
       }
     }
   }
