@@ -1543,14 +1543,10 @@ private struct GitReferenceTreeNode: Identifiable {
   private func branchGraphColor(_ branch: String) -> Color {
     let matchingRow = model.filteredCommitGraphRows.first { row in
       row.commit.decorations.contains { decoration in
-        decoration == branch || decoration.hasSuffix("-> \(branch)")
+        decoration == branch || decoration.hasSuffix("-> \\(branch)")
       }
     }
-    guard let prefix = matchingRow?.commit.graphLines.first,
-          let nodeColumn = prefix.firstIndex(of: "*") else {
-      return graphColor(matchingRow?.laneColor ?? 0)
-    }
-    return graphColor(prefix.distance(from: prefix.startIndex, to: nodeColumn) / 2)
+    return graphColor(matchingRow?.laneColor ?? 0)
   }
 
   private func graphColor(_ laneColor: Int) -> Color {
