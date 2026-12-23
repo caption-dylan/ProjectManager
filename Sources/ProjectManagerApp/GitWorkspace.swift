@@ -1037,8 +1037,23 @@ private struct GitReferenceTreeNode: Identifiable {
       detail: nil,
       selected: model.historySelectedRef == "refs/remotes/\(branch)",
       action: {
+        // Match local-branch navigation: select and scroll to the remote ref's
+        // tip in the existing graph without changing the history scope.
         model.showingWorkingCopy = false
-        loadHistory(ref: "refs/remotes/\(branch)")
+        if let row = model.filteredCommitGraphRows.first(where: { row in
+          row.commit.decorations.contains { decoration in
+            decoration == branch ||
+            decoration == "HEAD -> \(branch)" ||
+            decoration.hasSuffix(", \(branch)") ||
+            decoration.hasSuffix(" \(branch)")
+          }
+        }) {
+          model.selectedCommitHash = row.commit.hash
+          model.selectedCommitHashes = [row.commit.hash]
+          model.commitSelectionAnchorHash = row.commit.hash
+          model.pendingHistoryScrollHash = row.commit.hash
+          loadSelectedCommitDiff()
+        }
       },
       doubleClick: {
         run("检出远程分支 \(branch)") {
