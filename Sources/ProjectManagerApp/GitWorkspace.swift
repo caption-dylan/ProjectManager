@@ -369,12 +369,14 @@ private struct GitReferenceTreeNode: Identifiable {
   var body: some View {
     VStack(spacing: 0) {
       header
+        .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection() })
       Divider()
       if let snapshot = model.snapshot {
         VStack(spacing: 0) {
           HStack(spacing: 0) {
             referenceSidebar(snapshot)
               .frame(width: 230)
+              .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection() })
             Rectangle().fill(.quaternary).frame(width: 1)
             if model.showingWorkingCopy {
               NativeWorkingCopySplit(
@@ -382,6 +384,7 @@ private struct GitReferenceTreeNode: Identifiable {
                 onResize: { model.workingCopyListWidth = $0 },
                 leading: workingCopyFileList(snapshot),
                 trailing: fileStatusWorkspace(snapshot)
+                  .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection() })
               )
             } else {
               commitHistoryWorkspace(snapshot)
@@ -391,6 +394,7 @@ private struct GitReferenceTreeNode: Identifiable {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           Divider()
           commitBar(snapshot)
+            .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection() })
         }
       } else if model.isBusy {
         ProgressView(model.busyTitle.isEmpty ? "正在读取 Git 状态…" : model.busyTitle)
@@ -412,6 +416,12 @@ private struct GitReferenceTreeNode: Identifiable {
     .onChange(of: isActive) { _, active in
       guard active, !model.isClosed else { return }
       if model.snapshot == nil { refresh(forceFull: true) } else { refresh() }
+    }
+    .onChange(of: unstagedListFocused) { _, focused in
+      if !focused { clearUnstagedSelection() }
+    }
+    .onChange(of: model.showingWorkingCopy) { _, showing in
+      if !showing { clearUnstagedSelection() }
     }
     .onChange(of: model.historySearchText) { _, _ in rebuildCommitGraphCache() }
     .alert("Git 操作失败", isPresented: Binding(
@@ -3098,10 +3108,14 @@ private struct GitReferenceTreeNode: Identifiable {
     }
   }
 
-  private func clearWorkingCopyFileSelection() {
-    model.selectedDiscardPaths.removeAll()
+  private func clearUnstagedSelection() {
+    if !model.selectedDiscardPaths.isEmpty { model.selectedDiscardPaths.removeAll() }
     model.discardSelectionAnchor = nil
     unstagedListFocused = false
+  }
+
+  private func clearWorkingCopyFileSelection() {
+    clearUnstagedSelection()
     guard model.selectedPath != nil else { return }
     model.selectionRevision += 1
     model.selectedPath = nil
