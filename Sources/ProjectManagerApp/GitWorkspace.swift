@@ -728,6 +728,7 @@ private struct GitReferenceTreeNode: Identifiable {
             ForEach(Array(model.filteredCommitGraphRows.enumerated()), id: \.element.commit.hash) { index, row in
               commitGraphItem(
                 row,
+                previousRow: index > 0 ? model.filteredCommitGraphRows[index - 1] : nil,
                 isFirstRow: index == 0,
                 isLastRow: index == model.filteredCommitGraphRows.count - 1 && !model.historyCanLoadMore
               )
@@ -1119,6 +1120,7 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func commitGraphItem(
     _ row: GitCommitGraphRow,
+    previousRow: GitCommitGraphRow?,
     isFirstRow: Bool = false,
     isLastRow: Bool = false
   ) -> some View {
@@ -1127,7 +1129,7 @@ private struct GitReferenceTreeNode: Identifiable {
       selectCommit(row)
     } label: {
       HStack(spacing: 8) {
-        commitGraph(row, isFirstRow: isFirstRow, isLastRow: isLastRow)
+        commitGraph(row, previousRow: previousRow, isFirstRow: isFirstRow, isLastRow: isLastRow)
           .frame(width: commitGraphColumnWidth, height: 40, alignment: .leading)
         HStack(spacing: 6) {
           Text(commit.message)
@@ -1433,6 +1435,7 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func commitGraph(
     _ row: GitCommitGraphRow,
+    previousRow: GitCommitGraphRow?,
     isFirstRow: Bool = false,
     isLastRow: Bool = false
   ) -> some View {
@@ -1471,8 +1474,11 @@ private struct GitReferenceTreeNode: Identifiable {
                        style: StrokeStyle(lineWidth: 2, lineCap: .round))
       }
 
-      // The current commit's active lane enters the node from the previous row.
-      if !isFirstRow {
+      // Draw an incoming segment only when this commit's lane was active
+      // after the immediately preceding row. Newly introduced branch heads
+      // must not receive a dangling cap above their node.
+      let hasIncomingLane = previousRow?.laneHashesAfter.contains(row.commit.hash) == true
+      if !isFirstRow && hasIncomingLane {
         var incoming = Path()
         incoming.move(to: CGPoint(x: laneX(row.lane), y: 0))
         incoming.addLine(to: CGPoint(x: laneX(row.lane), y: centerY))
