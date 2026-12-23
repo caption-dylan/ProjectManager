@@ -261,28 +261,31 @@
           if project != nil && !tab.workspaceTabOrder.isEmpty {
             WorkspaceActionDivider()
           }
-          ScrollViewReader { reader in
-            ScrollView(.horizontal) {
-              HStack(spacing: 4) {
-                ForEach(tab.workspaceTabOrder, id: \.self) { id in
-                  workspaceChip(id).id(id)
+          if !tab.workspaceTabOrder.isEmpty {
+            ScrollViewReader { reader in
+              ScrollView(.horizontal) {
+                HStack(spacing: 4) {
+                  ForEach(tab.workspaceTabOrder, id: \.self) { id in
+                    workspaceChip(id).id(id)
+                  }
                 }
               }
-            }
-            .scrollIndicators(.hidden)
-            .task(id: selectedWorkspaceTabID) {
-              let id = selectedWorkspaceTabID
-              // Allow SwiftUI to insert the new chip before scrolling to it.
-              await Task.yield()
-              guard !Task.isCancelled, selectedWorkspaceTabID == id,
-                    tab.workspaceTabOrder.contains(id) else { return }
-              reader.scrollTo(id, anchor: id == tab.workspaceTabOrder.last ? .trailing : .center)
+              .scrollIndicators(.hidden)
+              .task(id: selectedWorkspaceTabID) {
+                let id = selectedWorkspaceTabID
+                // Allow SwiftUI to insert the new chip before scrolling to it.
+                await Task.yield()
+                guard !Task.isCancelled, selectedWorkspaceTabID == id,
+                      tab.workspaceTabOrder.contains(id) else { return }
+                reader.scrollTo(id, anchor: id == tab.workspaceTabOrder.last ? .trailing : .center)
+              }
             }
           }
         }
         .padding(3)
         .background(Color.primary.opacity(0.025), in: Capsule())
         .overlay { Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1) }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(WorkspaceDesign.compact)
         .background(.bar)
         if let failure { Text(failure).font(.callout).foregroundStyle(.orange) }
