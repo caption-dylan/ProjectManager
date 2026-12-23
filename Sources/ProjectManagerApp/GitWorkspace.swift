@@ -359,17 +359,21 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private var composerInput: some View {
-    TextField("Stash 备注（可选）", text: $browser.message).textFieldStyle(.roundedBorder)
+    TextField("Stash 备注（可选）", text: $browser.message)
+      .workspaceLogField()
       .frame(minWidth: 140)
   }
 
   private var composerActions: some View {
     HStack(spacing: 8) {
-      Toggle("包含未跟踪文件", isOn: $browser.includeUntracked).toggleStyle(.checkbox)
+      Toggle("包含未跟踪文件", isOn: $browser.includeUntracked)
+        .toggleStyle(.checkbox)
+        .frame(minHeight: WorkspaceDesign.logControlHeight)
       Spacer(minLength: 0)
       Button("取消") { browser.showComposer = false }
+        .workspaceSecondaryAction()
       Button("保存当前工作区") { onSave(browser.message, browser.includeUntracked) }
-        .buttonStyle(.borderedProminent).disabled(!canMutate)
+        .workspacePrimaryAction().disabled(!canMutate)
     }.fixedSize(horizontal: true, vertical: false)
   }
 
