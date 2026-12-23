@@ -7,6 +7,7 @@
 
   @MainActor final class ProjectTerminalSession: NSObject, ObservableObject, LocalProcessTerminalViewDelegate {
     let title: String
+    var workspaceTabID: String { "terminal:\(ObjectIdentifier(self))" }
     let view = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
     @Published private(set) var exited = false
 
@@ -118,6 +119,58 @@
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
   }
 
+  // Shared by the terminal plus menu and each repository's quick-access row.
+  enum ProjectWorkspaceShortcut: CaseIterable, Hashable {
+    case git, shell, testCodex, masterCodex
+
+    var title: String {
+      switch self {
+      case .git: return "Git 管理"
+      case .shell: return "打开 Shell"
+      case .testCodex: return "测试 · test → 拉取 → Codex"
+      case .masterCodex: return "生产 · master → 拉取 → Codex"
+      }
+    }
+
+    var symbol: String {
+      switch self {
+      case .git: return "point.3.connected.trianglepath.dotted"
+      case .shell: return "terminal"
+      case .testCodex: return "t.square.fill"
+      case .masterCodex: return "m.square.fill"
+      }
+    }
+
+    func isEnabled(repository: Repository, gitExecutable: String?) -> Bool {
+      self == .shell || (repository.status == "SUCCESS" && gitExecutable != nil)
+    }
+
+    @MainActor func open(project: Project, repository: Repository, session: ProjectDetailSession,
+                         gitTabs: inout [ProjectGitTab], gitExecutable: String?) throws -> String {
+      guard isEnabled(repository: repository, gitExecutable: gitExecutable) else {
+        throw PMError("需要有效的 Git 仓库及可用 Git")
+      }
+      if self == .git {
+        let directory = try CLILaunchPlan.directory(project: project, repository: repository)
+        let id = "git:\(repository.id)"
+        if let index = gitTabs.firstIndex(where: { $0.id == id }) {
+          if gitTabs[index].directoryPath != directory.path {
+            gitTabs[index].model.close()
+            gitTabs[index] = ProjectGitTab(repository: repository, directory: directory)
+          }
+        } else {
+          gitTabs.append(ProjectGitTab(repository: repository, directory: directory))
+        }
+        return id
+      }
+
+      let mode: CLILaunchMode = self == .testCodex ? .test : self == .masterCodex ? .master : .current
+      try session.openTerminal(project: project, repository: repository, mode: mode,
+        codex: self != .shell, gitExecutable: gitExecutable)
+      return session.activeTerminal?.workspaceTabID ?? "terminal-home"
+    }
+  }
+
   @MainActor struct TerminalPanel: View {
     @ObservedObject var tab: ProjectDetailSession
     let repositoryTools: RepositoryToolAvailability
@@ -196,15 +249,12 @@
               Button("项目目录") { open(project, nil) }
               ForEach(project.repositories) { repository in
                 Menu(repository.displayName) {
-                  Button("Git 管理", systemImage: "point.3.connected.trianglepath.dotted") {
-                    openGit(project, repository)
+                  ForEach(ProjectWorkspaceShortcut.allCases, id: \.self) { shortcut in
+                    Button(shortcut.title, systemImage: shortcut.symbol) {
+                      openShortcut(shortcut, project: project, repository: repository)
+                    }
+                    .disabled(!shortcut.isEnabled(repository: repository, gitExecutable: repositoryTools.gitExecutable))
                   }
-                  .disabled(repository.status != "SUCCESS" || repositoryTools.gitExecutable == nil)
-                  Button("打开 Shell") { open(project, repository) }
-                  Button("测试 · test → 拉取 → Codex") { open(project, repository, mode: .test, codex: true) }
-                    .disabled(repository.status != "SUCCESS")
-                  Button("生产 · master → 拉取 → Codex") { open(project, repository, mode: .master, codex: true) }
-                    .disabled(repository.status != "SUCCESS")
                 }
               }
             } label: { Image(systemName: "plus") }
@@ -292,7 +342,7 @@
     }
 
     private func terminalTabID(_ session: ProjectTerminalSession) -> String {
-      "terminal:\(ObjectIdentifier(session))"
+      session.workspaceTabID
     }
     private func show(_ session: ProjectTerminalSession?) {
       tab.activeTerminal = session
@@ -304,19 +354,10 @@
       if session === active { show(sessions.last) }
       else if selectedWorkspaceTabID == terminalTabID(session) { selectedWorkspaceTabID = active.map(terminalTabID) ?? "terminal-home" }
     }
-    private func openGit(_ project: Project, _ repository: Repository) {
+    private func openShortcut(_ shortcut: ProjectWorkspaceShortcut, project: Project, repository: Repository) {
       do {
-        let directory = try CLILaunchPlan.directory(project: project, repository: repository)
-        let newTab = ProjectGitTab(repository: repository, directory: directory)
-        if let index = gitTabs.firstIndex(where: { $0.id == newTab.id }) {
-          if gitTabs[index].directoryPath != newTab.directoryPath {
-            gitTabs[index].model.close()
-            gitTabs[index] = newTab
-          }
-        } else {
-          gitTabs.append(newTab)
-        }
-        selectedWorkspaceTabID = newTab.id
+        selectedWorkspaceTabID = try shortcut.open(project: project, repository: repository,
+          session: tab, gitTabs: &gitTabs, gitExecutable: repositoryTools.gitExecutable)
         failure = nil
       } catch {
         failure = error.localizedDescription

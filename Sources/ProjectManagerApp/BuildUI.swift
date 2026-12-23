@@ -381,11 +381,12 @@
     let projectID: Int64
     let onConfigure: () -> Void
     var onOpenInternationalization: ((DashboardBuildRow) -> Void)? = nil
+    var onOpenWorkspaceShortcut: ((DashboardBuildRow, ProjectWorkspaceShortcut) -> Void)? = nil
     var body: some View {
       BuildControlsContent(m: m, projectID: projectID, project: m.projectsByID[projectID],
         rows: m.dashboardRows(projectID: projectID), availability: m.directoryAvailability[projectID],
         tools: m.repositoryTools, inGrid: false, compactActions: false, onConfigure: onConfigure,
-        onOpenInternationalization: onOpenInternationalization)
+        onOpenInternationalization: onOpenInternationalization, onOpenWorkspaceShortcut: onOpenWorkspaceShortcut)
     }
   }
 
@@ -401,6 +402,7 @@
     let compactActions: Bool
     let onConfigure: () -> Void
     var onOpenInternationalization: ((DashboardBuildRow) -> Void)? = nil
+    var onOpenWorkspaceShortcut: ((DashboardBuildRow, ProjectWorkspaceShortcut) -> Void)? = nil
     var onOpenLog: ((BuildLogRoute) -> Void)? = nil
     @State private var branches: [RepoType: String] = [:]
     @State private var log: BuildLogRoute?
@@ -428,8 +430,15 @@
           WorkspaceEmptySection(title: "尚未配置构建", detail: "添加仓库或绑定 Jenkins Job", symbol: "hammer")
         } else {
           ForEach(rows) { row in
-            backendRow(row)
-              .frame(height: inGrid ? CGFloat(ProjectCardLayout.rowHeight) : nil)
+            if !inGrid, let repository = row.repository, let onOpenWorkspaceShortcut {
+              VStack(alignment: .leading, spacing: WorkspaceDesign.shortcutHitSpacing) {
+                backendRow(row)
+                workspaceShortcuts(row, repository: repository, action: onOpenWorkspaceShortcut)
+              }
+            } else {
+              backendRow(row)
+                .frame(height: inGrid ? CGFloat(ProjectCardLayout.rowHeight) : nil)
+            }
           }
         }
       }
@@ -532,6 +541,19 @@
           }
         }
       }
+    }
+    private func workspaceShortcuts(_ row: DashboardBuildRow, repository: Repository,
+                                    action: @escaping (DashboardBuildRow, ProjectWorkspaceShortcut) -> Void) -> some View {
+      let available = availability?.repositoryIDs.contains(repository.id) == true
+      return HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
+        ForEach(ProjectWorkspaceShortcut.allCases, id: \.self) { shortcut in
+          WorkspaceIconButton(symbol: shortcut.symbol, title: shortcut.title + " · " + repository.displayName + "（应用内）") {
+            action(row, shortcut)
+          }
+          .disabled(!available || !shortcut.isEnabled(repository: repository, gitExecutable: tools.gitExecutable))
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
     @ViewBuilder private func branchControl(_ t: RepoType, binding: JenkinsBinding) -> some View {
       if binding.branchEnabled {

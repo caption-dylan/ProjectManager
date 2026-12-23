@@ -1671,6 +1671,14 @@
             selectedWorkspaceTabID = tabID
             section = "TEST"
             showResources = workspaceSize.width >= 800
+          },
+          onOpenWorkspaceShortcut: { row, shortcut in
+            guard let project = p, let repository = row.repository else { return }
+            do {
+              selectedWorkspaceTabID = try shortcut.open(project: project, repository: repository,
+                session: session, gitTabs: &gitTabs, gitExecutable: m.repositoryTools.gitExecutable)
+              if workspaceSize.width < 800 { showResources = false }
+            } catch { m.error = error.localizedDescription }
           }
         ).workspaceContentSurface()
         if !m.buildNotice.isEmpty {
