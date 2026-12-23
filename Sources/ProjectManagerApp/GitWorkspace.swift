@@ -3,6 +3,13 @@ import AppKit
 import PMCore
 import SwiftUI
 
+private struct GitDiffCopyFrames: PreferenceKey {
+  static var defaultValue: [Int: CGRect] { [:] }
+  static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+    value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+  }
+}
+
 private struct GitReferenceTreeNode: Identifiable {
   let name: String
   let fullPath: String
@@ -606,6 +613,10 @@ private struct GitReferenceTreeNode: Identifiable {
   @FocusState private var historySearchFocused: Bool
   @Environment(\.colorSchemeContrast) private var inputContrast
   @State private var commitDetailHeight: CGFloat = 260
+  @State private var diffCopyFrames: [Int: CGRect] = [:]
+  @State private var diffCopyAnchor: Int?
+  @State private var diffCopyEnd: Int?
+  @State private var diffCopyDragging = false
   private var snapshot: GitRepositorySnapshot? {
     get { model.snapshot }
     set { model.snapshot = newValue }
@@ -2925,6 +2936,11 @@ private struct GitReferenceTreeNode: Identifiable {
         Text(model.selectedPath ?? "选择文件查看差异")
           .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
         Spacer()
+        if diffCopyAnchor != nil && diffCopyEnd != nil {
+          Button("复制", systemImage: "doc.on.doc") { copyDraggedDiffRows() }
+            .workspaceSecondaryAction()
+            .keyboardShortcut("c", modifiers: .command)
+        }
         if selectedChange != nil {
           Text(model.selectedDiffIsStaged ? "暂存区 Diff" : "工作区 Diff")
             .font(.caption).foregroundStyle(.secondary)
@@ -2946,9 +2962,23 @@ private struct GitReferenceTreeNode: Identifiable {
                 ForEach(diffRows.filter { !($0.kind == .header && !$0.leftText.hasPrefix("@@")) }) { row in
                   diffLine(row)
                     .background(model.selectedDiffRowIDs.contains(row.id) ? Color.accentColor.opacity(0.18) : .clear)
+                    .overlay {
+                      if isDiffCopySelected(row.id) {
+                        Rectangle().fill(Color.accentColor.opacity(0.23)).allowsHitTesting(false)
+                      }
+                    }
+                    .background {
+                      if row.kind != .header {
+                        GeometryReader { proxy in
+                          Color.clear.preference(key: GitDiffCopyFrames.self,
+                            value: [row.id: proxy.frame(in: .named("gitDiffCopy"))])
+                        }
+                      }
+                    }
                     .contentShape(Rectangle())
                     .highPriorityGesture(
                       TapGesture().onEnded {
+                        clearDiffCopySelection()
                         if row.kind == .addition || row.kind == .deletion || row.kind == .change {
                           selectDiffRow(row)
                         } else if row.kind != .header {
@@ -2959,6 +2989,11 @@ private struct GitReferenceTreeNode: Identifiable {
                     )
                     .contextMenu {
                       if row.kind != .header {
+                        Button("复制内容", systemImage: "doc.on.doc") {
+                          if isDiffCopySelected(row.id) { copyDraggedDiffRows() }
+                          else { copyToPasteboard(diffCopyText(row)) }
+                        }
+                        Divider()
                         Button(model.selectedDiffIsStaged ? "取消暂存此行" : "暂存此行",
                                systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
                           let rows = model.selectedDiffRowIDs.contains(row.id)
@@ -3000,7 +3035,18 @@ private struct GitReferenceTreeNode: Identifiable {
               .frame(minWidth: geometry.size.width,
                      minHeight: geometry.size.height,
                      alignment: .topLeading)
-              .background(Color.clear.contentShape(Rectangle()).onTapGesture { clearDiffRowSelection() })
+              .background(Color.clear.contentShape(Rectangle()).onTapGesture {
+                clearDiffRowSelection()
+                clearDiffCopySelection()
+              })
+              .coordinateSpace(name: "gitDiffCopy")
+              .onPreferenceChange(GitDiffCopyFrames.self) { diffCopyFrames = $0 }
+              .simultaneousGesture(DragGesture(minimumDistance: 5, coordinateSpace: .named("gitDiffCopy"))
+                .onChanged { value in updateDiffCopyDrag(start: value.startLocation, end: value.location) }
+                .onEnded { _ in diffCopyDragging = false })
+              .onChange(of: model.selectedPath) { _, _ in clearDiffCopySelection() }
+              .onChange(of: model.diff) { _, _ in clearDiffCopySelection() }
+              .onDisappear { clearDiffCopySelection(); diffCopyFrames = [:] }
             }
             .frame(width: geometry.size.width,
                    height: geometry.size.height,
@@ -3469,6 +3515,46 @@ private struct GitReferenceTreeNode: Identifiable {
     if !model.historicalSelectedRows.isEmpty || model.historicalAnchor != nil {
       clearHistoricalSelection()
     }
+  }
+
+  private func clearDiffCopySelection() {
+    diffCopyAnchor = nil
+    diffCopyEnd = nil
+    diffCopyDragging = false
+  }
+
+  private func updateDiffCopyDrag(start: CGPoint, end: CGPoint) {
+    if !diffCopyDragging {
+      guard let anchor = diffCopyFrames.first(where: { $0.value.contains(start) })?.key else { return }
+      diffCopyDragging = true
+      diffCopyAnchor = anchor
+      diffCopyEnd = anchor
+      clearDiffRowSelection()
+    }
+    guard let target = diffCopyFrames.min(by: {
+      abs($0.value.midY - end.y) < abs($1.value.midY - end.y)
+    })?.key else { return }
+    if diffCopyEnd != target { diffCopyEnd = target }
+  }
+
+  private func isDiffCopySelected(_ id: Int) -> Bool {
+    guard let anchor = diffCopyAnchor, let end = diffCopyEnd else { return false }
+    return (min(anchor, end)...max(anchor, end)).contains(id)
+  }
+
+  private func diffCopyText(_ row: GitDiffRow) -> String {
+    switch row.kind {
+    case .change: return row.leftText + "\n" + row.rightText
+    case .addition: return row.rightText
+    case .deletion, .context: return row.leftText
+    case .header: return ""
+    }
+  }
+
+  private func copyDraggedDiffRows() {
+    let rows = diffRows.filter { $0.kind != .header && isDiffCopySelected($0.id) }
+    guard !rows.isEmpty else { return }
+    copyToPasteboard(rows.map(diffCopyText).joined(separator: "\n"))
   }
 
   private func clearDiffRowSelection() {
