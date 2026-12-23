@@ -409,7 +409,7 @@ public enum GitManager {
         if includeRemoteBranches, ref.hasPrefix("refs/heads/") {
           let upstreamResult = try run(
             directory, executable,
-            ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "\(ref)@{upstream}"],
+            ["for-each-ref", "--format=%(upstream:short)", ref],
             allowFailure: true
           )
           let upstream = upstreamResult.output.trimmingCharacters(in: .whitespacesAndNewlines)
