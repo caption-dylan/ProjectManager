@@ -1851,26 +1851,44 @@ private struct GitReferenceTreeNode: Identifiable {
       do {
         let commits = try await GitManager.commitHistoryPage(
           directory: directory, executable: gitExecutable, ref: ref,
-          offset: 0, limit: 100, includeRemoteBranches: model.historyShowRemoteBranches
+          offset: 0, limit: 100,
+          includeRemoteBranches: model.historyShowRemoteBranches || model.pendingRemoteBranchNavigation != nil
         )
         guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
         model.historyCommits = commits
-        rebuildCommitGraphCache()
         model.historyHasLoaded = true
-        if let pendingBranch = model.pendingRemoteBranchNavigation {
-          model.pendingRemoteBranchNavigation = nil
-          model.loadingRemoteBranchNavigation = nil
-          let refName = "origin/\(pendingBranch.split(separator: "/", maxSplits: 1).dropFirst().joined(separator: "/"))"
-          if let row = model.filteredCommitGraphRows.first(where: { $0.commit.decorations.contains { $0 == pendingBranch || $0.contains(pendingBranch) } }) {
-            model.navigatedReference = "refs/remotes/\(pendingBranch)"
-            selectAndNavigateToCommit(row.commit.hash)
-          } else {
-            model.errorMessage = "已加载远端分支，但未找到对应提交：\(pendingBranch)"
-          }
-        }
         model.historyOffset = commits.count
         model.historyCanLoadMore = commits.count == 100
-        model.selectedCommitHash = commits.first?.hash
+
+        // A branch-navigation request must not be overwritten by the default
+        // first-row selection below. Match the exact remote ref decoration
+        // from the newly fetched commit objects, not the asynchronously built
+        // graph cache.
+        let pendingBranch = model.pendingRemoteBranchNavigation
+        let targetCommit = pendingBranch.flatMap { branch in
+          commits.first { commit in
+            commit.decorations.contains { decoration in
+              decoration == branch || decoration == "origin/\(branch)" ||
+              decoration.hasSuffix(", \(branch)") || decoration.hasSuffix(" \(branch)")
+            }
+          }
+        }
+        rebuildCommitGraphCache()
+        if let pendingBranch {
+          model.pendingRemoteBranchNavigation = nil
+          model.loadingRemoteBranchNavigation = nil
+          if let targetCommit {
+            model.navigatedReference = "refs/remotes/\(pendingBranch)"
+            model.selectedCommitHash = targetCommit.hash
+            model.selectedCommitHashes = [targetCommit.hash]
+            model.commitSelectionAnchorHash = targetCommit.hash
+            model.pendingHistoryScrollHash = targetCommit.hash
+          } else {
+            model.errorMessage = "远端分支引用已查询，但提交记录中没有对应标签：\(pendingBranch)。请先 Fetch 更新远端引用。"
+          }
+        } else {
+          model.selectedCommitHash = commits.first?.hash
+        }
         model.isLoadingCommitDiff = false
         loadSelectedCommitDiff()
       } catch {
