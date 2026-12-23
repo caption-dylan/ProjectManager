@@ -62,8 +62,10 @@ public struct GitCommitGraphRow: Identifiable, Hashable, Sendable {
   public let laneColor: Int
   public let lanesBefore: Int
   public let laneColorsBefore: [Int]
+  public let laneHashesBefore: [String]
   public let parentLanes: [Int]
   public let parentLaneColors: [Int]
+  public let laneHashesAfter: [String]
   public let laneCount: Int
   public var id: String { commit.hash }
 }
@@ -289,6 +291,7 @@ public enum GitManager {
       let laneColor = laneColors[lane]
       let lanesBefore = lanes.count
       let laneColorsBefore = laneColors
+      let laneHashesBefore = lanes
       lanes.remove(at: lane)
       laneColors.remove(at: lane)
 
@@ -315,8 +318,10 @@ public enum GitManager {
         laneColor: laneColor,
         lanesBefore: lanesBefore,
         laneColorsBefore: laneColorsBefore,
+        laneHashesBefore: laneHashesBefore,
         parentLanes: parentLanes,
         parentLaneColors: parentLaneColors,
+        laneHashesAfter: lanes,
         laneCount: max(lanesBefore, lanes.count)
       ))
     }
