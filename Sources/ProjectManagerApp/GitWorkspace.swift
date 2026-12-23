@@ -798,8 +798,23 @@ private struct GitReferenceTreeNode: Identifiable {
             .padding(.horizontal, 8)
               .onChange(of: model.pendingHistoryScrollHash) { _, hash in
                 guard let hash else { return }
-                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(hash, anchor: .center) }
-                model.pendingHistoryScrollHash = nil
+                // LazyVStack may not have laid out the destination row yet.
+                // Defer scrolling until the updated graph has completed a
+                // layout pass, then retry once to make navigation reliable.
+                Task { @MainActor in
+                  await Task.yield()
+                  guard model.selectedCommitHash == hash,
+                        model.filteredCommitGraphRows.contains(where: { $0.commit.hash == hash }) else { return }
+                  withAnimation(.easeInOut(duration: 0.25)) {
+                    proxy.scrollTo(hash, anchor: .center)
+                  }
+                  await Task.yield()
+                  guard model.selectedCommitHash == hash else { return }
+                  proxy.scrollTo(hash, anchor: .center)
+                  if model.pendingHistoryScrollHash == hash {
+                    model.pendingHistoryScrollHash = nil
+                  }
+                }
               }
           }
         }
