@@ -52,6 +52,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var pendingDiscardChange: GitChange?
   @Published var pendingDiscardChanges: [GitChange] = []
   @Published var selectedDiscardPaths: Set<String> = []
+  var discardSelectionAnchor: String?
   @Published var workingCopyListWidth: CGFloat = 345
   @Published var historyFileListWidth: CGFloat = 245
   @Published var pendingDropStashReference: String?
@@ -120,6 +121,7 @@ private struct GitReferenceTreeNode: Identifiable {
   let isActive: Bool
 
   @ObservedObject var model: GitWorkspaceModel
+  @FocusState private var unstagedListFocused: Bool
   @State private var commitDetailHeight: CGFloat = 260
   private var snapshot: GitRepositorySnapshot? {
     get { model.snapshot }
@@ -474,7 +476,7 @@ private struct GitReferenceTreeNode: Identifiable {
         model.pendingDeleteBranch = nil
       }
     } message: {
-      Text(model.pendingDiscardChange?.path ?? model.pendingDropStashReference ?? model.pendingDeleteBranch ?? "此操作无法撤销。")
+      Text(!model.pendingDiscardChanges.isEmpty ? "新增的未跟踪文件将被删除，其他选中文件的未暂存修改将被丢弃。此操作无法撤销。\n" + model.pendingDiscardChanges.prefix(10).map(\.path).joined(separator: "\n") : (model.pendingDiscardChange?.path ?? model.pendingDropStashReference ?? model.pendingDeleteBranch ?? "此操作无法撤销。"))
     }
     .sheet(isPresented: $model.showConflictResolver) {
       conflictResolverSheet
@@ -2223,7 +2225,7 @@ private struct GitReferenceTreeNode: Identifiable {
           .foregroundStyle(.secondary)
         if !staged && !model.selectedDiscardPaths.isEmpty {
           Button("丢弃所选 \(model.selectedDiscardPaths.count) 个") {
-            model.pendingDiscardChanges = changes.filter { model.selectedDiscardPaths.contains($0.path) }
+            model.pendingDiscardChanges = changes.filter { model.selectedDiscardPaths.contains($0.path) && !$0.isConflict }
           }
           .font(.caption2)
           .foregroundStyle(.red)
@@ -2291,6 +2293,29 @@ private struct GitReferenceTreeNode: Identifiable {
                 .buttonStyle(.plain)
                 .disabled(model.isBusy)
                 Button {
+                  if staged {
+                    model.selectedDiscardPaths.removeAll()
+                    model.discardSelectionAnchor = nil
+                    unstagedListFocused = false
+                  } else {
+                    unstagedListFocused = true
+                    let flags = NSEvent.modifierFlags
+                    let paths = changes.filter { !$0.isConflict }.map(\.path)
+                    if flags.contains(.shift), let anchor = model.discardSelectionAnchor,
+                       let first = paths.firstIndex(of: anchor), let last = paths.firstIndex(of: change.path) {
+                      let range = Set(paths[min(first, last)...max(first, last)])
+                      model.selectedDiscardPaths = flags.contains(.command) ? model.selectedDiscardPaths.union(range) : range
+                    } else if flags.contains(.command) {
+                      if !change.isConflict {
+                        if model.selectedDiscardPaths.contains(change.path) { model.selectedDiscardPaths.remove(change.path) }
+                        else { model.selectedDiscardPaths.insert(change.path) }
+                        model.discardSelectionAnchor = change.path
+                      }
+                    } else {
+                      model.selectedDiscardPaths = change.isConflict ? [] : [change.path]
+                      model.discardSelectionAnchor = change.path
+                    }
+                  }
                   select(change, staged: staged)
                 } label: {
                   HStack(spacing: 0) {
@@ -2342,7 +2367,13 @@ private struct GitReferenceTreeNode: Identifiable {
                       }
                     }
                     .disabled(model.isBusy || change.isConflict)
-                    Button("丢弃此文件…", systemImage: "trash", role: .destructive) {
+                    if model.selectedDiscardPaths.contains(change.path) && model.selectedDiscardPaths.count > 1 {
+                      Button("丢弃所选文件…", systemImage: "trash", role: .destructive) {
+                        model.pendingDiscardChanges = changes.filter { model.selectedDiscardPaths.contains($0.path) && !$0.isConflict }
+                      }
+                      .disabled(model.isBusy)
+                    }
+                    Button(change.isUntracked ? "移除此文件…" : "丢弃此文件…", systemImage: "trash", role: .destructive) {
                       model.pendingDiscardChange = change
                     }
                     .disabled(model.isBusy || change.isConflict)
@@ -2375,7 +2406,7 @@ private struct GitReferenceTreeNode: Identifiable {
                 }
                 .padding(.horizontal, 5)
                 .background(
-                  model.selectedPath == change.path && model.selectedDiffIsStaged == staged
+                  (staged ? (model.selectedPath == change.path && model.selectedDiffIsStaged) : model.selectedDiscardPaths.contains(change.path))
                     ? Color.accentColor.opacity(0.16) : Color.clear,
                   in: RoundedRectangle(cornerRadius: 5)
                 )
@@ -2383,6 +2414,11 @@ private struct GitReferenceTreeNode: Identifiable {
           }
           .padding(5)
         }
+        .modifier(UnstagedSelectionKeyboard(enabled: !staged, focused: $unstagedListFocused, selectAll: {
+          guard !model.isBusy else { return }
+          model.selectedDiscardPaths = Set(changes.filter { !$0.isConflict }.map(\.path))
+          model.discardSelectionAnchor = changes.first(where: { !$0.isConflict })?.path
+        }))
         .background(
           Color.clear
             .contentShape(Rectangle())
@@ -3063,6 +3099,9 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private func clearWorkingCopyFileSelection() {
+    model.selectedDiscardPaths.removeAll()
+    model.discardSelectionAnchor = nil
+    unstagedListFocused = false
     guard model.selectedPath != nil else { return }
     model.selectionRevision += 1
     model.selectedPath = nil
@@ -3264,6 +3303,23 @@ private struct GitReferenceTreeNode: Identifiable {
 /// Keeps high-frequency divider drag state out of GitWorkspace so resizing the
 /// working-copy file list does not invalidate the repository sidebar, header,
 /// commit bar, and other expensive workspace content on every mouse event.
+private struct UnstagedSelectionKeyboard: ViewModifier {
+  let enabled: Bool
+  let focused: FocusState<Bool>.Binding
+  let selectAll: () -> Void
+
+  @ViewBuilder func body(content: Content) -> some View {
+    if enabled {
+      content.focusable().focused(focused)
+        .onKeyPress("a") { press in
+          guard press.modifiers.contains(.command) else { return .ignored }
+          selectAll()
+          return .handled
+        }
+    } else { content }
+  }
+}
+
 private final class NativeWorkingCopyNSSplitView: NSSplitView {
   var onDividerDragEnded: (() -> Void)?
   var pendingInitialPosition: CGFloat?
