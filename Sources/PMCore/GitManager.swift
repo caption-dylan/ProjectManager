@@ -401,6 +401,22 @@ public enum GitManager {
                        "--pretty=format:%x1e%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D"]
       if let ref {
         arguments.append(ref)
+
+        // SourceTree's local-branch history includes commits reachable from
+        // both the local branch and its configured upstream. Without the
+        // upstream revision, commits that exist only on origin/<branch> are
+        // invisible when the user selects "Current branch (<branch>)".
+        if includeRemoteBranches, ref.hasPrefix("refs/heads/") {
+          let upstreamResult = try run(
+            directory, executable,
+            ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "\(ref)@{upstream}"],
+            allowFailure: true
+          )
+          let upstream = upstreamResult.output.trimmingCharacters(in: .whitespacesAndNewlines)
+          if upstreamResult.status == 0, !upstream.isEmpty, upstream != ref {
+            arguments.append(upstream)
+          }
+        }
       } else if includeRemoteBranches {
         arguments.insert("--all", at: 1)
       } else {
