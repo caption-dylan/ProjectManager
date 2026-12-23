@@ -1477,6 +1477,14 @@ private struct GitReferenceTreeNode: Identifiable {
               let previousRow else { return nil }
         let previousLines = previousRow.commit.graphLines
         guard let lastConnector = previousLines.dropFirst().last else {
+          // When Git emits no connector-only row, another lane can still pass
+          // through the previous commit row. A '|' at this column is the
+          // continuation that reaches the current node on the next row.
+          let previousPrefix = Array(previousLines.first ?? "")
+          if previousPrefix.indices.contains(currentColumn),
+             previousPrefix[currentColumn] == "|" {
+            return (currentColumn, "|")
+          }
           guard nodeColumn(previousRow.commit) == currentColumn else { return nil }
           return (currentColumn, "|")
         }
