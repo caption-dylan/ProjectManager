@@ -1470,18 +1470,25 @@
     }
 
     private var resourceContentRevision: String {
-      (splitSharedRevision + [
-        section, resourceWidth < 420 ? "resource-compact" : "resource-regular"
-      ]).joined(separator: "|")
+      var revision: [String] = splitSharedRevision
+      revision.append(section)
+      revision.append(resourceWidth < 420 ? "resource-compact" : "resource-regular")
+      return revision.joined(separator: "|")
     }
 
     private var workspaceContentRevision: String {
-      (splitSharedRevision + [
-        selectedWorkspaceTabID,
-        gitTabs.map { $0.id + ":" + $0.directoryPath }.joined(separator: ","),
-        internationalizationTabs.map { $0.id + ":" + $0.name + ":" + $0.rootPath }.joined(separator: ","),
-        m.repositoryTools.gitExecutable ?? ""
-      ]).joined(separator: "|")
+      let gitRevision: String = gitTabs.map { tab -> String in
+        [tab.id, tab.directoryPath].joined(separator: ":")
+      }.joined(separator: ",")
+      let internationalizationRevision: String = internationalizationTabs.map { tab -> String in
+        [tab.id, tab.name, tab.rootPath].joined(separator: ":")
+      }.joined(separator: ",")
+      var revision: [String] = splitSharedRevision
+      revision.append(selectedWorkspaceTabID)
+      revision.append(gitRevision)
+      revision.append(internationalizationRevision)
+      revision.append(m.repositoryTools.gitExecutable ?? "")
+      return revision.joined(separator: "|")
     }
 
     private var terminalPanel: some View {
