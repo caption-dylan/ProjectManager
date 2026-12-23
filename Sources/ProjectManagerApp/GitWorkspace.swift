@@ -2184,91 +2184,109 @@ private struct GitReferenceTreeNode: Identifiable {
       }
       .padding(WorkspaceDesign.row)
       Divider()
-      if model.isLoadingDiff {
-        ProgressView("正在读取文件差异…")
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else if !diffRows.isEmpty {
-        ScrollView([.vertical, .horizontal]) {
-          LazyVStack(alignment: .leading, spacing: 1) {
-            ForEach(diffRows) { row in
-              diffLine(row)
-                .background(model.selectedDiffRowIDs.contains(row.id) ? Color.accentColor.opacity(0.18) : .clear)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                  if model.selectedDiffRowIDs.contains(row.id) {
-                    model.selectedDiffRowIDs.remove(row.id)
-                  } else if row.kind != .header {
-                    model.selectedDiffRowIDs.insert(row.id)
-                  }
+
+      // Give the diff renderer the complete area below its fixed header.
+      // The scroll content is at least viewport-sized and explicitly anchored
+      // to the top, avoiding an intrinsic-height gap inside NSHostingView.
+      GeometryReader { geometry in
+        Group {
+          if model.isLoadingDiff {
+            ProgressView("正在读取文件差异…")
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+          } else if !diffRows.isEmpty {
+            ScrollView([.vertical, .horizontal]) {
+              LazyVStack(alignment: .leading, spacing: 1) {
+                ForEach(diffRows) { row in
+                  diffLine(row)
+                    .background(model.selectedDiffRowIDs.contains(row.id) ? Color.accentColor.opacity(0.18) : .clear)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                      if model.selectedDiffRowIDs.contains(row.id) {
+                        model.selectedDiffRowIDs.remove(row.id)
+                      } else if row.kind != .header {
+                        model.selectedDiffRowIDs.insert(row.id)
+                      }
+                    }
+                    .contextMenu {
+                      if row.kind == .header && row.leftText.hasPrefix("@@") {
+                        Button(model.selectedDiffIsStaged ? "取消暂存此代码块" : "暂存此代码块",
+                               systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
+                          stageDiffRows(rowsInHunk(startingAt: row.id))
+                        }
+                        .disabled(model.isBusy)
+                      } else if row.kind != .header {
+                        Button(model.selectedDiffIsStaged ? "取消暂存此行" : "暂存此行",
+                               systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
+                          let rows = model.selectedDiffRowIDs.contains(row.id)
+                            ? diffRows.filter { model.selectedDiffRowIDs.contains($0.id) }
+                            : [row]
+                          stageDiffRows(rows)
+                        }
+                        .disabled(model.isBusy)
+                      }
+                      if !model.selectedDiffRowIDs.isEmpty {
+                        Button(model.selectedDiffIsStaged ? "取消暂存所选行" : "暂存所选行",
+                               systemImage: "checkmark.circle") {
+                          stageDiffRows(diffRows.filter { model.selectedDiffRowIDs.contains($0.id) })
+                        }
+                        .disabled(model.isBusy)
+                      }
+                    }
                 }
-                .contextMenu {
-                  if row.kind == .header && row.leftText.hasPrefix("@@") {
-                    Button(model.selectedDiffIsStaged ? "取消暂存此代码块" : "暂存此代码块",
-                           systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
-                      stageDiffRows(rowsInHunk(startingAt: row.id))
-                    }
-                    .disabled(model.isBusy)
-                  } else if row.kind != .header {
-                    Button(model.selectedDiffIsStaged ? "取消暂存此行" : "暂存此行",
-                           systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
-                      let rows = model.selectedDiffRowIDs.contains(row.id)
-                        ? diffRows.filter { model.selectedDiffRowIDs.contains($0.id) }
-                        : [row]
-                      stageDiffRows(rows)
-                    }
-                    .disabled(model.isBusy)
-                  }
-                  if !model.selectedDiffRowIDs.isEmpty {
-                    Button(model.selectedDiffIsStaged ? "取消暂存所选行" : "暂存所选行",
-                           systemImage: "checkmark.circle") {
-                      stageDiffRows(diffRows.filter { model.selectedDiffRowIDs.contains($0.id) })
-                    }
-                    .disabled(model.isBusy)
-                  }
-                }
+              }
+              .textSelection(.enabled)
+              .padding(WorkspaceDesign.row)
+              .frame(minWidth: geometry.size.width,
+                     minHeight: geometry.size.height,
+                     alignment: .topLeading)
             }
+            .frame(width: geometry.size.width,
+                   height: geometry.size.height,
+                   alignment: .topLeading)
+          } else if !model.diff.isEmpty {
+            ScrollView([.vertical, .horizontal]) {
+              Text(model.diff)
+                .font(.system(.caption, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(WorkspaceDesign.row)
+                .frame(minWidth: geometry.size.width,
+                       minHeight: geometry.size.height,
+                       alignment: .topLeading)
+            }
+            .frame(width: geometry.size.width,
+                   height: geometry.size.height,
+                   alignment: .topLeading)
+          } else if let selectedChange {
+            ContentUnavailableView(
+              "Git 已报告文件变更，但补丁为空",
+              systemImage: "exclamationmark.triangle",
+              description: Text("文件：\(selectedChange.path)\n状态：\(selectedChange.statusLabel)\n视图：\(model.selectedDiffIsStaged ? "已暂存" : "未暂存")\n\n请刷新状态；如果仍出现此提示，请检查 Git 属性、文件模式或合并冲突。")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+          } else {
+            ContentUnavailableView(
+              model.selectedPath == nil ? "选择一个文件" : "文件状态已变化",
+              systemImage: "doc.text.magnifyingglass",
+              description: Text(model.selectedPath == nil
+                ? "从中间的已暂存文件或未暂存文件列表中选择文件。"
+                : "当前文件已不在所选状态列表中，请重新选择文件。")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
           }
-          .textSelection(.enabled)
-          .padding(WorkspaceDesign.row)
-          .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      } else if !model.diff.isEmpty {
-        ScrollView([.vertical, .horizontal]) {
-          Text(model.diff)
-            .font(.system(.caption, design: .monospaced))
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(WorkspaceDesign.row)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      } else if let selectedChange {
-        ContentUnavailableView(
-          "Git 已报告文件变更，但补丁为空",
-          systemImage: "exclamationmark.triangle",
-          description: Text("文件：\(selectedChange.path)\n状态：\(selectedChange.statusLabel)\n视图：\(model.selectedDiffIsStaged ? "已暂存" : "未暂存")\n\n请刷新状态；如果仍出现此提示，请检查 Git 属性、文件模式或合并冲突。")
-        )
-      } else {
-        ContentUnavailableView(
-          model.selectedPath == nil ? "选择一个文件" : "文件状态已变化",
-          systemImage: "doc.text.magnifyingglass",
-          description: Text(model.selectedPath == nil
-            ? "从中间的已暂存文件或未暂存文件列表中选择文件。"
-            : "当前文件已不在所选状态列表中，请重新选择文件。")
-        )
+        .frame(width: geometry.size.width,
+               height: geometry.size.height,
+               alignment: .topLeading)
       }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .clipped()
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .frame(minWidth: 0, maxWidth: .infinity,
+           minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
     .contextMenu {
       if let selectedPath = model.selectedPath {
         Button("复制文件路径", systemImage: "doc.on.doc") { copyToPasteboard(selectedPath) }
-        Button("在 Finder 中显示", systemImage: "folder") { revealInFinder(selectedPath) }
-          .disabled(!FileManager.default.fileExists(atPath: directory.appendingPathComponent(selectedPath).path))
-        Divider()
-      }
-      if !model.diff.isEmpty {
-        Button("复制 Diff 内容", systemImage: "doc.on.doc") { copyToPasteboard(model.diff) }
       }
     }
   }
