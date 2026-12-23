@@ -2336,7 +2336,7 @@ private struct GitReferenceTreeNode: Identifiable {
           } else if !diffRows.isEmpty {
             ScrollView([.vertical, .horizontal]) {
               LazyVStack(alignment: .leading, spacing: 1) {
-                ForEach(diffRows) { row in
+                ForEach(diffRows.filter { !($0.kind == .header && !$0.leftText.hasPrefix("@@")) }) { row in
                   diffLine(row)
                     .background(model.selectedDiffRowIDs.contains(row.id) ? Color.accentColor.opacity(0.18) : .clear)
                     .contentShape(Rectangle())
@@ -2348,28 +2348,40 @@ private struct GitReferenceTreeNode: Identifiable {
                       }
                     }
                     .contextMenu {
-                      if row.kind == .header && row.leftText.hasPrefix("@@") {
-                        Button(model.selectedDiffIsStaged ? "取消暂存此代码块" : "暂存此代码块",
-                               systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
-                          stageDiffRows(rowsInHunk(startingAt: row.id))
-                        }
-                        .disabled(model.isBusy)
-                      } else if row.kind != .header {
+                      if row.kind != .header {
                         Button(model.selectedDiffIsStaged ? "取消暂存此行" : "暂存此行",
                                systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
                           let rows = model.selectedDiffRowIDs.contains(row.id)
-                            ? diffRows.filter { model.selectedDiffRowIDs.contains($0.id) }
+                            ? diffRows.filter { model.selectedDiffRowIDs.contains($0.id) && $0.kind != .header }
                             : [row]
                           stageDiffRows(rows)
                         }
                         .disabled(model.isBusy)
+                        if !model.selectedDiffIsStaged {
+                          Button(model.selectedDiffRowIDs.contains(row.id) ? "放弃所选行" : "放弃此行",
+                                 systemImage: "trash") {
+                            let rows = model.selectedDiffRowIDs.contains(row.id)
+                              ? diffRows.filter { model.selectedDiffRowIDs.contains($0.id) && $0.kind != .header }
+                              : [row]
+                            discardDiffRows(rows)
+                          }
+                          .tint(.red)
+                          .disabled(model.isBusy)
+                        }
                       }
                       if !model.selectedDiffRowIDs.isEmpty {
                         Button(model.selectedDiffIsStaged ? "取消暂存所选行" : "暂存所选行",
                                systemImage: "checkmark.circle") {
-                          stageDiffRows(diffRows.filter { model.selectedDiffRowIDs.contains($0.id) })
+                          stageDiffRows(diffRows.filter { model.selectedDiffRowIDs.contains($0.id) && $0.kind != .header })
                         }
                         .disabled(model.isBusy)
+                        if !model.selectedDiffIsStaged {
+                          Button("放弃所选行", systemImage: "trash") {
+                            discardDiffRows(diffRows.filter { model.selectedDiffRowIDs.contains($0.id) && $0.kind != .header })
+                          }
+                          .tint(.red)
+                          .disabled(model.isBusy)
+                        }
                       }
                     }
                 }
@@ -2490,17 +2502,33 @@ private struct GitReferenceTreeNode: Identifiable {
     if row.kind == .header {
       return AnyView(
         HStack(spacing: 8) {
-          Image(systemName: row.leftText.hasPrefix("@@") ? "arrow.left.arrow.right" : "doc.text")
+          Image(systemName: "rectangle.3.group")
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(.secondary)
-          Text(row.leftText)
-            .font(.system(.caption2, design: .monospaced).weight(.semibold))
+          Text("代码块")
+            .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
+          Spacer()
+          if selectedChange != nil {
+            Button(model.selectedDiffIsStaged ? "取消暂存区块" : "暂存区块",
+                   systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle") {
+              stageDiffRows(rowsInHunk(startingAt: row.id))
+            }
+            .buttonStyle(.borderless)
+            .disabled(model.isBusy)
+            if !model.selectedDiffIsStaged {
+              Button("放弃区块", systemImage: "trash") {
+                discardDiffRows(rowsInHunk(startingAt: row.id))
+              }
+              .buttonStyle(.borderless)
+              .tint(.red)
+              .disabled(model.isBusy)
+            }
+          }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .background(Color.secondary.opacity(0.09))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.secondary.opacity(0.08))
       )
     }
 
@@ -2877,6 +2905,19 @@ private struct GitReferenceTreeNode: Identifiable {
       try await GitManager.stageDiffRows(
         directory: directory, executable: gitExecutable, path: path,
         rows: rows, reverse: staged
+      )
+    }
+  }
+
+  private func discardDiffRows(_ rows: [GitDiffRow]) {
+    guard let selectedPath = model.selectedPath, !rows.isEmpty, !model.isBusy,
+          !model.selectedDiffIsStaged else { return }
+    let path = selectedPath
+    model.selectedDiffRowIDs.removeAll()
+    run("放弃所选代码") {
+      try await GitManager.stageDiffRows(
+        directory: directory, executable: gitExecutable, path: path,
+        rows: rows, discard: true
       )
     }
   }
