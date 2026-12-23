@@ -1865,13 +1865,21 @@ private struct GitReferenceTreeNode: Identifiable {
         // from the newly fetched commit objects, not the asynchronously built
         // graph cache.
         let pendingBranch = model.pendingRemoteBranchNavigation
-        let targetCommit = pendingBranch.flatMap { branch in
-          commits.first { commit in
-            commit.decorations.contains { decoration in
-              decoration == branch || decoration == "origin/\(branch)" ||
-              decoration.hasSuffix(", \(branch)") || decoration.hasSuffix(" \(branch)")
-            }
+        var targetCommit: GitCommit?
+        if let pendingBranch {
+          let reference = "refs/remotes/\(pendingBranch)"
+          let targetHash = try await GitManager.resolveCommitHash(directory: directory, executable: gitExecutable, reference: reference)
+          while !commits.contains(where: { $0.hash == targetHash }), commits.count % 100 == 0, !commits.isEmpty {
+            let page = try await GitManager.commitHistoryPage(
+              directory: directory, executable: gitExecutable, ref: ref,
+              offset: commits.count, limit: 100, includeRemoteBranches: true
+            )
+            guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
+            if page.isEmpty { break }
+            commits.append(contentsOf: page)
+            if page.count < 100 { break }
           }
+          targetCommit = commits.first(where: { $0.hash == targetHash })
         }
         rebuildCommitGraphCache()
         if let pendingBranch {
@@ -1884,7 +1892,7 @@ private struct GitReferenceTreeNode: Identifiable {
             model.commitSelectionAnchorHash = targetCommit.hash
             model.pendingHistoryScrollHash = targetCommit.hash
           } else {
-            model.errorMessage = "远端分支引用已查询，但提交记录中没有对应标签：\(pendingBranch)。请先 Fetch 更新远端引用。"
+            model.errorMessage = "已解析远端分支，但其提交不在当前历史结果中：\(pendingBranch)。请刷新仓库状态后重试。"
           }
         } else {
           model.selectedCommitHash = commits.first?.hash
