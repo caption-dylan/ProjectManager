@@ -992,45 +992,26 @@
     @EnvironmentObject var m: AppModel
     @EnvironmentObject var history: BuildHistoryState
     @State private var selected: BuildRecord?
-    @State private var search = ""
-    @State private var filter = "全部"
 
     var body: some View {
       let records = history.records.filter { $0.projectID == projectID }
-      let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-      let visible = records.filter { r in
-        let matchesStatus = filter == "全部" || (filter == "进行中" && r.active)
-          || (filter == "成功" && r.status == "SUCCESS")
-          || (filter == "异常" && !r.active && ["FAILURE", "ERROR", "UNSTABLE", "UNKNOWN"].contains(r.status))
-        return matchesStatus && (query.isEmpty || [r.type.title, r.branch, r.jobName, r.number.map(String.init) ?? "", buildStatus(r.status), r.time].contains { $0.localizedCaseInsensitiveContains(query) })
-      }
-      VStack(alignment: .leading, spacing: 10) {
+      VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 8) {
-          Label("构建历史", systemImage: "clock.arrow.circlepath").font(.headline)
+          Label("构建历史", systemImage: "clock.arrow.circlepath").font(.callout.weight(.semibold)).lineLimit(1)
           Text("\(records.count) 条").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
           Spacer(minLength: 0)
           if records.contains(where: { $0.active }) {
-            Label("\(records.filter { $0.active }.count) 进行中", systemImage: "clock")
+            Text("\(records.filter { $0.active }.count) 进行中")
               .font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
           }
         }
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: 8) {
-            searchField
-            statusFilter
-          }
-          VStack(alignment: .leading, spacing: 8) {
-            searchField
-            statusFilter
-          }
-        }
-        if visible.isEmpty {
-          WorkspaceEmptySection(title: records.isEmpty ? "还没有构建记录" : "没有匹配的构建记录",
-            detail: records.isEmpty ? "发起测试环境构建后，日志和结果会显示在这里。" : "试试其他关键词或状态。",
+        if records.isEmpty {
+          WorkspaceEmptySection(title: "还没有构建记录",
+            detail: "发起测试环境构建后，日志和结果会显示在这里。",
             symbol: "clock.arrow.circlepath").workspaceContentSurface()
         } else {
           LazyVStack(alignment: .leading, spacing: 3) {
-            ForEach(visible) { r in
+            ForEach(records) { r in
               historyRow(r)
             }
           }
@@ -1041,47 +1022,36 @@
       }
     }
 
-    private var searchField: some View {
-      HStack(spacing: 6) {
-        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-        TextField("搜索构建、分支或编号", text: $search).textFieldStyle(.plain)
-        if !search.isEmpty {
-          Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-            .buttonStyle(.plain).accessibilityLabel("清除搜索")
-        }
-      }
-      .workspaceLogField()
-      .frame(minWidth: 120)
-    }
-
-    private var statusFilter: some View {
-      Picker("构建状态", selection: $filter) {
-        ForEach(["全部", "进行中", "成功", "异常"], id: \.self) { Text($0).tag($0) }
-      }
-      .pickerStyle(.segmented).labelsHidden().fixedSize(horizontal: true, vertical: false)
-    }
-
     private func historyRow(_ r: BuildRecord) -> some View {
       let status = r.status == "UNKNOWN" && !r.active ? "已解除本地锁定" : buildStatus(r.status)
       return Button { selected = r } label: {
-        HStack(spacing: 10) {
+        HStack(alignment: .top, spacing: 8) {
           BuildStatusGlyph(status: r.status, busy: r.active)
-            .frame(width: 30, height: 30)
-            .background(buildColor(r.status).opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+            .frame(width: 28, height: 28)
+            .background(buildColor(r.status).opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
           VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-              Text(r.type.title).font(.callout.weight(.medium))
+            HStack(spacing: 5) {
+              Text(r.type.title).font(.callout.weight(.medium)).lineLimit(1)
               Text("#" + (r.number.map(String.init) ?? "—")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            }.lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+              Spacer(minLength: 0)
+            }
             Text(r.branch.isEmpty ? "无分支参数" : r.branch)
               .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-            Text(r.time).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+            ViewThatFits(in: .horizontal) {
+              HStack(spacing: 6) {
+                Text(status).font(.caption.weight(.medium)).foregroundStyle(buildColor(r.status)).fixedSize()
+                Text(r.time).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+              }
+              VStack(alignment: .leading, spacing: 3) {
+                Text(status).font(.caption.weight(.medium)).foregroundStyle(buildColor(r.status))
+                Text(r.time).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+              }
+            }
           }
-          Spacer(minLength: 4)
-          Text(status).font(.caption.weight(.medium)).foregroundStyle(buildColor(r.status))
-            .lineLimit(1)
-          Image(systemName: "doc.text.magnifyingglass").font(.system(size: 13)).foregroundStyle(.secondary)
-            .frame(width: 26, height: 28)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          Image(systemName: "doc.text.magnifyingglass").font(.system(size: 12)).foregroundStyle(.secondary)
+            .frame(width: 20, height: 28)
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
