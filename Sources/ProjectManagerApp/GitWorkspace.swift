@@ -1225,7 +1225,7 @@ private struct GitReferenceTreeNode: Identifiable {
           }
       }
       .padding(.horizontal, 12)
-      .padding(.vertical, 10)
+      .padding(.vertical, 5)
       .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
       .overlay {
         RoundedRectangle(cornerRadius: 8)
