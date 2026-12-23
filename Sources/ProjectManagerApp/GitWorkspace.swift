@@ -2109,10 +2109,14 @@ private struct GitReferenceTreeNode: Identifiable {
     return "M"
   }
 
-  /// Status letters communicate the change type; keep their color neutral.
-  /// Selection remains indicated by the row background, not status-specific colors.
   private func changeStatusColor(_ change: GitChange) -> Color {
-    .secondary
+    if change.isConflict { return .orange }
+    switch changeStatusSymbol(change) {
+    case "A": return .green
+    case "D": return .red
+    case "R", "C": return .blue
+    default: return .orange
+    }
   }
 
   private func changeSection(_ title: String, changes: [GitChange], staged: Bool) -> some View {
@@ -2226,11 +2230,8 @@ private struct GitReferenceTreeNode: Identifiable {
                   }
                   .padding(.horizontal, 7)
                   .frame(maxWidth: .infinity, minHeight: 29, alignment: .leading)
-                  .background(
-                    model.selectedPath == change.path && model.selectedDiffIsStaged == staged
-                      ? Color.accentColor.opacity(0.18) : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 5)
-                  )
+                  // The whole file row owns the selection background.
+                  // Keep this inner button transparent to avoid split-color bands.
                   .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -2294,7 +2295,7 @@ private struct GitReferenceTreeNode: Identifiable {
                 .padding(.horizontal, 5)
                 .background(
                   model.selectedPath == change.path && model.selectedDiffIsStaged == staged
-                    ? Color.accentColor.opacity(0.12) : .clear,
+                    ? Color.accentColor.opacity(0.16) : Color.clear,
                   in: RoundedRectangle(cornerRadius: 5)
                 )
             }
