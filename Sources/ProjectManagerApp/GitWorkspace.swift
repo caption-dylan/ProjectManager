@@ -1642,7 +1642,9 @@ private struct GitReferenceTreeNode: Identifiable {
             .foregroundStyle(Color.accentColor)
             .fixedSize()
         } else if let detail {
-          Text(detail).font(.caption2).foregroundStyle(.tertiary)
+          Text(detail)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(selected ? selectedColor : Color.primary.opacity(0.85))
         }
       }
       .font(.system(.caption, weight: selected ? .semibold : .regular))
