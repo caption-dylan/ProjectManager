@@ -1225,8 +1225,8 @@ private struct GitReferenceTreeNode: Identifiable {
       .padding(.horizontal, 8)
       .padding(.vertical, 9)
 
-      HStack(spacing: 0) {
-        Text("图形").frame(width: 92, alignment: .leading)
+      HStack(spacing: 8) {
+        Text("图形").frame(width: commitGraphColumnWidth, alignment: .leading)
         Text("提交说明").frame(maxWidth: .infinity, alignment: .leading)
         Text("Commit").frame(width: 78, alignment: .leading)
         Text("作者").frame(width: 110, alignment: .leading)
@@ -1234,7 +1234,8 @@ private struct GitReferenceTreeNode: Identifiable {
       }
       .font(.caption2.weight(.semibold))
       .foregroundStyle(.secondary)
-      .padding(.horizontal, 12).padding(.vertical, 6)
+      .padding(.horizontal, 8)
+      .padding(.horizontal, 8).padding(.vertical, 6)
       Divider()
 
       NativeHistoryDetailSplit(
