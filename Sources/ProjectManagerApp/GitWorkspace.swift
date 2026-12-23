@@ -805,12 +805,11 @@ private struct GitReferenceTreeNode: Identifiable {
                   await Task.yield()
                   guard model.selectedCommitHash == hash,
                         model.filteredCommitGraphRows.contains(where: { $0.commit.hash == hash }) else { return }
-                  withAnimation(.easeInOut(duration: 0.25)) {
-                    proxy.scrollTo(hash, anchor: .center)
+                  // Match SourceTree: only reveal the target if it is
+                  // outside the viewport; do not force it to the center.
+                  withAnimation(.easeInOut(duration: 0.18)) {
+                    proxy.scrollTo(hash, anchor: nil)
                   }
-                  await Task.yield()
-                  guard model.selectedCommitHash == hash else { return }
-                  proxy.scrollTo(hash, anchor: .center)
                   if model.pendingHistoryScrollHash == hash {
                     model.pendingHistoryScrollHash = nil
                   }
@@ -1536,7 +1535,7 @@ private struct GitReferenceTreeNode: Identifiable {
     let isSelected = model.selectedCommitHash == row.commit.hash ||
       model.selectedCommitHashes.contains(row.commit.hash)
     return Canvas { context, size in
-      let laneSpacing: CGFloat = 16
+      let laneSpacing: CGFloat = 14
       let centerY = size.height / 2
       func laneX(_ lane: Int) -> CGFloat { 8 + CGFloat(lane) * laneSpacing }
 
@@ -1619,8 +1618,9 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private var commitGraphColumnWidth: CGFloat {
-    let laneCount = model.filteredCommitGraphRows.map(\.laneCount).max() ?? 5
-    return max(92, CGFloat(laneCount) * 16 + 16)
+    // Keep the graph gutter stable while older history pages are appended.
+    // This prevents the description column from shifting when laneCount grows.
+    144
   }
 
   private func branchGraphColor(_ branch: String) -> Color {
