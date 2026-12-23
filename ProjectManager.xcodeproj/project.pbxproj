@@ -37,7 +37,7 @@
   A00000000000000000000025 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = PM_APPICON_ASSETS_DIR; };
   A00000000000000000000026 = {isa = PBXBuildFile; fileRef = A00000000000000000000025; };
   A00000000000000000000020 = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); outputPaths = ("$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/JenkinsHelper"); name = "Bundle JenkinsHelper"; runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "/bin/bash \"$SRCROOT/scripts/bundle-helper.sh\""; };
-  A00000000000000000000027 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/migueldeicaza/SwiftTerm"; requirement = {kind = exactVersion; version = 1.21.0; }; };
+  A00000000000000000000027 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/migueldeicaza/SwiftTerm"; requirement = {kind = exactVersion; version = 1.99.6; }; };
   A00000000000000000000028 = {isa = XCSwiftPackageProductDependency; package = A00000000000000000000027; productName = SwiftTerm; };
   A00000000000000000000029 = {isa = PBXBuildFile; productRef = A00000000000000000000028; };
   A0000000000000000000002A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSessions.swift; sourceTree = "<group>"; };
