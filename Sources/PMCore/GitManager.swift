@@ -875,15 +875,19 @@ public enum GitManager {
     var deletions: [(Int, String)] = []
     var additions: [(Int, String)] = []
     func flushChanges() {
-      let count = max(deletions.count, additions.count)
-      guard count > 0 else { return }
-      for index in 0..<count {
-        let old = index < deletions.count ? deletions[index] : nil
-        let new = index < additions.count ? additions[index] : nil
+      guard !deletions.isEmpty || !additions.isEmpty else { return }
+      // Keep every changed source line independent. Pairing a deletion and an
+      // addition into one synthetic .change row makes a click select both.
+      for old in deletions {
         rows.append(GitDiffRow(
-          id: rows.count, oldLine: old?.0, newLine: new?.0,
-          leftText: old?.1 ?? "", rightText: new?.1 ?? "",
-          kind: old != nil && new != nil ? .change : (old != nil ? .deletion : .addition)
+          id: rows.count, oldLine: old.0, newLine: nil,
+          leftText: old.1, rightText: "", kind: .deletion
+        ))
+      }
+      for new in additions {
+        rows.append(GitDiffRow(
+          id: rows.count, oldLine: nil, newLine: new.0,
+          leftText: "", rightText: new.1, kind: .addition
         ))
       }
       deletions.removeAll(keepingCapacity: true)
