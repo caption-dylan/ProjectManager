@@ -427,6 +427,16 @@ public enum GitManager {
     }.value
   }
 
+  public static func resolveCommitHash(directory: URL, executable: String, reference: String) async throws -> String {
+    guard !reference.isEmpty, !reference.hasPrefix("-"),
+          !reference.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+      throw PMError("Git 引用无效")
+    }
+    return try await Task.detached(priority: .utility) {
+      let result = try run(directory, executable, ["rev-parse", "--verify", "--end-of-options", reference + "^{commit}"])
+      return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+    }.value
+  }
   public static func commitFiles(directory: URL, executable: String, commit: String) async throws -> [GitCommitFile] {
     try validateCommit(commit)
     return try await Task.detached(priority: .utility) {
