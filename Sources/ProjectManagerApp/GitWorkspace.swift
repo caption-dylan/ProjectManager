@@ -2338,7 +2338,11 @@ private struct GitReferenceTreeNode: Identifiable {
                     .background(model.selectedDiffRowIDs.contains(row.id) ? Color.accentColor.opacity(0.18) : .clear)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                      selectDiffRow(row)
+                      if row.kind == .addition || row.kind == .deletion || row.kind == .change {
+                        selectDiffRow(row)
+                      } else {
+                        clearDiffRowSelection()
+                      }
                     }
                     .contextMenu {
                       if row.kind != .header {
@@ -2379,12 +2383,16 @@ private struct GitReferenceTreeNode: Identifiable {
                     }
                 }
               }
-              .textSelection(.enabled)
               .padding(WorkspaceDesign.row)
               .frame(minWidth: geometry.size.width,
                      minHeight: geometry.size.height,
                      alignment: .topLeading)
             }
+            .background(
+              Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { clearDiffRowSelection() }
+            )
             .frame(width: geometry.size.width,
                    height: geometry.size.height,
                    alignment: .topLeading)
@@ -2877,6 +2885,12 @@ private struct GitReferenceTreeNode: Identifiable {
   private func saveStash() {
     model.showStashPanel = true
     loadStashes()
+  }
+
+  private func clearDiffRowSelection() {
+    guard !model.selectedDiffRowIDs.isEmpty || model.diffSelectionAnchorRowID != nil else { return }
+    model.selectedDiffRowIDs.removeAll()
+    model.diffSelectionAnchorRowID = nil
   }
 
   private func selectDiffRow(_ row: GitDiffRow) {
