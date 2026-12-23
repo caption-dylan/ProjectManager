@@ -434,7 +434,39 @@
         first: project == nil && id == tab.workspaceTabOrder.first,
         last: id == tab.workspaceTabOrder.last,
         viewportWidth: viewportWidth))
+      .contentShape(Rectangle())
+      .contextMenu {
+        Button("关闭") { close() }
+        Button("关闭其他") { closeWorkspaceTabs(keeping: id) }
+          .disabled(tab.workspaceTabOrder.count <= 1)
+        Button("关闭全部") { closeWorkspaceTabs(keeping: nil) }
+      }
       .workspaceTooltip(title)
+    }
+
+    private func closeWorkspaceTabs(keeping id: String?) {
+      let closing = tab.workspaceTabOrder.filter { $0 != id }
+      for target in closing {
+        if let session = sessions.first(where: { $0.workspaceTabID == target }) {
+          close(session)
+        } else if let gitTab = gitTabs.first(where: { $0.id == target }) {
+          gitTab.model.close()
+          gitTabs.removeAll { $0.id == target }
+          tab.removeWorkspaceTab(target)
+        } else {
+          internationalizationTabs.removeAll { $0.id == target }
+          tab.removeWorkspaceTab(target)
+        }
+      }
+      if let id {
+        if let session = sessions.first(where: { $0.workspaceTabID == id }) {
+          show(session)
+        } else {
+          selectedWorkspaceTabID = id
+        }
+      } else {
+        selectedWorkspaceTabID = "terminal-home"
+      }
     }
 
     private struct WorkspaceChipEdgeStyle: ViewModifier {
