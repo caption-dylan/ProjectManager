@@ -2109,14 +2109,10 @@ private struct GitReferenceTreeNode: Identifiable {
     return "M"
   }
 
+  /// Status letters communicate the change type; keep their color neutral.
+  /// Selection remains indicated by the row background, not status-specific colors.
   private func changeStatusColor(_ change: GitChange) -> Color {
-    if change.isConflict { return .orange }
-    switch changeStatusSymbol(change) {
-    case "A": return .green
-    case "D": return .red
-    case "R", "C": return .blue
-    default: return .orange
-    }
+    .secondary
   }
 
   private func changeSection(_ title: String, changes: [GitChange], staged: Bool) -> some View {
