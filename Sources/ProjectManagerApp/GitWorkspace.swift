@@ -1615,7 +1615,7 @@ private struct GitReferenceTreeNode: Identifiable {
         .background(.clear, in: RoundedRectangle(cornerRadius: 5))
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(GitReferenceHoverStyle(radius: 5))
       if !model.collapsedReferenceSections.contains(title) { content() }
     }
   }
@@ -1654,8 +1654,36 @@ private struct GitReferenceTreeNode: Identifiable {
                   in: RoundedRectangle(cornerRadius: 6))
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitReferenceHoverStyle(radius: 6))
     .onTapGesture(count: 2) { doubleClick?() }
+  }
+
+  private struct GitReferenceHoverStyle: ButtonStyle {
+    let radius: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+      HoverSurface(configuration: configuration, radius: radius)
+    }
+
+    private struct HoverSurface: View {
+      let configuration: ButtonStyle.Configuration
+      let radius: CGFloat
+      @Environment(\.isEnabled) private var enabled
+      @State private var hovered = false
+
+      var body: some View {
+        configuration.label
+          .overlay {
+            RoundedRectangle(cornerRadius: radius)
+              .fill(Color.primary.opacity(enabled ? (configuration.isPressed ? 0.10 : hovered ? 0.055 : 0) : 0))
+              .allowsHitTesting(false)
+          }
+          .onHover { inside in
+            if hovered != inside { hovered = inside }
+          }
+          .onDisappear { hovered = false }
+      }
+    }
   }
 
   private func commitGraphItem(
