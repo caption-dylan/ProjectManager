@@ -1055,7 +1055,8 @@ private struct GitReferenceTreeNode: Identifiable {
     Button(action: action) {
       gitToolbarLabel(title, symbol: symbol, loading: operation != nil && model.toolbarLoadingOperation == operation)
     }
-    .workspaceIconAction()
+    .buttonStyle(.plain)
+    .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 10))
     .disabled(disabled)
     .workspaceTooltip(help)
     .accessibilityLabel(help)
@@ -1099,7 +1100,9 @@ private struct GitReferenceTreeNode: Identifiable {
             run("终止 Rebase") { try await GitManager.rebaseAbort(directory: directory, executable: gitExecutable) }
           }
         } label: { gitToolbarLabel("变基", symbol: "exclamationmark.circle") }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(model.isBusy)
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 10))
+        .disabled(model.isBusy)
       }
       if model.cherryPickInProgress {
         Menu {
@@ -1110,11 +1113,14 @@ private struct GitReferenceTreeNode: Identifiable {
             run("终止 Cherry-pick") { try await GitManager.cherryPickAbort(directory: directory, executable: gitExecutable) }
           }
         } label: { gitToolbarLabel("遴选", symbol: "exclamationmark.circle") }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(model.isBusy)
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 10))
+        .disabled(model.isBusy)
       }
     }
     .padding(3)
     .background(Color.primary.opacity(0.025), in: Capsule())
+    .clipShape(Capsule())
     .overlay { Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1).allowsHitTesting(false) }
     .fixedSize(horizontal: true, vertical: false)
   }
