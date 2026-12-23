@@ -2287,6 +2287,12 @@ private struct GitReferenceTreeNode: Identifiable {
     .contextMenu {
       if let selectedPath = model.selectedPath {
         Button("复制文件路径", systemImage: "doc.on.doc") { copyToPasteboard(selectedPath) }
+        Button("在 Finder 中显示", systemImage: "folder") { revealInFinder(selectedPath) }
+          .disabled(!FileManager.default.fileExists(atPath: directory.appendingPathComponent(selectedPath).path))
+        Divider()
+      }
+      if !model.diff.isEmpty {
+        Button("复制 Diff 内容", systemImage: "doc.on.doc") { copyToPasteboard(model.diff) }
       }
     }
   }
