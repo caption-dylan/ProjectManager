@@ -91,6 +91,7 @@
         let session = ProjectTerminalSession(title: title, directory: directory, command: command)
         terminals.append(session)
         activeTerminal = session
+        recordWorkspaceTab(session.workspaceTabID)
     }
   }
 
@@ -161,6 +162,7 @@
         } else {
           gitTabs.append(ProjectGitTab(repository: repository, directory: directory))
         }
+        session.recordWorkspaceTab(id)
         return id
       }
 
@@ -187,63 +189,24 @@
     var body: some View {
       VStack(spacing: 0) {
         HStack {
-          ScrollView(.horizontal) {
-            HStack(spacing: 4) {
-              ForEach(sessions, id: \.self) { session in
-                TerminalChip(session: session, selected: selectedWorkspaceTabID == terminalTabID(session),
-                  select: { show(session) }, close: { close(session) })
-              }
-              ForEach(gitTabs) { gitTab in
-                HStack(spacing: 3) {
-                  Button {
-                    selectedWorkspaceTabID = gitTab.id
-                  } label: {
-                    Label("Git · \(gitTab.repositoryName)", systemImage: "point.3.connected.trianglepath.dotted")
-                      .lineLimit(1)
-                  }
-                  .buttonStyle(.plain)
-                  Button {
-                    gitTab.model.close()
-                    gitTabs.removeAll { $0.id == gitTab.id }
-                    if selectedWorkspaceTabID == gitTab.id {
-                      selectedWorkspaceTabID = active.map(terminalTabID) ?? "terminal-home"
-                    }
-                  } label: {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
-                  }
-                  .buttonStyle(.plain)
-                  .accessibilityLabel("关闭 \(gitTab.repositoryName) Git 标签")
+          ScrollViewReader { reader in
+            ScrollView(.horizontal) {
+              HStack(spacing: 4) {
+                ForEach(tab.workspaceTabOrder, id: \.self) { id in
+                  workspaceChip(id).id(id)
                 }
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(selectedWorkspaceTabID == gitTab.id ? Color.accentColor.opacity(0.18) : .clear,
-                            in: RoundedRectangle(cornerRadius: 6))
-              }
-              ForEach(internationalizationTabs) { i18nTab in
-                HStack(spacing: 3) {
-                  Button {
-                    selectedWorkspaceTabID = i18nTab.id
-                  } label: {
-                    Label(i18nTab.name, systemImage: "globe")
-                      .lineLimit(1)
-                  }
-                  .buttonStyle(.plain)
-                  Button {
-                    internationalizationTabs.removeAll { $0.id == i18nTab.id }
-                    if selectedWorkspaceTabID == i18nTab.id {
-                      selectedWorkspaceTabID = active.map(terminalTabID) ?? "terminal-home"
-                    }
-                  } label: {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
-                  }
-                  .buttonStyle(.plain)
-                  .accessibilityLabel("关闭 \(i18nTab.name) 国际化标签")
-                }
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(selectedWorkspaceTabID == i18nTab.id ? Color.accentColor.opacity(0.18) : .clear,
-                            in: RoundedRectangle(cornerRadius: 6))
               }
             }
-          }.scrollIndicators(.hidden)
+            .scrollIndicators(.hidden)
+            .task(id: selectedWorkspaceTabID) {
+              let id = selectedWorkspaceTabID
+              // Allow SwiftUI to insert the new chip before scrolling to it.
+              await Task.yield()
+              guard !Task.isCancelled, selectedWorkspaceTabID == id,
+                    tab.workspaceTabOrder.contains(id) else { return }
+              reader.scrollTo(id, anchor: id == tab.workspaceTabOrder.last ? .trailing : .center)
+            }
+          }
           if let project {
             Menu {
               Button("项目目录") { open(project, nil) }
@@ -341,6 +304,51 @@
       }
     }
 
+    @ViewBuilder private func workspaceChip(_ id: String) -> some View {
+      if let session = sessions.first(where: { $0.workspaceTabID == id }) {
+        TerminalChip(session: session, selected: selectedWorkspaceTabID == id,
+          select: { show(session) }, close: { close(session) })
+      } else if let gitTab = gitTabs.first(where: { $0.id == id }) {
+        workspaceChip(id: id, title: "Git · \(gitTab.repositoryName)",
+          symbol: "point.3.connected.trianglepath.dotted",
+          closeLabel: "关闭 \(gitTab.repositoryName) Git 标签") {
+          gitTab.model.close()
+          gitTabs.removeAll { $0.id == id }
+          tab.removeWorkspaceTab(id)
+          if selectedWorkspaceTabID == id {
+            selectedWorkspaceTabID = active.map(terminalTabID) ?? "terminal-home"
+          }
+        }
+      } else if let i18nTab = internationalizationTabs.first(where: { $0.id == id }) {
+        workspaceChip(id: id, title: i18nTab.name, symbol: "globe",
+          closeLabel: "关闭 \(i18nTab.name) 国际化标签") {
+          internationalizationTabs.removeAll { $0.id == id }
+          tab.removeWorkspaceTab(id)
+          if selectedWorkspaceTabID == id {
+            selectedWorkspaceTabID = active.map(terminalTabID) ?? "terminal-home"
+          }
+        }
+      }
+    }
+
+    private func workspaceChip(id: String, title: String, symbol: String,
+                               closeLabel: String, close: @escaping () -> Void) -> some View {
+      HStack(spacing: 3) {
+        Button { selectedWorkspaceTabID = id } label: {
+          Label(title, systemImage: symbol).lineLimit(1)
+        }
+        .buttonStyle(.plain)
+        Button(action: close) {
+          Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(closeLabel)
+      }
+      .padding(.horizontal, 8).padding(.vertical, 4)
+      .background(selectedWorkspaceTabID == id ? Color.accentColor.opacity(0.18) : .clear,
+                  in: RoundedRectangle(cornerRadius: 6))
+    }
+
     private func terminalTabID(_ session: ProjectTerminalSession) -> String {
       session.workspaceTabID
     }
@@ -349,10 +357,14 @@
       selectedWorkspaceTabID = session.map(terminalTabID) ?? "terminal-home"
     }
     private func close(_ session: ProjectTerminalSession) {
+      let id = terminalTabID(session)
       session.stop()
       tab.terminals.removeAll { $0 === session }
-      if session === active { show(sessions.last) }
-      else if selectedWorkspaceTabID == terminalTabID(session) { selectedWorkspaceTabID = active.map(terminalTabID) ?? "terminal-home" }
+      tab.removeWorkspaceTab(id)
+      if session === active { tab.activeTerminal = sessions.last }
+      if selectedWorkspaceTabID == id {
+        selectedWorkspaceTabID = active.map(terminalTabID) ?? "terminal-home"
+      }
     }
     private func openShortcut(_ shortcut: ProjectWorkspaceShortcut, project: Project, repository: Repository) {
       do {

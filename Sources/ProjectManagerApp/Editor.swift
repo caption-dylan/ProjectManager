@@ -1601,6 +1601,7 @@
       do {
         try session.openTerminal(project: project, repository: repository, mode: mode, codex: codex,
           gitExecutable: m.repositoryTools.gitExecutable)
+        if let active = session.activeTerminal { selectedWorkspaceTabID = active.workspaceTabID }
         if workspaceSize.width < 800 { showResources = false }
       } catch { m.error = error.localizedDescription }
     }
@@ -1697,6 +1698,7 @@
       } else {
         internationalizationTabs.append(newTab)
       }
+      session.recordWorkspaceTab(tabID)
       selectedWorkspaceTabID = tabID
       section = "TEST"
       showResources = workspaceSize.width >= 800

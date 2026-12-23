@@ -784,6 +784,19 @@
     let inspectorTests = ProjectInspectorDatabaseTests()
     @Published var terminals: [ProjectTerminalSession] = []
     @Published var activeTerminal: ProjectTerminalSession?
+    // Keep one chronological order across all workspace types, independent
+    // of the arrays retaining each terminal, Git model and i18n descriptor.
+    @Published private(set) var workspaceTabOrder: [String] = []
+
+    func recordWorkspaceTab(_ id: String) {
+      guard !workspaceTabOrder.contains(id) else { return }
+      workspaceTabOrder.append(id)
+    }
+
+    func removeWorkspaceTab(_ id: String) {
+      workspaceTabOrder.removeAll { $0 == id }
+    }
+
     init(_ project: Project) { projectID = project.id; title = project.name }
   }
 
