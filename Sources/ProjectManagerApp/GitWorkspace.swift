@@ -882,6 +882,7 @@ private struct GitReferenceTreeNode: Identifiable {
       ) {
         model.showingWorkingCopy = true
       }
+      .padding(.leading, 22)
     }
   }
 
@@ -1132,6 +1133,7 @@ private struct GitReferenceTreeNode: Identifiable {
         loadStashes()
         model.showStashPanel = true
       }
+      .padding(.leading, 22)
     }
   }
 
