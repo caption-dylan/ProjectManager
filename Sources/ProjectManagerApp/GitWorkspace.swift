@@ -2936,8 +2936,7 @@ private struct GitReferenceTreeNode: Identifiable {
         Text(model.selectedPath ?? "选择文件查看差异")
           .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
         Spacer()
-        Button("复制", systemImage: "doc.on.doc") { copyDraggedDiffRows() }
-          .workspaceSecondaryAction()
+        WorkspaceIconButton(symbol: "doc.on.doc", title: "复制所选内容") { copyDraggedDiffRows() }
           .keyboardShortcut("c", modifiers: .command)
           .disabled(diffCopyAnchor == nil || diffCopyEnd == nil)
         if selectedChange != nil {
