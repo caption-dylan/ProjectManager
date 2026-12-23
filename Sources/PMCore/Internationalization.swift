@@ -122,9 +122,9 @@ public enum I18nPrompt {
     let source = input as NSString
     let matches = regex.matches(in: input, range: NSRange(location: 0, length: source.length))
     if matches.isEmpty {
-      return input.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "、")
+      return input.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n")
     }
-    return matches.map { source.substring(with: $0.range(at: 1)) + "=" + source.substring(with: $0.range(at: 2)) }.joined(separator: "、")
+    return matches.map { source.substring(with: $0.range(at: 1)) + "=" + source.substring(with: $0.range(at: 2)) }.joined(separator: "\n")
   }
 
   public static func languageNames(files: [String], mapping: [String: [String]]) -> [String] {

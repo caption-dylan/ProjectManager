@@ -471,8 +471,8 @@ import PMCore
       guard !names.isEmpty else { throw PMError("当前项目没有匹配的语言资源文件，请检查国际化目录和语言映射。") }
       let formatted = I18nPrompt.formatContent(content)
       guard !formatted.isEmpty else { throw PMError("请输入待翻译内容。") }
-      let fallback = "将 “%s” 双引号中的内容按、号分割，并将=号右边的中文翻译为 %s 语言. 如果存在 {0}、{1} 这些占位符则保留. 只输出结果. 以JSON数组格式输出，示例：[{\"key\":\"EXAMPLE_ONE\",\"value\":{\"中文繁体\":\"测试1\",\"中文简体\":\"测试1\"}}]"
-      let template = promptTemplate.isEmpty ? fallback : promptTemplate
+      let fallback = "将 “%s” 双引号中的内容按换行符分割，每行一条，并将=号右边的中文翻译为 %s 语言. 如果存在 {0}、{1} 这些占位符则保留. 只输出结果. 以JSON数组格式输出，示例：[{\"key\":\"EXAMPLE_ONE\",\"value\":{\"中文繁体\":\"测试1\",\"中文简体\":\"测试1\"}}]"
+      let template = promptTemplate.isEmpty ? fallback : promptTemplate.replacingOccurrences(of: "按、号分割", with: "按换行符分割，每行一条")
       guard template.replacingOccurrences(of: "%@", with: "%s").components(separatedBy: "%s").count == 3 else { throw PMError("提示词模板需要两个 %s 占位符。") }
       prompt = I18nPrompt.render(template: template, content: formatted, languages: names)
     } catch { logs.append("生成提示词失败：" + error.localizedDescription) }

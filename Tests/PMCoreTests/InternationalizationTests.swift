@@ -53,8 +53,8 @@ final class InternationalizationTests: XCTestCase {
     XCTAssertThrowsError(try I18nProperties.assemble(base: "a=1\nb=2", translatedLines: "one"))
   }
   func testPromptUsesProjectLanguagesAndNormalizesEnums() {
-    XCTAssertEqual(I18nPrompt.formatContent(#"SIGN_ERROR(999, "签名错误"), OTHER(1, "参数{0}错误");"#), "SIGN_ERROR=签名错误、OTHER=参数{0}错误")
-    XCTAssertEqual(I18nPrompt.formatContent("A=你好\nB=再见"), "A=你好、B=再见")
+    XCTAssertEqual(I18nPrompt.formatContent(#"SIGN_ERROR(999, "签名错误"), OTHER(1, "参数{0}错误");"#), "SIGN_ERROR=签名错误\nOTHER=参数{0}错误")
+    XCTAssertEqual(I18nPrompt.formatContent("A=你好\nB=再见"), "A=你好\nB=再见")
     XCTAssertEqual(I18nPrompt.languageNames(files: ["message_es_ES.properties", "message_zh_CN.properties", "message.properties"], mapping: ["西班牙语": ["es-ES"], "中文简体": ["zh-CN"], "英语": ["en-US"]]), ["西班牙语", "中文简体"])
     XCTAssertEqual(I18nPrompt.render(template: "%s / %s", content: "A=%s", languages: ["英语"]), "A=%s / 英语")
   }
