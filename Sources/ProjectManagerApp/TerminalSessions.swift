@@ -14,11 +14,44 @@
     init(title: String, directory: URL, command: String? = nil) {
       self.title = title
       super.init()
+      configureTerminalAppearance()
       view.processDelegate = self
       let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
       let args = command.map { ["-l", "-c", $0 + "\nexec " + CLILaunchPlan.shellQuote(shell) + " -l"] } ?? ["-l"]
       view.startProcess(executable: shell, args: args, currentDirectory: directory.path)
       exited = !view.process.running
+    }
+
+    // Ghostty's built-in dark palette, applied once per session so that
+    // remounting a tab does not reset application-controlled terminal colors.
+    private func configureTerminalAppearance() {
+      func nativeColor(_ rgb: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255,
+                green: CGFloat((rgb >> 8) & 255) / 255,
+                blue: CGFloat(rgb & 255) / 255, alpha: 1)
+      }
+      let background = nativeColor(0x282C34)
+      let foreground = nativeColor(0xFFFFFF)
+      view.font = NSFont(name: "JetBrainsMono-Regular", size: 13)
+        ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+      view.nativeBackgroundColor = background
+      view.nativeForegroundColor = foreground
+      view.caretColor = foreground
+      view.caretTextColor = background
+      view.selectedTextBackgroundColor = foreground
+      view.selectedTextForegroundColor = background
+      view.scrollerStyle = .overlay
+      let palette: [UInt32] = [
+        0x1D1F21, 0xCC6666, 0xB5BD68, 0xF0C674,
+        0x81A2BE, 0xB294BB, 0x8ABEB7, 0xC5C8C6,
+        0x666666, 0xD54E53, 0xB9CA4A, 0xE7C547,
+        0x7AA6DA, 0xC397D8, 0x70C0B1, 0xEAEAEA
+      ]
+      view.installColors(palette.map { rgb in
+        SwiftTerm.Color(red8: UInt16((rgb >> 16) & 255),
+                        green8: UInt16((rgb >> 8) & 255),
+                        blue8: UInt16(rgb & 255))
+      })
     }
 
     func stop() {
