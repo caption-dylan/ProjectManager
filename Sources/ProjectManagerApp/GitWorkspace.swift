@@ -15,6 +15,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var selectedPath: String?
   @Published var selectedDiffIsStaged = false
   @Published var selectedDiffRowIDs: Set<Int> = []
+  @Published var diffSelectionAnchorRowID: Int?
   @Published var diff = ""
   @Published var diffRowsCache: [GitDiffRow] = []
   @Published var isLoadingDiff = false
@@ -1647,7 +1648,6 @@ private struct GitReferenceTreeNode: Identifiable {
             Text(selectedCommit?.message ?? "选择一条提交记录")
               .font(.callout.weight(.semibold))
               .lineLimit(1)
-              .textSelection(.enabled)
             if let commit = selectedCommit {
               Button {
                 copyWithFeedback(commit.message, key: "message")
@@ -2338,11 +2338,7 @@ private struct GitReferenceTreeNode: Identifiable {
                     .background(model.selectedDiffRowIDs.contains(row.id) ? Color.accentColor.opacity(0.18) : .clear)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                      if model.selectedDiffRowIDs.contains(row.id) {
-                        model.selectedDiffRowIDs.remove(row.id)
-                      } else if row.kind != .header {
-                        model.selectedDiffRowIDs.insert(row.id)
-                      }
+                      selectDiffRow(row)
                     }
                     .contextMenu {
                       if row.kind != .header {
@@ -2883,6 +2879,24 @@ private struct GitReferenceTreeNode: Identifiable {
     loadStashes()
   }
 
+  private func selectDiffRow(_ row: GitDiffRow) {
+    guard row.kind == .addition || row.kind == .deletion || row.kind == .change else { return }
+    let selectableRows = diffRows.filter {
+      $0.kind == .addition || $0.kind == .deletion || $0.kind == .change
+    }
+    let shiftPressed = NSEvent.modifierFlags.contains(.shift)
+    if shiftPressed, let anchorID = model.diffSelectionAnchorRowID,
+       let anchorIndex = selectableRows.firstIndex(where: { $0.id == anchorID }),
+       let targetIndex = selectableRows.firstIndex(where: { $0.id == row.id }) {
+      let lower = min(anchorIndex, targetIndex)
+      let upper = max(anchorIndex, targetIndex)
+      model.selectedDiffRowIDs = Set(selectableRows[lower...upper].map(\\.id))
+    } else {
+      model.selectedDiffRowIDs = [row.id]
+      model.diffSelectionAnchorRowID = row.id
+    }
+  }
+
   private func rowsInHunk(startingAt headerID: Int) -> [GitDiffRow] {
     guard let start = diffRows.firstIndex(where: { $0.id == headerID }) else { return [] }
     var result: [GitDiffRow] = []
@@ -2898,6 +2912,7 @@ private struct GitReferenceTreeNode: Identifiable {
     let path = selectedPath
     let staged = model.selectedDiffIsStaged
     model.selectedDiffRowIDs.removeAll()
+    model.diffSelectionAnchorRowID = nil
     run(staged ? "取消暂存所选代码" : "暂存所选代码") {
       try await GitManager.stageDiffRows(
         directory: directory, executable: gitExecutable, path: path,
@@ -2911,6 +2926,7 @@ private struct GitReferenceTreeNode: Identifiable {
           !model.selectedDiffIsStaged else { return }
     let path = selectedPath
     model.selectedDiffRowIDs.removeAll()
+    model.diffSelectionAnchorRowID = nil
     run("放弃所选代码") {
       try await GitManager.stageDiffRows(
         directory: directory, executable: gitExecutable, path: path,
@@ -2931,6 +2947,7 @@ private struct GitReferenceTreeNode: Identifiable {
       ? staged
       : existsInStaged
     model.selectedDiffRowIDs.removeAll()
+    model.diffSelectionAnchorRowID = nil
     loadDiff()
   }
 
