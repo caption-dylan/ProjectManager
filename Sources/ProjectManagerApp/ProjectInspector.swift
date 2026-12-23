@@ -273,7 +273,7 @@ private struct InspectorColumnHeading: View {
         Text("数据库管理").font(.subheadline.weight(.semibold))
         Spacer()
         if m.niceDBSyncBusy { ProgressView().controlSize(.mini) }
-        WorkspaceIconButton(symbol: "arrow.triangle.2.circlepath", title: "同步全部测试及生产数据库到 NiceDB") {
+        WorkspaceIconButton(symbol: "arrow.up.circle", title: "同步全部测试及生产数据库到 NiceDB") {
           m.syncNiceDB(draft: draft, environment: "ALL", onResult: onResult)
         }.disabled(m.niceDBSyncBusy)
         WorkspaceIconButton(symbol: "slider.horizontal.3", title: "配置数据库", action: onConfigure)
