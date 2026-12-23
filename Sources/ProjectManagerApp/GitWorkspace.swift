@@ -599,6 +599,9 @@ private struct GitReferenceTreeNode: Identifiable {
 
   @ObservedObject var model: GitWorkspaceModel
   @FocusState private var unstagedListFocused: Bool
+  @FocusState private var commitMessageFocused: Bool
+  @FocusState private var historySearchFocused: Bool
+  @Environment(\.colorSchemeContrast) private var inputContrast
   @State private var commitDetailHeight: CGFloat = 260
   private var snapshot: GitRepositorySnapshot? {
     get { model.snapshot }
@@ -1177,6 +1180,8 @@ private struct GitReferenceTreeNode: Identifiable {
           .foregroundStyle(.secondary)
         TextField("搜索提交说明、作者或 SHA", text: $model.historySearchText)
           .textFieldStyle(.plain)
+          .focusEffectDisabled()
+          .focused($historySearchFocused)
           .font(.body)
         if !model.historySearchText.isEmpty {
           Button { model.historySearchText = "" } label: {
@@ -1222,7 +1227,11 @@ private struct GitReferenceTreeNode: Identifiable {
       .padding(.horizontal, 12)
       .padding(.vertical, 10)
       .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
-      .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.35), lineWidth: 1))
+      .overlay {
+        RoundedRectangle(cornerRadius: 8)
+          .strokeBorder(historySearchFocused ? Color.accentColor : Color.primary.opacity(inputContrast == .increased ? 0.48 : 0.18), lineWidth: 1)
+          .allowsHitTesting(false).accessibilityHidden(true)
+      }
       .padding(.horizontal, WorkspaceDesign.page)
       .padding(.vertical, 9)
 
@@ -3049,8 +3058,18 @@ private struct GitReferenceTreeNode: Identifiable {
   private func commitBar(_ value: GitRepositorySnapshot) -> some View {
     VStack(spacing: 7) {
       TextField("输入 Commit Message…", text: $model.commitMessage, axis: .vertical)
-        .textFieldStyle(.roundedBorder)
+        .textFieldStyle(.plain)
+        .focusEffectDisabled()
+        .focused($commitMessageFocused)
         .lineLimit(2...2)
+        .padding(WorkspaceDesign.compact)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius))
+        .overlay {
+          RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius)
+            .strokeBorder(commitMessageFocused ? Color.accentColor : Color.primary.opacity(inputContrast == .increased ? 0.48 : 0.18), lineWidth: 1)
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
         .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress || value.staged.isEmpty)
       HStack(spacing: 8) {
         Button {
