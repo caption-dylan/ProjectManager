@@ -1007,10 +1007,11 @@ public enum GitManager {
     }.value
   }
 
-  public static func createBranch(directory: URL, executable: String, branch: String) async throws {
+  public static func createBranch(directory: URL, executable: String, branch: String, commit: String? = nil) async throws {
     try await Task.detached(priority: .userInitiated) {
       try validateBranch(branch, directory: directory, executable: executable)
-      _ = try run(directory, executable, ["switch", "-c", branch])
+      if let commit { try validateCommit(commit) }
+      _ = try run(directory, executable, ["switch", "-c", branch] + (commit.map { [$0] } ?? []))
     }.value
   }
 

@@ -26,6 +26,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var commitMessage: String = ""
   @Published var pushAfterCommit: Bool = true
   @Published var showCreateBranch: Bool = false
+  var createBranchCommit: String?
   @Published var newBranchName: String = ""
   @Published var selectedCommitHash: String?
   @Published var selectedCommitHashes: Set<String> = []
@@ -961,7 +962,7 @@ private struct GitReferenceTreeNode: Identifiable {
     .sheet(isPresented: $model.showCreateBranch) {
       VStack(alignment: .leading, spacing: 14) {
         Text("新建分支").font(.title3.weight(.semibold))
-        Text("将在当前 HEAD 创建新分支，并立即切换。")
+        Text("将在提交 \(model.createBranchCommit.map { String($0.prefix(8)) } ?? "HEAD") 创建新分支，并立即切换。")
           .font(.callout).foregroundStyle(.secondary)
         TextField("分支名称", text: $model.newBranchName)
           .textFieldStyle(.roundedBorder)
@@ -971,9 +972,10 @@ private struct GitReferenceTreeNode: Identifiable {
             .keyboardShortcut(.cancelAction)
           Button("创建并切换") {
             let name = model.newBranchName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let commit = model.createBranchCommit
             model.showCreateBranch = false
             run("创建分支") {
-              try await GitManager.createBranch(directory: directory, executable: gitExecutable, branch: name)
+              try await GitManager.createBranch(directory: directory, executable: gitExecutable, branch: name, commit: commit)
               model.newBranchName = ""
             }
           }
@@ -998,33 +1000,6 @@ private struct GitReferenceTreeNode: Identifiable {
         Text(directory.path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }
       Spacer()
-      if let snapshot = model.snapshot {
-        Menu {
-          ForEach(snapshot.branches, id: \.self) { branch in
-            Button {
-              run("切换分支") {
-                try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
-              }
-            } label: {
-              if branch == snapshot.branch {
-                Label(branch, systemImage: "checkmark")
-              } else {
-                Text(branch)
-              }
-            }
-            .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress || branch == snapshot.branch)
-          }
-          Divider()
-          Button("新建分支…", systemImage: "plus") { model.showCreateBranch = true }
-            .disabled(model.isBusy)
-        } label: {
-          Label(snapshot.branch, systemImage: "arrow.triangle.branch")
-            .font(.callout.weight(.medium))
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(Color.secondary.opacity(0.09), in: Capsule())
-        }
-        .disabled(model.isBusy)
-      }
       WorkspaceIconButton(symbol: "arrow.down.to.line", title: "Fetch 远程更新") {
         run("Fetch") { try await GitManager.fetch(directory: directory, executable: gitExecutable) }
       }
@@ -1786,6 +1761,12 @@ private struct GitReferenceTreeNode: Identifiable {
       }
       .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
       Divider()
+      Button("在此提交创建分支…", systemImage: "arrow.triangle.branch") {
+        model.createBranchCommit = commit.hash
+        model.newBranchName = ""
+        model.showCreateBranch = true
+      }
+      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
       Button("在此提交创建标签…", systemImage: "tag") {
         guard let name = promptForGitName(title: "创建标签", message: "输入标签名称") else { return }
         run("创建标签 \\(name)") {
