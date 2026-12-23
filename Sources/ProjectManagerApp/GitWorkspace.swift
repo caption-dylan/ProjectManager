@@ -2347,10 +2347,11 @@ private struct GitReferenceTreeNode: Identifiable {
                       TapGesture().onEnded {
                         if row.kind == .addition || row.kind == .deletion || row.kind == .change {
                           selectDiffRow(row)
-                        } else {
+                        } else if row.kind != .header {
                           clearDiffRowSelection()
                         }
-                      }
+                      },
+                      including: row.kind == .header ? .subviews : .all
                     )
                     .contextMenu {
                       if row.kind != .header {
@@ -2514,38 +2515,37 @@ private struct GitReferenceTreeNode: Identifiable {
             .foregroundStyle(.secondary)
           Spacer()
           if selectedChange != nil {
-            let hasLineSelection = !model.selectedDiffRowIDs.isEmpty
+            let selectedRows = diffRows.filter {
+              model.selectedDiffRowIDs.contains($0.id) &&
+              ($0.kind == .addition || $0.kind == .deletion || $0.kind == .change)
+            }
+            let hasLineSelection = !selectedRows.isEmpty
+            let actionRows = hasLineSelection ? selectedRows : rowsInHunk(startingAt: row.id)
             Button(
               hasLineSelection
                 ? (model.selectedDiffIsStaged ? "取消暂存所选行" : "暂存所选行")
                 : (model.selectedDiffIsStaged ? "取消暂存区块" : "暂存区块"),
               systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle"
             ) {
+              guard hasLineSelection == !model.selectedDiffRowIDs.isEmpty else { return }
               if hasLineSelection {
-                stageDiffRows(diffRows.filter {
-                  model.selectedDiffRowIDs.contains($0.id) &&
-                  ($0.kind == .addition || $0.kind == .deletion || $0.kind == .change)
-                })
-              } else {
-                stageDiffRows(rowsInHunk(startingAt: row.id))
+                guard Set(actionRows.map(\.id)) == model.selectedDiffRowIDs else { return }
               }
+              stageDiffRows(actionRows)
             }
             .buttonStyle(.borderless)
-            .disabled(model.isBusy)
+            .disabled(model.isBusy || model.isLoadingDiff || actionRows.isEmpty)
             if !model.selectedDiffIsStaged {
               Button(hasLineSelection ? "放弃所选行" : "放弃区块", systemImage: "trash") {
+                guard hasLineSelection == !model.selectedDiffRowIDs.isEmpty else { return }
                 if hasLineSelection {
-                  discardDiffRows(diffRows.filter {
-                    model.selectedDiffRowIDs.contains($0.id) &&
-                    ($0.kind == .addition || $0.kind == .deletion || $0.kind == .change)
-                  })
-                } else {
-                  discardDiffRows(rowsInHunk(startingAt: row.id))
+                  guard Set(actionRows.map(\.id)) == model.selectedDiffRowIDs else { return }
                 }
+                discardDiffRows(actionRows)
               }
               .buttonStyle(.borderless)
               .tint(.red)
-              .disabled(model.isBusy)
+              .disabled(model.isBusy || model.isLoadingDiff || actionRows.isEmpty)
             }
           }
         }
