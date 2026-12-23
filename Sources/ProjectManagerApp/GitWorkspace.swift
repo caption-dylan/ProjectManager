@@ -3046,27 +3046,39 @@ private struct NativeWorkingCopySplit<Leading: View, Trailing: View>: NSViewRepr
 private final class NativeHistoryDetailNSSplitView: NSSplitView {
   var onDividerDragEnded: (() -> Void)?
 
+  private func dividerCoordinate() -> CGFloat? {
+    guard arrangedSubviews.count >= 2 else { return nil }
+    let first = arrangedSubviews[0].frame
+    let second = arrangedSubviews[1].frame
+    if isVertical {
+      if first.maxX <= second.minX { return (first.maxX + second.minX) / 2 }
+      if second.maxX <= first.minX { return (second.maxX + first.minX) / 2 }
+    } else {
+      if first.maxY <= second.minY { return (first.maxY + second.minY) / 2 }
+      if second.maxY <= first.minY { return (second.maxY + first.minY) / 2 }
+    }
+    return nil
+  }
+
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
-    let dividerIndex = 0
-    let dividerFrame = dividerRect(at: dividerIndex)
-
-    // Only divider interactions may update the saved detail height. Clicks in
-    // either hosted pane must remain ordinary content clicks.
-    guard dividerFrame.insetBy(dx: -3, dy: -3).contains(point) else {
+    guard let initialPosition = dividerCoordinate() else {
       super.mouseDown(with: event)
       return
     }
-
-    // Prevent AppKit's divider double-click collapse behavior entirely.
+    let pointerCoordinate = isVertical ? point.x : point.y
+    let tolerance: CGFloat = max(5, dividerThickness / 2 + 3)
+    guard (pointerCoordinate - initialPosition <= tolerance) &&
+          (initialPosition - pointerCoordinate <= tolerance) else {
+      super.mouseDown(with: event)
+      return
+    }
+    // Do not allow AppKit to collapse the note/diff pane on divider double-click.
     guard event.clickCount == 1 else { return }
-
-    let initialPosition = isVertical ? dividerFrame.minX : dividerFrame.minY
     super.mouseDown(with: event)
-
-    let finalFrame = dividerRect(at: dividerIndex)
-    let finalPosition = isVertical ? finalFrame.minX : finalFrame.minY
-    if abs(finalPosition - initialPosition) > 0.5 {
+    guard let finalPosition = dividerCoordinate() else { return }
+    let movement: CGFloat = finalPosition - initialPosition
+    if movement > 0.5 || movement < -0.5 {
       onDividerDragEnded?()
     }
   }
