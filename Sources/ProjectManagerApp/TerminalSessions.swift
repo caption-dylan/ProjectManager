@@ -410,9 +410,7 @@
       .padding(.horizontal, 7)
       .frame(width: min(220, max(126, ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width) + 88)), height: 28)
       .background(selectedWorkspaceTabID == id ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
-                  in: UnevenRoundedRectangle(topLeadingRadius: 7, bottomLeadingRadius: 7,
-                    bottomTrailingRadius: id == tab.workspaceTabOrder.last ? 14 : 7,
-                    topTrailingRadius: id == tab.workspaceTabOrder.last ? 14 : 7))
+                  in: Capsule())
       .workspaceTooltip(title)
     }
 
