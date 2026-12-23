@@ -1849,7 +1849,7 @@ private struct GitReferenceTreeNode: Identifiable {
         PerformanceDiagnostics.shared.endSpan("Git History", id: signpostID)
       }
       do {
-        let commits = try await GitManager.commitHistoryPage(
+        var commits = try await GitManager.commitHistoryPage(
           directory: directory, executable: gitExecutable, ref: ref,
           offset: 0, limit: 100,
           includeRemoteBranches: model.historyShowRemoteBranches || model.pendingRemoteBranchNavigation != nil
