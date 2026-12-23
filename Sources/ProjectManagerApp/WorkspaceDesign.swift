@@ -658,4 +658,29 @@ struct WorkspaceMenuItem: Identifiable {
   }
 }
 
+/// Local, paint-only hover feedback for all three workspace tab bars.
+@MainActor private struct WorkspaceTabHover<Outline: Shape>: ViewModifier {
+  let outline: Outline
+  let selected: Bool
+  @State private var hovered = false
+  func body(content: Content) -> some View {
+    content
+      .overlay {
+        outline.fill(Color.primary.opacity(hovered ? (selected ? 0.045 : 0.075) : 0))
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
+      .workspacePointerHover { inside in
+        if hovered != inside { hovered = inside }
+      }
+      .onDisappear { hovered = false }
+  }
+}
+
+extension View {
+  @MainActor func workspaceTabHover<Outline: Shape>(selected: Bool, in outline: Outline) -> some View {
+    modifier(WorkspaceTabHover(outline: outline, selected: selected))
+  }
+}
+
 #endif

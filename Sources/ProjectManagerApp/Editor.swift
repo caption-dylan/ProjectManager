@@ -1625,6 +1625,7 @@
         .font(.callout.weight(selected ? .semibold : .regular))
         .padding(.horizontal, 10).frame(height: 28)
         .background(selected ? Color.accentColor.opacity(0.15) : Color.clear, in: shape)
+        .workspaceTabHover(selected: selected, in: shape)
         .contentShape(shape)
       }.buttonStyle(.plain).help(title).accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])

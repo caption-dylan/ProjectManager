@@ -409,7 +409,12 @@
 
     private func workspaceChip(id: String, title: String, symbol: String,
                                closeLabel: String, select: (() -> Void)? = nil, close: @escaping () -> Void) -> some View {
-      HStack(spacing: 3) {
+      let shape = UnevenRoundedRectangle(
+        topLeadingRadius: project == nil && id == tab.workspaceTabOrder.first ? 14 : 7,
+        bottomLeadingRadius: project == nil && id == tab.workspaceTabOrder.first ? 14 : 7,
+        bottomTrailingRadius: id == tab.workspaceTabOrder.last ? 14 : 7,
+        topTrailingRadius: id == tab.workspaceTabOrder.last ? 14 : 7)
+      return HStack(spacing: 3) {
         Button { if let select { select() } else { selectedWorkspaceTabID = id } } label: {
           Label(title, systemImage: symbol)
             .font(.callout.weight(selectedWorkspaceTabID == id ? .semibold : .regular))
@@ -427,11 +432,8 @@
       .padding(.horizontal, 7)
       .frame(width: min(220, max(126, ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width) + 88)), height: 28)
       .background(selectedWorkspaceTabID == id ? Color.accentColor.opacity(0.15) : Color.clear,
-                  in: UnevenRoundedRectangle(
-                    topLeadingRadius: project == nil && id == tab.workspaceTabOrder.first ? 14 : 7,
-                    bottomLeadingRadius: project == nil && id == tab.workspaceTabOrder.first ? 14 : 7,
-                    bottomTrailingRadius: id == tab.workspaceTabOrder.last ? 14 : 7,
-                    topTrailingRadius: id == tab.workspaceTabOrder.last ? 14 : 7))
+                  in: shape)
+      .workspaceTabHover(selected: selectedWorkspaceTabID == id, in: shape)
       .workspaceTooltip(title)
     }
 

@@ -939,6 +939,7 @@
                 .padding(.horizontal, 10).frame(width: homeWidth, height: 28)
                 .background(tabs.selectedID == nil ? Color.accentColor.opacity(0.15) : Color.clear,
                             in: tabShape(first: true, last: tabs.items.isEmpty))
+                .workspaceTabHover(selected: tabs.selectedID == nil, in: tabShape(first: true, last: tabs.items.isEmpty))
                 .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityAddTraits(tabs.selectedID == nil ? .isSelected : [])
               .contextMenu {
@@ -975,6 +976,7 @@
                     .padding(.horizontal, 7).frame(width: tabWidth(tab), height: 28)
                       .background(tabs.selectedID == tab.projectID ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
                                   in: tabShape(last: tab.id == tabs.items.last?.id))
+                      .workspaceTabHover(selected: tabs.selectedID == tab.projectID, in: tabShape(last: tab.id == tabs.items.last?.id))
                       .workspaceTooltip(tab.title).id(tab.projectID)
                   }
                 }
