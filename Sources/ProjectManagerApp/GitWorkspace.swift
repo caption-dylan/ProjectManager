@@ -1232,7 +1232,7 @@ private struct GitReferenceTreeNode: Identifiable {
           .strokeBorder(historySearchFocused ? Color.accentColor : Color.primary.opacity(inputContrast == .increased ? 0.48 : 0.18), lineWidth: 1)
           .allowsHitTesting(false).accessibilityHidden(true)
       }
-      .padding(.horizontal, WorkspaceDesign.page)
+      .padding(.horizontal, 8)
       .padding(.vertical, 9)
 
       HStack(spacing: 0) {
