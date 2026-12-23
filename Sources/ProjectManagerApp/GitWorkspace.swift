@@ -1667,13 +1667,19 @@ private struct GitReferenceTreeNode: Identifiable {
     Button(action: action) {
       HStack(spacing: 7) {
         if isLoading {
-          ProgressView().controlSize(.small).frame(width: 15, height: 15)
+          ProgressView().controlSize(.regular).tint(Color.accentColor)
+            .frame(width: 20, height: 20)
+            .accessibilityLabel("正在加载")
         } else {
-          Image(systemName: symbol).frame(width: 15)
+          Image(systemName: symbol).frame(width: 20, height: 20)
         }
         Text(title).lineLimit(1).truncationMode(.middle)
         Spacer(minLength: 2)
-        if let detail {
+        if isLoading {
+          Text("加载中…").font(.caption2.weight(.semibold))
+            .foregroundStyle(Color.accentColor)
+            .fixedSize()
+        } else if let detail {
           Text(detail).font(.caption2).foregroundStyle(.tertiary)
         }
       }
@@ -1682,7 +1688,7 @@ private struct GitReferenceTreeNode: Identifiable {
       .padding(.vertical, 6)
       .foregroundStyle(selected ? selectedColor : Color.primary)
       .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-      .background(selected ? selectedColor.opacity(0.14) : .clear,
+       .background(isLoading ? Color.accentColor.opacity(0.12) : (selected ? selectedColor.opacity(0.14) : .clear),
                   in: RoundedRectangle(cornerRadius: 6))
       .contentShape(Rectangle())
     }
