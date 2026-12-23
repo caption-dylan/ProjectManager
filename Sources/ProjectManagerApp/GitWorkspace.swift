@@ -20,6 +20,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var isLoadingDiff = false
   @Published var isBusy = false
   @Published var busyTitle = ""
+  @Published var toolbarLoadingOperation: String?
   @Published var errorMessage: String?
   @Published var commitMessage: String = ""
   @Published var pushAfterCommit: Bool = true
@@ -535,15 +536,38 @@ private struct GitReferenceTreeNode: Identifiable {
         run("Fetch") { try await GitManager.fetch(directory: directory, executable: gitExecutable) }
       }
       .disabled(model.isBusy)
+      .opacity(model.toolbarLoadingOperation == "Fetch" ? 0 : 1)
+      .overlay {
+        if model.toolbarLoadingOperation == "Fetch" {
+          ProgressView().controlSize(.small)
+            .frame(width: 28, height: 28)
+            .accessibilityLabel("正在 Fetch")
+        }
+      }
       WorkspaceIconButton(symbol: "arrow.down.circle", title: "Pull 拉取更新") {
         run("Pull") { try await GitManager.pull(directory: directory, executable: gitExecutable) }
       }
       .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
+      .opacity(model.toolbarLoadingOperation == "Pull" ? 0 : 1)
+      .overlay {
+        if model.toolbarLoadingOperation == "Pull" {
+          ProgressView().controlSize(.small)
+            .frame(width: 28, height: 28)
+            .accessibilityLabel("正在 Pull")
+        }
+      }
       WorkspaceIconButton(symbol: "arrow.up.to.line", title: "Push 推送提交") {
         run("Push") { try await GitManager.push(directory: directory, executable: gitExecutable) }
       }
       .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-      if model.isBusy { ProgressView().controlSize(.small) }
+      .opacity(model.toolbarLoadingOperation == "Push" ? 0 : 1)
+      .overlay {
+        if model.toolbarLoadingOperation == "Push" {
+          ProgressView().controlSize(.small)
+            .frame(width: 28, height: 28)
+            .accessibilityLabel("正在 Push")
+        }
+      }
       WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新 Git 状态") { refresh(forceFull: true) }
         .disabled(model.isBusy)
       Menu {
@@ -2795,6 +2819,7 @@ private struct GitReferenceTreeNode: Identifiable {
         if !model.showingWorkingCopy { loadHistory(ref: model.historySelectedRef) }
         model.isBusy = false
         model.busyTitle = ""
+        model.toolbarLoadingOperation = nil
 
         // A refresh may update repository data, but it must never replace a newer
         // user selection made while the background Git commands were running.
@@ -2821,6 +2846,7 @@ private struct GitReferenceTreeNode: Identifiable {
         guard !model.isClosed, model.refreshRequestID == requestID else { return }
         model.isBusy = false
         model.busyTitle = ""
+        model.toolbarLoadingOperation = nil
         model.errorMessage = error.localizedDescription
       }
     }
@@ -2835,6 +2861,8 @@ private struct GitReferenceTreeNode: Identifiable {
     ].contains { title.localizedCaseInsensitiveContains($0) }
     model.isBusy = true
     model.busyTitle = title
+    let toolbarOperation = ["Fetch", "Pull", "Push"].contains(title) ? title : nil
+    model.toolbarLoadingOperation = toolbarOperation
     Task {
       do {
         try await action()
@@ -2842,12 +2870,16 @@ private struct GitReferenceTreeNode: Identifiable {
         model.busyTitle = ""
         if invalidatesMetadata { model.invalidateMetadata() }
         refresh(forceFull: invalidatesMetadata)
+        if toolbarOperation == nil {
+          model.toolbarLoadingOperation = nil
+        }
       } catch {
         model.isBusy = false
         model.busyTitle = ""
         model.errorMessage = error.localizedDescription
         if invalidatesMetadata { model.invalidateMetadata() }
         refresh(forceFull: invalidatesMetadata)
+        model.toolbarLoadingOperation = nil
       }
     }
   }
