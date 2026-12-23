@@ -40,6 +40,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var historySelectedRef: String?
   @Published var historyShowsAllBranches: Bool = true
   @Published var historyScopeInitialized: Bool = false
+  @Published var pendingHistoryScrollHash: String?
   @Published var showingWorkingCopy: Bool = true
   @Published var collapsedReferenceSections: Set<String> = ["远程分支"]
   @Published var expandedReferenceFolders: Set<String> = []
@@ -760,8 +761,9 @@ private struct GitReferenceTreeNode: Identifiable {
       NativeHistoryDetailSplit(
         detailHeight: commitDetailHeight,
         onResize: { commitDetailHeight = $0 },
-        top: ScrollView {
-          LazyVStack(spacing: 0) {
+        top: ScrollViewReader { proxy in
+          ScrollView {
+            LazyVStack(spacing: 0) {
             ForEach(Array(model.filteredCommitGraphRows.enumerated()), id: \.element.commit.hash) { index, row in
               commitGraphItem(
                 row,
@@ -769,6 +771,7 @@ private struct GitReferenceTreeNode: Identifiable {
                 isFirstRow: index == 0,
                 isLastRow: index == model.filteredCommitGraphRows.count - 1 && !model.historyCanLoadMore
               )
+                .id(row.commit.hash)
                 .onAppear {
                   guard model.historySearchText.isEmpty,
                         index >= max(0, model.filteredCommitGraphRows.count - 25) else { return }
@@ -789,7 +792,13 @@ private struct GitReferenceTreeNode: Identifiable {
                 .frame(maxWidth: .infinity).padding(10)
             }
           }
-          .padding(.horizontal, 8)
+            .padding(.horizontal, 8)
+              .onChange(of: model.pendingHistoryScrollHash) { _, hash in
+                guard let hash else { return }
+                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(hash, anchor: .center) }
+                model.pendingHistoryScrollHash = nil
+              }
+          }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity),
         bottom: Group {
@@ -967,10 +976,19 @@ private struct GitReferenceTreeNode: Identifiable {
       selected: model.historySelectedRef == "refs/heads/\(branch)" || (model.historySelectedRef == nil && branch == value.branch),
       selectedColor: branch == value.branch ? branchGraphColor(branch) : .accentColor,
       action: {
-        // A single click in the local-branch sidebar must not change the
-        // history scope. The scope menu is the only place that switches
-        // between "All branches" and a specific branch history.
+        // Navigate to this branch's tip without changing the history scope.
         model.showingWorkingCopy = false
+        if let row = model.filteredCommitGraphRows.first(where: { row in
+          row.commit.decorations.contains { $0 == branch || $0 == "HEAD -> \(branch)" }
+        }) {
+          model.selectedCommitHash = row.commit.hash
+          model.selectedCommitHashes = [row.commit.hash]
+          model.commitSelectionAnchorHash = row.commit.hash
+          model.pendingHistoryScrollHash = row.commit.hash
+          loadSelectedCommitDiff()
+        } else if !model.historyShowsAllBranches {
+          loadHistory(ref: "refs/heads/\(branch)")
+        }
       },
       doubleClick: {
         run("切换分支 \(branch)") {
