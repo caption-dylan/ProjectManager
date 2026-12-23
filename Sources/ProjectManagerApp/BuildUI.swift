@@ -992,26 +992,105 @@
     @EnvironmentObject var m: AppModel
     @EnvironmentObject var history: BuildHistoryState
     @State private var selected: BuildRecord?
+    @State private var search = ""
+    @State private var filter = "全部"
+
     var body: some View {
-      LazyVStack(alignment: .leading, spacing: 8) {
-        let records = history.records.filter { $0.projectID == projectID }
-        if records.isEmpty { WorkspaceEmptySection(title: "还没有构建记录", detail: "从项目首页或测试环境发起第一次构建，日志和结果会显示在这里。", symbol: "clock.arrow.circlepath").workspaceContentSurface() }
-        ForEach(records) { r in
-          AdaptiveStack {
-            VStack(alignment: .leading) {
-              Text("\(r.type.title)  #\(r.number.map(String.init) ?? "—") · \(r.branch.isEmpty ? "无分支参数" : r.branch)").font(
-                .callout.weight(.medium))
-              Text(r.time).font(.caption).foregroundStyle(.secondary)
-            }
-            WideSpacer()
-            HStack {
-              Text(r.status == "UNKNOWN" && !r.active ? "已解除本地锁定" : buildStatus(r.status)).foregroundStyle(buildColor(r.status))
-              Button("日志") { selected = r }.workspaceSecondaryAction()
+      let records = history.records.filter { $0.projectID == projectID }
+      let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+      let visible = records.filter { r in
+        let matchesStatus = filter == "全部" || (filter == "进行中" && r.active)
+          || (filter == "成功" && r.status == "SUCCESS")
+          || (filter == "异常" && !r.active && ["FAILURE", "ERROR", "UNSTABLE", "UNKNOWN"].contains(r.status))
+        return matchesStatus && (query.isEmpty || [r.type.title, r.branch, r.jobName, r.number.map(String.init) ?? "", buildStatus(r.status), r.time].contains { $0.localizedCaseInsensitiveContains(query) })
+      }
+      VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 8) {
+          Label("构建历史", systemImage: "clock.arrow.circlepath").font(.headline)
+          Text("\(records.count) 条").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          Spacer(minLength: 0)
+          if records.contains(where: { $0.active }) {
+            Label("\(records.filter { $0.active }.count) 进行中", systemImage: "clock")
+              .font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+          }
+        }
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 8) {
+            searchField
+            statusFilter
+          }
+          VStack(alignment: .leading, spacing: 8) {
+            searchField
+            statusFilter
+          }
+        }
+        if visible.isEmpty {
+          WorkspaceEmptySection(title: records.isEmpty ? "还没有构建记录" : "没有匹配的构建记录",
+            detail: records.isEmpty ? "发起测试环境构建后，日志和结果会显示在这里。" : "试试其他关键词或状态。",
+            symbol: "clock.arrow.circlepath").workspaceContentSurface()
+        } else {
+          LazyVStack(alignment: .leading, spacing: 3) {
+            ForEach(visible) { r in
+              historyRow(r)
             }
           }
-          Divider()
         }
-      }.sheet(item: $selected) { r in WorkspaceSheet(width: 920, height: 640) { BuildLogView(recordID: r.id).environmentObject(m) } }
+      }
+      .sheet(item: $selected) { r in
+        WorkspaceSheet(width: 920, height: 640) { BuildLogView(recordID: r.id).environmentObject(m) }
+      }
+    }
+
+    private var searchField: some View {
+      HStack(spacing: 6) {
+        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+        TextField("搜索构建、分支或编号", text: $search).textFieldStyle(.plain)
+        if !search.isEmpty {
+          Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+            .buttonStyle(.plain).accessibilityLabel("清除搜索")
+        }
+      }
+      .workspaceLogField()
+      .frame(minWidth: 120)
+    }
+
+    private var statusFilter: some View {
+      Picker("构建状态", selection: $filter) {
+        ForEach(["全部", "进行中", "成功", "异常"], id: \.self) { Text($0).tag($0) }
+      }
+      .pickerStyle(.segmented).labelsHidden().fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func historyRow(_ r: BuildRecord) -> some View {
+      let status = r.status == "UNKNOWN" && !r.active ? "已解除本地锁定" : buildStatus(r.status)
+      return Button { selected = r } label: {
+        HStack(spacing: 10) {
+          BuildStatusGlyph(status: r.status, busy: r.active)
+            .frame(width: 30, height: 30)
+            .background(buildColor(r.status).opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+              Text(r.type.title).font(.callout.weight(.medium))
+              Text("#" + (r.number.map(String.init) ?? "—")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }.lineLimit(1)
+            Text(r.branch.isEmpty ? "无分支参数" : r.branch)
+              .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            Text(r.time).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+          }
+          Spacer(minLength: 4)
+          Text(status).font(.caption.weight(.medium)).foregroundStyle(buildColor(r.status))
+            .lineLimit(1)
+          Image(systemName: "doc.text.magnifyingglass").font(.system(size: 13)).foregroundStyle(.secondary)
+            .frame(width: 26, height: 28)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 8))
+      .workspaceTooltip("查看构建日志")
     }
   }
   @MainActor struct BuildLogView: View {
