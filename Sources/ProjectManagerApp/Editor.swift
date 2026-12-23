@@ -1104,9 +1104,13 @@
 
     override func layout() {
       super.layout()
-      guard !didSetInitialPosition, bounds.width > 0 else { return }
-      didSetInitialPosition = true
-      setPosition(constrainedResourceWidth(initialLeadingWidth), ofDividerAt: 0)
+      guard bounds.width > 0, arrangedSubviews.count == 2,
+            !isDraggingDivider else { return }
+      let target = constrainedResourceWidth(initialLeadingWidth)
+      if !didSetInitialPosition || abs(arrangedSubviews[0].frame.width - target) > 0.5 {
+        didSetInitialPosition = true
+        setPosition(target, ofDividerAt: 0)
+      }
     }
 
     func constrainedResourceWidth(_ proposed: CGFloat) -> CGFloat {

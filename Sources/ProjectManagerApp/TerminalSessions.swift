@@ -121,21 +121,6 @@
     func updateNSView(_ nsView: FocusContainer, context: Context) {}
   }
 
-  @MainActor private struct TerminalChip: View {
-    @ObservedObject var session: ProjectTerminalSession
-    let selected: Bool
-    let select: () -> Void
-    let close: () -> Void
-    var body: some View {
-      HStack(spacing: 4) {
-        Button(session.exited ? session.title + "（已退出）" : session.title, action: select).lineLimit(1)
-        Button(action: close) { Image(systemName: "xmark") }.accessibilityLabel("关闭 " + session.title)
-      }
-      .buttonStyle(.plain).padding(.horizontal, 8).padding(.vertical, 4)
-      .background(selected ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 6))
-    }
-  }
-
   extension ProjectDetailSession {
     func openTerminal(project: Project, repository: Repository?, mode: CLILaunchMode = .current,
                       codex: Bool = false, gitExecutable: String?) throws {
@@ -256,6 +241,25 @@
     var body: some View {
       VStack(spacing: 0) {
         HStack {
+          if let project {
+            Menu {
+              Button("项目目录") { open(project, nil) }
+              ForEach(project.repositories) { repository in
+                Menu(repository.displayName) {
+                  ForEach(ProjectWorkspaceShortcut.allCases, id: \.self) { shortcut in
+                    Button(shortcut.title, systemImage: shortcut.symbol) {
+                      openShortcut(shortcut, project: project, repository: repository)
+                    }
+                    .disabled(!shortcut.isEnabled(repository: repository, gitExecutable: repositoryTools.gitExecutable))
+                  }
+                }
+              }
+            } label: { Image(systemName: "plus") }
+              .fixedSize().help("新建终端或 Git 工作区").accessibilityLabel("新建终端或 Git 工作区")
+          }
+          if project != nil && !tab.workspaceTabOrder.isEmpty {
+            WorkspaceActionDivider()
+          }
           ScrollViewReader { reader in
             ScrollView(.horizontal) {
               HStack(spacing: 4) {
@@ -274,23 +278,8 @@
               reader.scrollTo(id, anchor: id == tab.workspaceTabOrder.last ? .trailing : .center)
             }
           }
-          if let project {
-            Menu {
-              Button("项目目录") { open(project, nil) }
-              ForEach(project.repositories) { repository in
-                Menu(repository.displayName) {
-                  ForEach(ProjectWorkspaceShortcut.allCases, id: \.self) { shortcut in
-                    Button(shortcut.title, systemImage: shortcut.symbol) {
-                      openShortcut(shortcut, project: project, repository: repository)
-                    }
-                    .disabled(!shortcut.isEnabled(repository: repository, gitExecutable: repositoryTools.gitExecutable))
-                  }
-                }
-              }
-            } label: { Image(systemName: "plus") }
-              .fixedSize().help("新建终端或 Git 工作区").accessibilityLabel("新建终端或 Git 工作区")
-          }
-        }.padding(WorkspaceDesign.compact)
+        }.frame(height: 30).padding(WorkspaceDesign.compact)
+          .background(.bar)
         if let failure { Text(failure).font(.callout).foregroundStyle(.orange) }
         ZStack {
           ForEach(gitTabs) { gitTab in
@@ -375,7 +364,8 @@
 
     @ViewBuilder private func workspaceChip(_ id: String) -> some View {
       if let session = sessions.first(where: { $0.workspaceTabID == id }) {
-        TerminalChip(session: session, selected: selectedWorkspaceTabID == id,
+        workspaceChip(id: id, title: session.exited ? session.title + "（已退出）" : session.title,
+          symbol: "terminal", closeLabel: "关闭 " + session.title,
           select: { show(session) }, close: { close(session) })
       } else if let gitTab = gitTabs.first(where: { $0.id == id }) {
         workspaceChip(id: id, title: "Git · \(gitTab.repositoryName)",
@@ -401,21 +391,29 @@
     }
 
     private func workspaceChip(id: String, title: String, symbol: String,
-                               closeLabel: String, close: @escaping () -> Void) -> some View {
+                               closeLabel: String, select: (() -> Void)? = nil, close: @escaping () -> Void) -> some View {
       HStack(spacing: 3) {
-        Button { selectedWorkspaceTabID = id } label: {
-          Label(title, systemImage: symbol).lineLimit(1)
+        Button { if let select { select() } else { selectedWorkspaceTabID = id } } label: {
+          Label(title, systemImage: symbol)
+            .font(.callout.weight(selectedWorkspaceTabID == id ? .semibold : .regular))
+            .lineLimit(1).frame(maxWidth: 160).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selectedWorkspaceTabID == id ? .isSelected : [])
         Button(action: close) {
-          Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+          Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
+            .frame(width: 22, height: 26).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(closeLabel)
       }
-      .padding(.horizontal, 8).padding(.vertical, 4)
-      .background(selectedWorkspaceTabID == id ? Color.accentColor.opacity(0.18) : .clear,
-                  in: RoundedRectangle(cornerRadius: 6))
+      .padding(.horizontal, 7)
+      .frame(width: min(220, max(126, ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width) + 88)), height: 28)
+      .background(selectedWorkspaceTabID == id ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
+                  in: UnevenRoundedRectangle(topLeadingRadius: 7, bottomLeadingRadius: 7,
+                    bottomTrailingRadius: id == tab.workspaceTabOrder.last ? 14 : 7,
+                    topTrailingRadius: id == tab.workspaceTabOrder.last ? 14 : 7))
+      .workspaceTooltip(title)
     }
 
     private func terminalTabID(_ session: ProjectTerminalSession) -> String {
