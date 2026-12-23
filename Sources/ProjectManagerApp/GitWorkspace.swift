@@ -1006,15 +1006,15 @@ private struct GitReferenceTreeNode: Identifiable {
     ViewThatFits(in: .horizontal) {
       ZStack {
         HStack {
-          gitHeaderIdentity.frame(maxWidth: 180, alignment: .leading)
+          gitHeaderIdentity.frame(maxWidth: 250, alignment: .leading)
           Spacer(minLength: 0)
         }
         HStack(spacing: 0) {
-          Color.clear.frame(width: 190, height: 1)
+          Color.clear.frame(width: 260, height: 1)
           Spacer(minLength: 0)
           gitToolbar
           Spacer(minLength: 0)
-          Color.clear.frame(width: 190, height: 1)
+          Color.clear.frame(width: 260, height: 1)
         }
       }
       gitToolbar.frame(maxWidth: .infinity)
@@ -1033,8 +1033,8 @@ private struct GitReferenceTreeNode: Identifiable {
         .frame(width: 38, height: 38)
         .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
       VStack(alignment: .leading, spacing: 3) {
-        Text("\(projectName) · \(repository.displayName)").font(.headline).lineLimit(1)
-        Text(directory.path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        Text(repository.displayName).font(.headline).lineLimit(1)
+        Text(directory.path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
       }
     }
     .help(directory.path)
