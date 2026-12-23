@@ -70,11 +70,35 @@ public struct GitCommitGraphRow: Identifiable, Hashable, Sendable {
   public var id: String { commit.hash }
 }
 
+public struct GitBranchTrackingStatus: Sendable, Hashable {
+  public let upstream: String?
+  public let ahead: Int
+  public let behind: Int
+  public let isGone: Bool
+
+  public var hasDivergence: Bool { ahead > 0 || behind > 0 }
+  public var sidebarLabel: String? {
+    guard !isGone, hasDivergence else { return nil }
+    return [ahead > 0 ? "\(ahead)↑" : nil, behind > 0 ? "\(behind)↓" : nil]
+      .compactMap { $0 }
+      .joined(separator: " ")
+  }
+  public var description: String? {
+    guard !isGone, hasDivergence else { return nil }
+    let parts = [
+      ahead > 0 ? "领先 \(ahead) 个版本" : nil,
+      behind > 0 ? "落后 \(behind) 个版本" : nil
+    ].compactMap { $0 }
+    return parts.joined(separator: "，")
+  }
+}
+
 public struct GitRepositorySnapshot: Sendable {
   public let branch: String
   public let upstream: String?
   public let ahead: Int
   public let behind: Int
+  public let branchTracking: [String: GitBranchTrackingStatus]
   public let remoteURL: String?
   public let staged: [GitChange]
   public let unstaged: [GitChange]
@@ -88,6 +112,7 @@ public struct GitRepositorySnapshot: Sendable {
   public func replacingChanges(_ changes: [GitChange]) -> GitRepositorySnapshot {
     GitRepositorySnapshot(
       branch: branch, upstream: upstream, ahead: ahead, behind: behind,
+      branchTracking: branchTracking,
       remoteURL: remoteURL, staged: changes.filter(\.isStaged),
       unstaged: changes.filter(\.isUnstaged), branches: branches,
       remoteBranches: remoteBranches, tags: tags, commits: commits
@@ -171,6 +196,23 @@ public enum GitManager {
         }
       }
       let remoteResult = try run(directory, executable, ["remote", "get-url", "origin"], allowFailure: true)
+      let branchTrackingOutput = try run(
+        directory, executable,
+        ["for-each-ref", "--format=%(refname:short)%09%(upstream:short)%09%(upstream:track)", "refs/heads"]
+      ).output
+      var branchTracking: [String: GitBranchTrackingStatus] = [:]
+      for line in branchTrackingOutput.split(separator: "\n") {
+        let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        guard let name = fields.first else { continue }
+        let upstreamName = fields.count > 1 && !fields[1].isEmpty ? fields[1] : nil
+        let track = fields.count > 2 ? fields[2] : ""
+        branchTracking[name] = GitBranchTrackingStatus(
+          upstream: upstreamName,
+          ahead: trackingCount("ahead", in: track),
+          behind: trackingCount("behind", in: track),
+          isGone: track.contains("[gone]")
+        )
+      }
       let branches = try run(directory, executable, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]).output
         .split(separator: "\n").map(String.init)
       let remoteBranches = try run(directory, executable, ["for-each-ref", "--format=%(refname:short)", "refs/remotes"]).output
@@ -187,6 +229,7 @@ public enum GitManager {
       let changes = parseStatusOutput(statusOutput)
       return GitRepositorySnapshot(
         branch: branch, upstream: upstream, ahead: ahead, behind: behind,
+        branchTracking: branchTracking,
         remoteURL: remoteResult.status == 0 && !remoteResult.output.isEmpty ? sanitized(remoteResult.output) : nil,
         staged: changes.filter(\.isStaged), unstaged: changes.filter(\.isUnstaged),
         branches: branches, remoteBranches: remoteBranches, tags: tags, commits: commits
@@ -205,6 +248,12 @@ public enum GitManager {
       ).output
       return parseStatusOutput(output)
     }.value
+  }
+
+  private static func trackingCount(_ key: String, in value: String) -> Int {
+    guard let range = value.range(of: key + " ") else { return 0 }
+    let digits = value[range.upperBound...].prefix(while: \.isNumber)
+    return Int(digits) ?? 0
   }
 
   public static func parseCommitLog(_ output: String) -> [GitCommit] {
