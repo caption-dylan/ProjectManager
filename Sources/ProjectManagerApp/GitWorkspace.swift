@@ -326,6 +326,17 @@ private struct GitReferenceTreeNode: Identifiable {
       ? commit.decorations
       : commit.decorations.filter { !$0.hasPrefix("origin/") && !$0.contains("origin/") }
   }
+
+  private func trackingDescription(for decoration: String) -> String? {
+    let branch: String
+    if decoration.hasPrefix("HEAD -> ") {
+      branch = String(decoration.dropFirst("HEAD -> ".count))
+    } else {
+      branch = decoration
+    }
+    guard model.snapshot?.branches.contains(branch) == true else { return nil }
+    return model.snapshot?.branchTracking[branch]?.description
+  }
   private var selectedCommitFileDiffRows: [GitDiffRow] { model.selectedCommitFileDiffRowsCache }
   private var rebaseTargets: [String] {
     Array(Set((model.snapshot?.branches ?? []) + (model.snapshot?.remoteBranches ?? [])))
@@ -951,7 +962,7 @@ private struct GitReferenceTreeNode: Identifiable {
     referenceItem(
       branch,
       symbol: branch == value.branch ? "checkmark.circle.fill" : "arrow.branch",
-      detail: branch == value.branch ? "当前" : nil,
+      detail: value.branchTracking[branch]?.sidebarLabel ?? (branch == value.branch ? "当前" : nil),
       selected: model.historySelectedRef == "refs/heads/\(branch)" || (model.historySelectedRef == nil && branch == value.branch),
       selectedColor: branch == value.branch ? branchGraphColor(branch) : .accentColor,
       action: {
@@ -1170,7 +1181,7 @@ private struct GitReferenceTreeNode: Identifiable {
             let decorationColor: Color = decoration.contains("HEAD")
               ? .green
               : (decoration.hasPrefix("tag:") ? .orange : graphColor(row.laneColor))
-            Text(decoration)
+            Text([decoration, trackingDescription(for: decoration)].compactMap { $0 }.joined(separator: "  "))
               .font(.system(size: 9, weight: .medium))
               .padding(.horizontal, 5).padding(.vertical, 2)
               .background(decorationColor.opacity(0.14), in: Capsule())
