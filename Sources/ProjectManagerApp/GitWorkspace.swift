@@ -1785,12 +1785,10 @@ private struct GitReferenceTreeNode: Identifiable {
               if let file = model.selectedCommitFiles.first(where: { $0.path == model.selectedCommitFilePath }) {
                 Text(file.statusLabel)
                   .font(.caption2).foregroundStyle(commitFileStatusColor(file.status))
-                Menu {
-                  Button("回滚此文件", systemImage: "arrow.uturn.backward") { rollbackHistoricalFile(file.path) }
-                } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .disabled(model.isBusy || model.isLoadingSelectedCommitFileDiff)
+                Button("回滚此文件") { rollbackHistoricalFile(file.path) }
+                  .buttonStyle(.borderless)
+                  .fixedSize()
+                  .disabled(model.isBusy || model.isLoadingSelectedCommitFileDiff)
               }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
