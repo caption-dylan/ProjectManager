@@ -490,6 +490,39 @@ public enum GitManager {
     }.value
   }
 
+  public static func rollbackCommitFile(
+    directory: URL, executable: String, commit: String, path: String,
+    rows: [GitDiffRow]? = nil, expectedDiff: String? = nil
+  ) async throws {
+    let original = try await commitFileDiff(directory: directory, executable: executable, commit: commit, path: path)
+    guard !original.isEmpty, expectedDiff == nil || expectedDiff == original,
+          original.components(separatedBy: "\n").filter({ $0.hasPrefix("diff --git ") }).count == 1 else {
+      throw PMError("历史差异为空、已变化或包含多个补丁")
+    }
+    guard !original.contains("\nrename from "), !original.contains("\ncopy from ") else {
+      throw PMError("暂不支持重命名或复制文件回滚")
+    }
+    let patch: String
+    if let rows {
+      guard !original.contains("\nnew file mode "), !original.contains("\ndeleted file mode "),
+            !original.contains("\nold mode ") else {
+        throw PMError("文件结构变化请使用整个文件回滚")
+      }
+      patch = try partialPatch(original, rows: rows, reversed: true)
+    } else { patch = original }
+    try await Task.detached(priority: .userInitiated) {
+      let url = FileManager.default.temporaryDirectory.appendingPathComponent("ProjectManager-Rollback-\(UUID().uuidString).patch")
+      defer { try? FileManager.default.removeItem(at: url) }
+      try patch.write(to: url, atomically: true, encoding: .utf8)
+      let status = try run(directory, executable, ["--literal-pathspecs", "status", "--porcelain", "--", path]).output
+      guard status.isEmpty else { throw PMError("目标文件存在本地变更，请先处理后再回滚") }
+      var args = ["apply"]
+      if rows == nil { args.append("--reverse") }
+      _ = try run(directory, executable, args + ["--check", url.path])
+      _ = try run(directory, executable, args + [url.path])
+    }.value
+  }
+
   /// Returns the staged or working-tree diff for one path.
   public static func diff(
     directory: URL, executable: String, path: String, staged: Bool
