@@ -1578,14 +1578,17 @@ private struct GitReferenceTreeNode: Identifiable {
               .textSelection(.enabled)
             if let commit = selectedCommit {
               Button {
-                copyToPasteboard(commit.message)
+                copyWithFeedback(commit.message, key: "message")
               } label: {
-                Image(systemName: "doc.on.doc")
+                Image(systemName: model.copiedSHAKey == "message" ? "checkmark" : "doc.on.doc")
                   .font(.caption2)
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(model.copiedSHAKey == "message" ? .green : .secondary)
+                  .frame(width: 24, height: 24)
+                  .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
-              .help("复制提交说明")
+              .help(model.copiedSHAKey == "message" ? "已复制提交说明" : "复制提交说明")
+              .accessibilityLabel("复制提交说明")
             }
           }
           if let commit = selectedCommit {
@@ -1593,7 +1596,7 @@ private struct GitReferenceTreeNode: Identifiable {
               Text("Commit").foregroundStyle(.secondary)
               Text(commit.hash).font(.system(.caption2, design: .monospaced))
                 .textSelection(.enabled).lineLimit(1)
-              Button { copyCommitSHA(commit.hash, key: "commit") } label: {
+              Button { copyWithFeedback(commit.hash, key: "commit") } label: {
                 Image(systemName: model.copiedSHAKey == "commit" ? "checkmark" : "doc.on.doc")
                   .font(.caption2).foregroundStyle(model.copiedSHAKey == "commit" ? .green : .secondary)
               }
@@ -1605,7 +1608,7 @@ private struct GitReferenceTreeNode: Identifiable {
                   .foregroundStyle(.secondary)
                 Text(parent).font(.system(.caption2, design: .monospaced))
                   .textSelection(.enabled).lineLimit(1)
-                Button { copyCommitSHA(parent, key: "parent-\(index)") } label: {
+                Button { copyWithFeedback(parent, key: "parent-\(index)") } label: {
                   Image(systemName: model.copiedSHAKey == "parent-\(index)" ? "checkmark" : "doc.on.doc")
                     .font(.caption2)
                     .foregroundStyle(model.copiedSHAKey == "parent-\(index)" ? .green : .secondary)
@@ -1855,9 +1858,9 @@ private struct GitReferenceTreeNode: Identifiable {
     NSWorkspace.shared.activateFileViewerSelecting([url])
   }
 
-  private func copyCommitSHA(_ sha: String, key: String) {
+  private func copyWithFeedback(_ value: String, key: String) {
     NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(sha, forType: .string)
+    NSPasteboard.general.setString(value, forType: .string)
     model.copiedSHAKey = key
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
       if model.copiedSHAKey == key { model.copiedSHAKey = nil }
