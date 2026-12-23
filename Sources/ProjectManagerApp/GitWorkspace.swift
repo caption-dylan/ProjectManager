@@ -1044,7 +1044,7 @@ private struct GitReferenceTreeNode: Identifiable {
     Button(action: action) {
       gitToolbarLabel(title, symbol: symbol, loading: operation != nil && model.toolbarLoadingOperation == operation)
     }
-    .buttonStyle(.plain)
+    .workspaceIconAction()
     .disabled(disabled)
     .workspaceTooltip(help)
     .accessibilityLabel(help)
