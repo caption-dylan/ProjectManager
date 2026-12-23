@@ -370,20 +370,22 @@ private struct GitReferenceTreeNode: Identifiable {
   var body: some View {
     VStack(spacing: 0) {
       header
-        .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection() })
+        .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection(); clearAllDiffSelections() })
       Divider()
       if let snapshot = model.snapshot {
         VStack(spacing: 0) {
           HStack(spacing: 0) {
             referenceSidebar(snapshot)
               .frame(width: 230)
-              .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection() })
+              .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection(); clearAllDiffSelections() })
             Rectangle().fill(.quaternary).frame(width: 1)
             if model.showingWorkingCopy {
               NativeWorkingCopySplit(
                 width: model.workingCopyListWidth,
                 onResize: { model.workingCopyListWidth = $0 },
-                leading: workingCopyFileList(snapshot),
+                leading: workingCopyFileList(snapshot)
+                  .contentShape(Rectangle())
+                  .simultaneousGesture(TapGesture().onEnded { clearAllDiffSelections() }),
                 trailing: fileStatusWorkspace(snapshot)
                   .contentShape(Rectangle())
                   .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection() })
@@ -396,7 +398,7 @@ private struct GitReferenceTreeNode: Identifiable {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           Divider()
           commitBar(snapshot)
-            .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection() })
+            .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection(); clearAllDiffSelections() })
         }
       } else if model.isBusy {
         ProgressView(model.busyTitle.isEmpty ? "正在读取 Git 状态…" : model.busyTitle)
@@ -423,6 +425,7 @@ private struct GitReferenceTreeNode: Identifiable {
       if !focused { clearUnstagedSelection() }
     }
     .onChange(of: model.showingWorkingCopy) { _, showing in
+      clearAllDiffSelections()
       if !showing { clearUnstagedSelection() }
     }
     .onChange(of: model.historySearchText) { _, _ in rebuildCommitGraphCache() }
@@ -704,7 +707,7 @@ private struct GitReferenceTreeNode: Identifiable {
       changeSection("已暂存文件", changes: value.staged, staged: true)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
-        .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection() })
+        .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection(); clearAllDiffSelections() })
       Divider()
       changeSection("未暂存文件", changes: value.unstaged, staged: false)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -837,7 +840,9 @@ private struct GitReferenceTreeNode: Identifiable {
               }
           }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity),
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { clearAllDiffSelections() }),
         bottom: Group {
           if selectedChange != nil {
             diffPanel
@@ -1795,7 +1800,9 @@ private struct GitReferenceTreeNode: Identifiable {
               .padding(5)
             }
           }
-          .frame(maxWidth: .infinity, maxHeight: .infinity),
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .contentShape(Rectangle())
+          .simultaneousGesture(TapGesture().onEnded { clearAllDiffSelections() }),
           trailing: VStack(alignment: .leading, spacing: 0) {
             HStack {
               Text(model.selectedCommitFilePath ?? "选择文件查看差异")
@@ -1826,6 +1833,7 @@ private struct GitReferenceTreeNode: Identifiable {
                   }
                   .frame(width: max(1, geometry.size.width), alignment: .leading)
                   .frame(minHeight: geometry.size.height, alignment: .topLeading)
+                  .background(Color.clear.contentShape(Rectangle()).onTapGesture { clearHistoricalSelection() })
                 }
               }
             } else if !model.selectedCommitFileDiff.isEmpty {
@@ -2525,6 +2533,7 @@ private struct GitReferenceTreeNode: Identifiable {
               .frame(minWidth: geometry.size.width,
                      minHeight: geometry.size.height,
                      alignment: .topLeading)
+              .background(Color.clear.contentShape(Rectangle()).onTapGesture { clearDiffRowSelection() })
             }
             .frame(width: geometry.size.width,
                    height: geometry.size.height,
@@ -3035,6 +3044,13 @@ private struct GitReferenceTreeNode: Identifiable {
   private func saveStash() {
     model.showStashPanel = true
     loadStashes()
+  }
+
+  private func clearAllDiffSelections() {
+    clearDiffRowSelection()
+    if !model.historicalSelectedRows.isEmpty || model.historicalAnchor != nil {
+      clearHistoricalSelection()
+    }
   }
 
   private func clearDiffRowSelection() {
