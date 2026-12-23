@@ -240,7 +240,7 @@
 
     var body: some View {
       VStack(spacing: 0) {
-        HStack {
+        HStack(spacing: 4) {
           if let project {
             Menu {
               Button("项目目录") { open(project, nil) }
@@ -254,7 +254,8 @@
                   }
                 }
               }
-            } label: { Image(systemName: "plus") }
+            } label: { Image(systemName: "plus").frame(width: 20, height: 28) }
+              .menuStyle(.borderlessButton)
               .fixedSize().help("新建终端或 Git 工作区").accessibilityLabel("新建终端或 Git 工作区")
           }
           if project != nil && !tab.workspaceTabOrder.isEmpty {
@@ -278,8 +279,12 @@
               reader.scrollTo(id, anchor: id == tab.workspaceTabOrder.last ? .trailing : .center)
             }
           }
-        }.frame(height: 30).padding(WorkspaceDesign.compact)
-          .background(.bar)
+        }
+        .padding(3)
+        .background(Color.primary.opacity(0.025), in: Capsule())
+        .overlay { Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1) }
+        .padding(WorkspaceDesign.compact)
+        .background(.bar)
         if let failure { Text(failure).font(.callout).foregroundStyle(.orange) }
         ZStack {
           ForEach(gitTabs) { gitTab in
@@ -409,8 +414,12 @@
       }
       .padding(.horizontal, 7)
       .frame(width: min(220, max(126, ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width) + 88)), height: 28)
-      .background(selectedWorkspaceTabID == id ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
-                  in: Capsule())
+      .background(selectedWorkspaceTabID == id ? Color.accentColor.opacity(0.15) : Color.clear,
+                  in: UnevenRoundedRectangle(
+                    topLeadingRadius: project == nil && id == tab.workspaceTabOrder.first ? 14 : 7,
+                    bottomLeadingRadius: project == nil && id == tab.workspaceTabOrder.first ? 14 : 7,
+                    bottomTrailingRadius: id == tab.workspaceTabOrder.last ? 14 : 7,
+                    topTrailingRadius: id == tab.workspaceTabOrder.last ? 14 : 7))
       .workspaceTooltip(title)
     }
 
