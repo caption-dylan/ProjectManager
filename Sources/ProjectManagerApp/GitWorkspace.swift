@@ -2167,6 +2167,8 @@ private struct GitReferenceTreeNode: Identifiable {
       .padding(.horizontal, 9)
       .frame(height: 30)
       .background(Color(nsColor: .controlBackgroundColor).opacity(0.95))
+      .contentShape(Rectangle())
+      .onTapGesture { clearWorkingCopyFileSelection() }
 
       HStack(spacing: 8) {
         Text("文件名").frame(maxWidth: .infinity, alignment: .leading)
@@ -2302,6 +2304,11 @@ private struct GitReferenceTreeNode: Identifiable {
           }
           .padding(5)
         }
+        .background(
+          Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture { clearWorkingCopyFileSelection() }
+        )
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2947,6 +2954,17 @@ private struct GitReferenceTreeNode: Identifiable {
         rows: rows, discard: true
       )
     }
+  }
+
+  private func clearWorkingCopyFileSelection() {
+    guard model.selectedPath != nil else { return }
+    model.selectionRevision += 1
+    model.selectedPath = nil
+    model.selectedDiffRowIDs.removeAll()
+    model.diffSelectionAnchorRowID = nil
+    model.diff = ""
+    model.diffRowsCache = []
+    model.isLoadingDiff = false
   }
 
   private func select(_ change: GitChange, staged: Bool) {
