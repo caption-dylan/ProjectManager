@@ -974,7 +974,7 @@
     @EnvironmentObject var history: BuildHistoryState
     @State private var selected: BuildRecord?
     var body: some View {
-      VStack(alignment: .leading, spacing: 8) {
+      LazyVStack(alignment: .leading, spacing: 8) {
         let records = history.records.filter { $0.projectID == projectID }
         if records.isEmpty { WorkspaceEmptySection(title: "还没有构建记录", detail: "从项目首页或测试环境发起第一次构建，日志和结果会显示在这里。", symbol: "clock.arrow.circlepath").workspaceContentSurface() }
         ForEach(records) { r in
@@ -1243,3 +1243,4 @@
     }
   }
 #endif
+

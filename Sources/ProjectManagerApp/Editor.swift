@@ -1094,7 +1094,7 @@
     }
   }
   @MainActor private final class ProjectDetailNSSplitView: NSSplitView {
-    var initialTrailingWidth: CGFloat = 320
+    var initialLeadingWidth: CGFloat = 320
     var didSetInitialPosition = false
     var onResizeEnded: ((CGFloat) -> Void)?
     var onLiveResizeEnded: (() -> Void)?
@@ -1106,7 +1106,14 @@
       super.layout()
       guard !didSetInitialPosition, bounds.width > 0 else { return }
       didSetInitialPosition = true
-      setPosition(max(300, bounds.width - initialTrailingWidth), ofDividerAt: 0)
+      setPosition(constrainedResourceWidth(initialLeadingWidth), ofDividerAt: 0)
+    }
+
+    func constrainedResourceWidth(_ proposed: CGFloat) -> CGFloat {
+      let available = max(0, bounds.width - dividerThickness - 300)
+      let lower = min(260, available)
+      let upper = min(460, available)
+      return min(max(proposed, lower), upper)
     }
 
     // Window live-resize changes only native pane frames. Defer replacing the
@@ -1118,7 +1125,7 @@
 
     private var dividerHitRect: NSRect {
       let dividerWidth = max(8, dividerThickness + 6)
-      let dividerX = (subviews.first?.frame.maxX ?? 0) + dividerThickness / 2
+      let dividerX = (arrangedSubviews.first?.frame.maxX ?? 0) + dividerThickness / 2
       return NSRect(x: dividerX - dividerWidth / 2, y: bounds.minY,
                     width: dividerWidth, height: bounds.height)
     }
@@ -1154,9 +1161,7 @@
         return
       }
       let point = convert(event.locationInWindow, from: nil)
-      let lower = max(300, bounds.width - 460)
-      let upper = min(bounds.width - 260, bounds.width - 300)
-      let position = min(max(point.x, lower), upper)
+      let position = constrainedResourceWidth(point.x)
       pendingDividerPosition = position
       preview.frame.origin.x = position - preview.frame.width / 2
     }
@@ -1167,20 +1172,19 @@
         return
       }
       let point = convert(event.locationInWindow, from: nil)
-      let lower = max(300, bounds.width - 460)
-      let upper = min(bounds.width - 260, bounds.width - 300)
-      let position = min(max(pendingDividerPosition ?? point.x, lower), upper)
+      let position = constrainedResourceWidth(pendingDividerPosition ?? point.x)
       dividerPreview?.removeFromSuperview()
       dividerPreview = nil
       pendingDividerPosition = nil
       isDraggingDivider = false
       setPosition(position, ofDividerAt: 0)
-      let width = subviews.last?.frame.width ?? initialTrailingWidth
-      let boundedWidth = min(460, max(260, width))
-      if abs(boundedWidth - initialTrailingWidth) > 1 {
-        initialTrailingWidth = boundedWidth
+      let width = arrangedSubviews.first?.frame.width ?? initialLeadingWidth
+      let boundedWidth = constrainedResourceWidth(width)
+      if abs(boundedWidth - initialLeadingWidth) > 1 {
+        initialLeadingWidth = boundedWidth
         onResizeEnded?(boundedWidth)
       }
+      onLiveResizeEnded?()
     }
 
     var isDividerBeingDragged: Bool { isDraggingDivider }
@@ -1189,31 +1193,39 @@
   @MainActor private struct ProjectDetailResizableSplit: NSViewRepresentable {
     let leading: AnyView
     let trailing: AnyView
-    let trailingWidth: CGFloat
-    let contentRevision: String
+    let leadingWidth: CGFloat
+    let leadingRevision: String
+    let trailingRevision: String
     let onResize: (CGFloat) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onResize: onResize, contentRevision: contentRevision) }
+    func makeCoordinator() -> Coordinator {
+      Coordinator(onResize: onResize, leadingRevision: leadingRevision, trailingRevision: trailingRevision)
+    }
 
     func makeNSView(context: Context) -> ProjectDetailNSSplitView {
       let split = ProjectDetailNSSplitView()
       split.isVertical = true
       split.dividerStyle = .thin
       split.autoresizingMask = [.width, .height]
-      split.initialTrailingWidth = trailingWidth
+      split.initialLeadingWidth = leadingWidth
 
       let leadingHost = NSHostingView(rootView: leading)
       let trailingHost = NSHostingView(rootView: trailing)
+      // A different resource section has a different intrinsic content size.
+      // Keep native pane geometry independent of those SwiftUI size proposals.
+      leadingHost.sizingOptions = []
+      trailingHost.sizingOptions = []
       leadingHost.translatesAutoresizingMaskIntoConstraints = true
       trailingHost.translatesAutoresizingMaskIntoConstraints = true
-      split.addSubview(leadingHost)
-      split.addSubview(trailingHost)
+      split.addArrangedSubview(leadingHost)
+      split.addArrangedSubview(trailingHost)
+      split.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
+      split.setHoldingPriority(.defaultLow, forSubviewAt: 1)
       split.adjustSubviews()
 
       context.coordinator.leadingHost = leadingHost
       context.coordinator.trailingHost = trailingHost
       context.coordinator.splitView = split
-      context.coordinator.contentRevision = contentRevision
       split.delegate = context.coordinator
       split.onResizeEnded = { [weak coordinator = context.coordinator] width in
         coordinator?.onResize(width)
@@ -1230,58 +1242,66 @@
       // Keep the newest SwiftUI values, but do not install them during live
       // window resizing or divider dragging. NSHostingView root replacement can
       // invalidate a large subtree and cause visible resize stutter.
-      coordinator.stageRootViews(leading: leading, trailing: trailing, revision: contentRevision)
-      if !split.isDividerBeingDragged && !split.inLiveResize
-          && coordinator.contentRevision != contentRevision {
+      coordinator.stageRootViews(leading: leading, trailing: trailing,
+                                 leadingRevision: leadingRevision, trailingRevision: trailingRevision)
+      if !split.isDividerBeingDragged && !split.inLiveResize {
         coordinator.applyPendingRootViews()
       }
       if !split.didSetInitialPosition {
-        split.initialTrailingWidth = trailingWidth
+        split.initialLeadingWidth = leadingWidth
         split.needsLayout = true
       }
     }
 
     @MainActor final class Coordinator: NSObject, NSSplitViewDelegate {
       var onResize: (CGFloat) -> Void
-      var contentRevision: String
+      var leadingRevision: String
+      var trailingRevision: String
       weak var splitView: ProjectDetailNSSplitView?
       var leadingHost: NSHostingView<AnyView>?
       var trailingHost: NSHostingView<AnyView>?
-      private var pendingLeadingRootView: AnyView?
-      private var pendingTrailingRootView: AnyView?
-      private var pendingContentRevision: String?
+      private var pendingLeading: (view: AnyView, revision: String)?
+      private var pendingTrailing: (view: AnyView, revision: String)?
 
-      init(onResize: @escaping (CGFloat) -> Void, contentRevision: String) {
+      init(onResize: @escaping (CGFloat) -> Void, leadingRevision: String, trailingRevision: String) {
         self.onResize = onResize
-        self.contentRevision = contentRevision
+        self.leadingRevision = leadingRevision
+        self.trailingRevision = trailingRevision
       }
 
-      func stageRootViews(leading: AnyView, trailing: AnyView, revision: String) {
-        pendingLeadingRootView = leading
-        pendingTrailingRootView = trailing
-        pendingContentRevision = revision
+      func stageRootViews(leading: AnyView, trailing: AnyView,
+                          leadingRevision: String, trailingRevision: String) {
+        pendingLeading = (leading, leadingRevision)
+        pendingTrailing = (trailing, trailingRevision)
       }
 
       func applyPendingRootViews() {
-        guard let revision = pendingContentRevision,
-              let leading = pendingLeadingRootView,
-              let trailing = pendingTrailingRootView,
-              let leadingHost, let trailingHost else { return }
-        guard contentRevision != revision else { return }
         let diagnosticsStartedAt = DispatchTime.now().uptimeNanoseconds
-        leadingHost.rootView = leading
-        trailingHost.rootView = trailing
-        contentRevision = revision
-        PerformanceDiagnostics.shared.recordDuration("split_host_root_update", startedAt: diagnosticsStartedAt, fields: ["revision_changed": true])
+        var leadingChanged = false, trailingChanged = false
+        // A navigation change in the left inspector must not reinstall the
+        // right Git/Shell hosting tree, and vice versa.
+        if let pending = pendingLeading, let leadingHost, leadingRevision != pending.revision {
+          leadingHost.rootView = pending.view
+          leadingRevision = pending.revision
+          leadingChanged = true
+        }
+        if let pending = pendingTrailing, let trailingHost, trailingRevision != pending.revision {
+          trailingHost.rootView = pending.view
+          trailingRevision = pending.revision
+          trailingChanged = true
+        }
+        pendingLeading = nil
+        pendingTrailing = nil
+        if leadingChanged || trailingChanged {
+          PerformanceDiagnostics.shared.recordDuration("split_host_root_update", startedAt: diagnosticsStartedAt,
+            fields: ["revision_changed": true, "resource_changed": leadingChanged, "workspace_changed": trailingChanged])
+        }
       }
 
       func splitView(_ splitView: NSSplitView,
                      constrainSplitPosition proposedPosition: CGFloat,
                      ofSubviewAt dividerIndex: Int) -> CGFloat {
-        let width = splitView.bounds.width
-        let lower = max(300, width - 460)
-        let upper = min(width - 260, width - 300)
-        return min(max(proposedPosition, lower), upper)
+        self.splitView?.constrainedResourceWidth(proposedPosition) ?? proposedPosition
       }
     }
   }
@@ -1318,7 +1338,7 @@
     @State private var detailVisible = false
     @State private var loginAttempt = UUID()
     private let menuItems: [WorkspaceMenuItem] = [
-      .init(id: "TEST", title: "项目信息", symbol: "sidebar.right"),
+      .init(id: "TEST", title: "项目信息", symbol: "sidebar.left"),
       .init(id: "REPO", title: "代码仓库", symbol: "chevron.left.forwardslash.chevron.right"),
       .init(id: "HISTORY", title: "构建历史", symbol: "clock.arrow.circlepath")
     ]
@@ -1356,7 +1376,7 @@
               ConfigurationExportMenu(project: p)
               WorkspaceIconButton(symbol: "square.and.pencil", title: "编辑项目") { m.edit(p) }
             }
-            WorkspaceIconButton(symbol: "sidebar.right", title: showResources ? "收起资源栏" : "展开资源栏") { showResources.toggle() }
+            WorkspaceIconButton(symbol: "sidebar.left", title: showResources ? "收起资源栏" : "展开资源栏") { showResources.toggle() }
               .keyboardShortcut("i", modifiers: [.command, .option])
             WorkspaceCloseButton(action: onClose)
           }.fixedSize()
@@ -1366,12 +1386,13 @@
         Group {
           if workspaceSize.width >= 800 && showResources {
             ProjectDetailResizableSplit(
-              leading: AnyView(terminalPanel.environmentObject(m).environmentObject(cloneHistory)
+              leading: AnyView(resourcePanel.environmentObject(m).environmentObject(cloneHistory)
                 .environment(\.workspaceSize, workspaceSize).environment(\.colorScheme, colorScheme)),
-              trailing: AnyView(resourcePanel.environmentObject(m).environmentObject(cloneHistory)
+              trailing: AnyView(terminalPanel.environmentObject(m).environmentObject(cloneHistory)
                 .environment(\.workspaceSize, workspaceSize).environment(\.colorScheme, colorScheme)),
-              trailingWidth: resourceWidth,
-              contentRevision: splitContentRevision
+              leadingWidth: resourceWidth,
+              leadingRevision: resourceContentRevision,
+              trailingRevision: workspaceContentRevision
             ) { width in
               resourceWidth = width
             }
@@ -1407,8 +1428,6 @@
       }
       .onChange(of: section) { _, value in
         session.section = value
-        showResources = true
-
       }
       .onDisappear {
         detailVisible = false
@@ -1438,24 +1457,31 @@
         }
       }
     }
-    private var splitContentRevision: String {
-      let widthClass = workspaceSize.width < 420 ? "compact" : (workspaceSize.width < 800 ? "medium" : "wide")
-      // This key describes structural content only. Exact pixel dimensions
-      // are included so the newest environment is applied once after live resize,
-      // not every time a 160px bucket is crossed.
-      return [
-        String(projectID),
-        String(describing: session.revision),
-        String(describing: m.detailRevision),
-        section,
+    private var splitSharedRevision: [String] {
+      // Width is already quantized by the window. The AppKit split defers
+      // installing new roots until a live resize or divider drag ends.
+      [
+        String(projectID), String(describing: session.revision),
+        String(describing: m.detailRevision), String(describing: loadedRevision),
+        snapshot == nil ? "no-snapshot" : "snapshot",
+        loadError ?? "", String(describing: colorScheme),
+        String(Int(workspaceSize.width)), String(Int(workspaceSize.height))
+      ]
+    }
+
+    private var resourceContentRevision: String {
+      (splitSharedRevision + [
+        section, resourceWidth < 420 ? "resource-compact" : "resource-regular"
+      ]).joined(separator: "|")
+    }
+
+    private var workspaceContentRevision: String {
+      (splitSharedRevision + [
         selectedWorkspaceTabID,
-        gitTabs.map(\.id).joined(separator: ","),
-        internationalizationTabs.map(\.id).joined(separator: ","),
-        resourceWidth < 420 ? "resource-compact" : "resource-regular",
-        widthClass,
-        String(Int(workspaceSize.width)),
-        String(Int(workspaceSize.height))
-      ].joined(separator: "|")
+        gitTabs.map { $0.id + ":" + $0.directoryPath }.joined(separator: ","),
+        internationalizationTabs.map { $0.id + ":" + $0.name + ":" + $0.rootPath }.joined(separator: ","),
+        m.repositoryTools.gitExecutable ?? ""
+      ]).joined(separator: "|")
     }
 
     private var terminalPanel: some View {
@@ -1475,57 +1501,66 @@
     private var resourcePanel: some View {
     Group {
       if let d = currentSnapshot?.draft {
-          ScrollView {
-            VStack(alignment: .leading, spacing: section == "TEST" ? 10 : 20) {
-              if section == "REPO" {
-                if p?.repositories.isEmpty != false {
-                  WorkspaceEmptySection(title: "尚无代码仓库", detail: "请在项目编辑中配置 Git 地址，或刷新本地目录。", symbol: "folder").workspaceContentSurface()
-                }
-                if let p {
-                  ForEach(p.repositories) { r in
-                    VStack(alignment: .leading, spacing: 8) {
-                      VStack(alignment: .leading, spacing: 10) {
-                        Text(r.displayName).font(.headline)
-                        Label(statusName(r.status), systemImage: r.status == "SUCCESS" ? "checkmark.circle.fill" : "circle.dashed")
-                          .font(.caption).foregroundStyle(.secondary)
-                        ScrollView(.horizontal) {
-                          CLIOpenButton(project: p, repository: r, directoryAvailable: m.directoryAvailability[p.id]?.repositoryIDs.contains(r.id) ?? false)
-                        }.scrollIndicators(.hidden)
-                        repositoryBranchActions(p, r)
-                      }
-                      field("Git 地址", r.gitURL)
-                      field(r.manualPath.isEmpty ? "本地目录（自动识别）" : "本地目录（手动绑定）", r.effectivePath)
-                      if !r.manualPath.isEmpty && r.status != "SUCCESS" {
-                        Text("手动绑定目录不可用，请在编辑项目 → Git 仓库中更换。")
-                          .font(.caption).foregroundStyle(.orange)
-                      }
-                      if !r.error.isEmpty { Text(r.error).foregroundStyle(.orange) }
-                      if r.status == "CONFLICT",
-                        let c = m.candidates.first(where: { $0.folder == p.folder })
-                      {
-                        ForEach(c.paths[r.type.category] ?? [], id: \.self) { path in
-                          Button("关联 \(path)") { m.choose(p, r.type, path) }
-                        }
-                      }
-                      if r.manualPath.isEmpty && ["NOT_CLONED", "FAILURE", "MISSING"].contains(r.status)
-                        && !r.gitURL.isEmpty
-                      {
-                        Button("拉取代码") { m.startClone(projectID, r.type) }.workspacePrimaryAction()
-                      }
-                    }.workspaceContentSurface()
+          ScrollViewReader { reader in
+            ScrollView {
+              VStack(alignment: .leading, spacing: section == "TEST" ? 10 : 20) {
+                if section == "REPO" {
+                  if p?.repositories.isEmpty != false {
+                    WorkspaceEmptySection(title: "尚无代码仓库", detail: "请在项目编辑中配置 Git 地址，或刷新本地目录。", symbol: "folder").workspaceContentSurface()
                   }
+                  if let p {
+                    ForEach(p.repositories) { r in
+                      VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 10) {
+                          Text(r.displayName).font(.headline)
+                          Label(statusName(r.status), systemImage: r.status == "SUCCESS" ? "checkmark.circle.fill" : "circle.dashed")
+                            .font(.caption).foregroundStyle(.secondary)
+                          ScrollView(.horizontal) {
+                            CLIOpenButton(project: p, repository: r, directoryAvailable: m.directoryAvailability[p.id]?.repositoryIDs.contains(r.id) ?? false)
+                          }.scrollIndicators(.hidden)
+                          repositoryBranchActions(p, r)
+                        }
+                        field("Git 地址", r.gitURL)
+                        field(r.manualPath.isEmpty ? "本地目录（自动识别）" : "本地目录（手动绑定）", r.effectivePath)
+                        if !r.manualPath.isEmpty && r.status != "SUCCESS" {
+                          Text("手动绑定目录不可用，请在编辑项目 → Git 仓库中更换。")
+                            .font(.caption).foregroundStyle(.orange)
+                        }
+                        if !r.error.isEmpty { Text(r.error).foregroundStyle(.orange) }
+                        if r.status == "CONFLICT",
+                          let c = m.candidates.first(where: { $0.folder == p.folder })
+                        {
+                          ForEach(c.paths[r.type.category] ?? [], id: \.self) { path in
+                            Button("关联 \(path)") { m.choose(p, r.type, path) }
+                          }
+                        }
+                        if r.manualPath.isEmpty && ["NOT_CLONED", "FAILURE", "MISSING"].contains(r.status)
+                          && !r.gitURL.isEmpty
+                        {
+                          Button("拉取代码") { m.startClone(projectID, r.type) }.workspacePrimaryAction()
+                        }
+                      }.workspaceContentSurface()
+                    }
+                  }
+                  if let l = cloneHistory.logs[projectID], !l.isEmpty {
+                    Text("Clone 输出").font(.headline)
+                    Text(l).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                  }
+                } else if section == "HISTORY" {
+                  BuildHistoryView(projectID: projectID)
+                } else {
+                  environmentResources(d)
                 }
-                if let l = cloneHistory.logs[projectID], !l.isEmpty {
-                  Text("Clone 输出").font(.headline)
-                  Text(l).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                }
-              } else if section == "HISTORY" {
-                BuildHistoryView(projectID: projectID)
-              } else {
-                environmentResources(d)
-              }
-            }.padding(section == "TEST" ? 10 : WorkspaceDesign.group).frame(maxWidth: .infinity, alignment: .leading)
-          }.id(section).frame(maxWidth: .infinity, maxHeight: .infinity)
+              }.padding(section == "TEST" ? 10 : WorkspaceDesign.group)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .id("project-resource-top")
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onChange(of: section) { _, _ in
+              var transaction = Transaction(animation: nil)
+              transaction.disablesAnimations = true
+              withTransaction(transaction) { reader.scrollTo("project-resource-top", anchor: .top) }
+            }
+          }
         } else if loadedRevision == m.detailRevision, let loadError {
           VStack(spacing: 12) {
             Text("无法加载最新项目详情").font(.headline)
@@ -1538,6 +1573,9 @@
     }
       .frame(minWidth: workspaceSize.width >= 800 ? 260 : nil, maxWidth: .infinity, maxHeight: .infinity)
       .background(Color(nsColor: .windowBackgroundColor))
+      .environmentObject(m.buildHistory)
+      .environmentObject(m.buildLaunch)
+      .environmentObject(m.buildActionsState)
       .environment(\.compactActions, (workspaceSize.width >= 800 ? resourceWidth : workspaceSize.width) < 420)
     }
 
