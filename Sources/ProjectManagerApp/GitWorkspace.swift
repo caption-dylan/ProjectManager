@@ -670,7 +670,8 @@ private struct GitReferenceTreeNode: Identifiable {
         )
       }
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .frame(minWidth: 0, maxWidth: .infinity,
+           minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
   }
 
   /// SourceTree-style working-copy file navigator: staged and unstaged changes
