@@ -1772,7 +1772,7 @@ private struct GitReferenceTreeNode: Identifiable {
                   in: RoundedRectangle(cornerRadius: 6))
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitReferenceHoverStyle(radius: 6))
     .contextMenu {
       Button("检出此提交（分离 HEAD）", systemImage: "arrow.down.to.line") {
         run("检出提交 \\(commit.shortHash)") {
@@ -2266,7 +2266,7 @@ private struct GitReferenceTreeNode: Identifiable {
                                 in: RoundedRectangle(cornerRadius: 5))
                     .contentShape(Rectangle())
                   }
-                  .buttonStyle(.plain)
+                  .buttonStyle(GitReferenceHoverStyle(radius: 5))
                   .contextMenu {
                     Button("回滚此文件", systemImage: "arrow.uturn.backward") { rollbackHistoricalFile(file.path) }
                       .disabled(model.isBusy)
@@ -2955,6 +2955,9 @@ private struct GitReferenceTreeNode: Identifiable {
                     ? Color.accentColor.opacity(0.16) : Color.clear,
                   in: RoundedRectangle(cornerRadius: 5)
                 )
+                .workspaceTabHover(
+                  selected: staged ? (model.selectedPath == change.path && model.selectedDiffIsStaged) : model.selectedDiscardPaths.contains(change.path),
+                  in: RoundedRectangle(cornerRadius: 5))
             }
           }
           .padding(5)
