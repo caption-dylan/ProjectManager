@@ -22,7 +22,7 @@
       exited = !view.process.running
     }
 
-    // Ghostty ANSI palette with an opaque pure-black background, applied once so that
+    // Ghostty ANSI palette with its opaque default background, applied once so that
     // remounting a tab does not reset application-controlled terminal colors.
     private func configureTerminalAppearance() {
       func nativeColor(_ rgb: UInt32) -> NSColor {
@@ -30,7 +30,7 @@
                 green: CGFloat((rgb >> 8) & 255) / 255,
                 blue: CGFloat(rgb & 255) / 255, alpha: 1)
       }
-      let background = nativeColor(0x000000)
+      let background = nativeColor(0x282C34)
       let foreground = nativeColor(0xFFFFFF)
       view.font = NSFont(name: "JetBrainsMono-Regular", size: 13)
         ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
@@ -307,7 +307,7 @@
               }
             } else if let active, selectedWorkspaceTabID == terminalTabID(active) {
               TerminalHost(terminal: active.view)
-                .background(SwiftUI.Color.black)
+                .background(SwiftUI.Color(red: 40.0 / 255, green: 44.0 / 255, blue: 52.0 / 255))
                 .id(ObjectIdentifier(active))
             } else {
               VStack(spacing: 16) {
