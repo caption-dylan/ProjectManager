@@ -316,7 +316,7 @@ private struct InspectorColumnHeading: View {
     } label: {
       Group {
         if busy { ProgressView().controlSize(.mini) }
-        else { Image(systemName: "network") }
+        else { Image(systemName: "bolt.horizontal.circle") }
       }.workspaceIconGlyph()
     }
     .workspaceIconAction().disabled(busy)
@@ -346,7 +346,7 @@ private struct InspectorColumnHeading: View {
       Group {
         if busy { ProgressView().controlSize(.mini) }
         else {
-          Image(systemName: result.map { $0.failed ? "xmark.circle" : $0.warning ? "exclamationmark.circle" : "checkmark.circle" } ?? "network")
+          Image(systemName: result.map { $0.failed ? "xmark.circle" : $0.warning ? "exclamationmark.circle" : "checkmark.circle" } ?? "bolt.horizontal.circle")
             .foregroundStyle(result.map { $0.failed ? Color.red : $0.warning ? Color.orange : Color.green } ?? Color.primary)
         }
       }.workspaceIconGlyph()
