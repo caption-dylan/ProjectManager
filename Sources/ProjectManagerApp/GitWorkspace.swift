@@ -2178,7 +2178,7 @@ private struct GitReferenceTreeNode: Identifiable {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if !diffRows.isEmpty {
         ScrollView([.vertical, .horizontal]) {
-          LazyVStack(spacing: 1) {
+          LazyVStack(alignment: .leading, spacing: 1) {
             ForEach(diffRows) { row in
               diffLine(row)
                 .background(model.selectedDiffRowIDs.contains(row.id) ? Color.accentColor.opacity(0.18) : .clear)
@@ -2219,7 +2219,9 @@ private struct GitReferenceTreeNode: Identifiable {
           }
           .textSelection(.enabled)
           .padding(WorkspaceDesign.row)
+          .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       } else if !model.diff.isEmpty {
         ScrollView([.vertical, .horizontal]) {
           Text(model.diff)
@@ -2227,7 +2229,9 @@ private struct GitReferenceTreeNode: Identifiable {
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(WorkspaceDesign.row)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       } else if let selectedChange {
         ContentUnavailableView(
           "Git 已报告文件变更，但补丁为空",
