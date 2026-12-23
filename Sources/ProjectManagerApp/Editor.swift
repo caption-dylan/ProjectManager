@@ -1330,10 +1330,6 @@
     var body: some View {
       VStack(spacing: 0) {
         HStack(spacing: 12) {
-          Text(p?.name ?? m.projectsByID[projectID]?.name ?? "项目详情")
-            .font(.headline).lineLimit(1)
-            .frame(maxWidth: workspaceSize.width < 800 ? 100 : 160, alignment: .leading)
-            .help(p?.name ?? "项目详情")
           ViewThatFits(in: .horizontal) {
             detailNavigation(iconOnly: false)
             detailNavigation(iconOnly: true)
@@ -1544,31 +1540,39 @@
 
     private func detailNavigation(iconOnly: Bool) -> some View {
       HStack(spacing: 4) {
-        detailNavigationButton("终端", symbol: "terminal", selected: !showResources, iconOnly: iconOnly) {
+        detailNavigationButton("终端", symbol: "terminal", selected: !showResources, iconOnly: iconOnly, first: true) {
           selectedWorkspaceTabID = "terminal-home"
           showResources = false
         }
         ForEach(menuItems) { item in
           detailNavigationButton(item.title, symbol: item.symbol,
-            selected: showResources && section == item.id, iconOnly: iconOnly) {
+            selected: showResources && section == item.id, iconOnly: iconOnly, last: item.id == menuItems.last?.id) {
             section = item.id
             showResources = true
           }
         }
       }
+      .padding(3)
+      .background(Color.primary.opacity(0.025), in: Capsule())
+      .overlay { Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1) }
+      .fixedSize(horizontal: true, vertical: false)
     }
     private func detailNavigationButton(_ title: String, symbol: String, selected: Bool,
-                                        iconOnly: Bool, action: @escaping () -> Void) -> some View {
-      Button(action: action) {
+                                        iconOnly: Bool, first: Bool = false, last: Bool = false,
+                                        action: @escaping () -> Void) -> some View {
+      let shape = UnevenRoundedRectangle(topLeadingRadius: first ? 14 : 7,
+        bottomLeadingRadius: first ? 14 : 7,
+        bottomTrailingRadius: last ? 14 : 7,
+        topTrailingRadius: last ? 14 : 7)
+      return Button(action: action) {
         Group {
           if iconOnly { Image(systemName: symbol).frame(width: 20) }
           else { Label(title, systemImage: symbol) }
         }
-        .font(.callout.weight(selected ? .semibold : .medium))
-        .padding(.horizontal, 10).frame(height: 32)
-        .background(selected ? Color.accentColor.opacity(0.12) : .clear,
-                    in: RoundedRectangle(cornerRadius: 8))
-        .contentShape(RoundedRectangle(cornerRadius: 8))
+        .font(.callout.weight(selected ? .semibold : .regular))
+        .padding(.horizontal, 10).frame(height: 28)
+        .background(selected ? Color.accentColor.opacity(0.15) : Color.clear, in: shape)
+        .contentShape(shape)
       }.buttonStyle(.plain).help(title).accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
