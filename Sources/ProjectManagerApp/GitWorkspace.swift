@@ -110,7 +110,6 @@ private struct GitReferenceTreeNode: Identifiable {
   let isActive: Bool
 
   @ObservedObject var model: GitWorkspaceModel
-  @State private var commitDetailDragStartHeight: CGFloat?
   @State private var commitDetailHeight: CGFloat = 260
   private var snapshot: GitRepositorySnapshot? {
     get { model.snapshot }
@@ -721,65 +720,49 @@ private struct GitReferenceTreeNode: Identifiable {
       .padding(.horizontal, 12).padding(.vertical, 6)
       Divider()
 
-      ScrollView {
-        LazyVStack(spacing: 0) {
-          ForEach(Array(model.filteredCommitGraphRows.enumerated()), id: \.element.commit.hash) { index, row in
-            commitGraphItem(
-              row,
-              isFirstRow: index == 0,
-              isLastRow: index == model.filteredCommitGraphRows.count - 1 && !model.historyCanLoadMore
-            )
-              .onAppear {
-                guard model.historySearchText.isEmpty,
-                      index >= max(0, model.filteredCommitGraphRows.count - 25) else { return }
-                loadMoreHistoryIfNeeded()
-              }
-          }
-          if model.isLoadingMoreHistory {
-            HStack(spacing: 8) {
-              ProgressView().controlSize(.small)
-              Text("正在加载更早的提交…").font(.caption).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity).padding(12)
-          } else if model.historyCanLoadMore && model.historySearchText.isEmpty {
-            Color.clear.frame(height: 1).onAppear { loadMoreHistoryIfNeeded() }
-          } else if model.historyHasLoaded && !model.historyCanLoadMore {
-            Text("已加载全部提交记录")
-              .font(.caption2).foregroundStyle(.tertiary)
-              .frame(maxWidth: .infinity).padding(10)
-          }
-        }
-        .padding(.horizontal, 8)
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      Rectangle()
-        .fill(.quaternary)
-        .frame(height: 6)
-        .overlay {
-          Rectangle()
-            .fill(.clear)
-            .frame(height: 12)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 2)
-              .onChanged { value in
-                if commitDetailDragStartHeight == nil {
-                  commitDetailDragStartHeight = commitDetailHeight
+      NativeHistoryDetailSplit(
+        detailHeight: commitDetailHeight,
+        onResize: { commitDetailHeight = $0 },
+        top: ScrollView {
+          LazyVStack(spacing: 0) {
+            ForEach(Array(model.filteredCommitGraphRows.enumerated()), id: \.element.commit.hash) { index, row in
+              commitGraphItem(
+                row,
+                isFirstRow: index == 0,
+                isLastRow: index == model.filteredCommitGraphRows.count - 1 && !model.historyCanLoadMore
+              )
+                .onAppear {
+                  guard model.historySearchText.isEmpty,
+                        index >= max(0, model.filteredCommitGraphRows.count - 25) else { return }
+                  loadMoreHistoryIfNeeded()
                 }
-                let startHeight = commitDetailDragStartHeight ?? commitDetailHeight
-                commitDetailHeight = min(680, max(120, startHeight - value.translation.height))
-              }
-              .onEnded { _ in
-                commitDetailDragStartHeight = nil
-              })
-            .onHover { hovering in
-              if hovering { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
             }
+            if model.isLoadingMoreHistory {
+              HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("正在加载更早的提交…").font(.caption).foregroundStyle(.secondary)
+              }
+              .frame(maxWidth: .infinity).padding(12)
+            } else if model.historyCanLoadMore && model.historySearchText.isEmpty {
+              Color.clear.frame(height: 1).onAppear { loadMoreHistoryIfNeeded() }
+            } else if model.historyHasLoaded && !model.historyCanLoadMore {
+              Text("已加载全部提交记录")
+                .font(.caption2).foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity).padding(10)
+            }
+          }
+          .padding(.horizontal, 8)
         }
-      if selectedChange != nil {
-        diffPanel.frame(height: commitDetailHeight)
-      } else {
-        selectedCommitDetail.frame(height: commitDetailHeight)
-      }
+        .frame(maxWidth: .infinity, maxHeight: .infinity),
+        bottom: Group {
+          if selectedChange != nil {
+            diffPanel
+          } else {
+            selectedCommitDetail
+          }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      )
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .onAppear {
@@ -2949,3 +2932,86 @@ private struct NativeWorkingCopySplit<Leading: View, Trailing: View>: NSViewRepr
     }
   }
 }
+
+/// Native horizontal split for the commit history list and its selected-commit
+/// note/diff pane. NSSplitView owns live divider tracking; SwiftUI only receives
+/// the final detail height after the drag completes.
+private final class NativeHistoryDetailNSSplitView: NSSplitView {
+  var onDividerDragEnded: (() -> Void)?
+
+  override func mouseDown(with event: NSEvent) {
+    super.mouseDown(with: event)
+    onDividerDragEnded?()
+  }
+}
+
+private struct NativeHistoryDetailSplit<Top: View, Bottom: View>: NSViewRepresentable {
+  let detailHeight: CGFloat
+  let onResize: (CGFloat) -> Void
+  let top: Top
+  let bottom: Bottom
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator(onResize: onResize)
+  }
+
+  func makeNSView(context: Context) -> NativeHistoryDetailNSSplitView {
+    let splitView = NativeHistoryDetailNSSplitView()
+    splitView.isVertical = false
+    splitView.dividerStyle = .thin
+    splitView.delegate = context.coordinator
+
+    let topHost = NSHostingView(rootView: top)
+    let bottomHost = NSHostingView(rootView: bottom)
+    topHost.sizingOptions = []
+    bottomHost.sizingOptions = []
+    splitView.addArrangedSubview(topHost)
+    splitView.addArrangedSubview(bottomHost)
+    splitView.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
+
+    context.coordinator.splitView = splitView
+    context.coordinator.topHost = topHost
+    context.coordinator.bottomHost = bottomHost
+    splitView.onDividerDragEnded = { [weak coordinator = context.coordinator, weak splitView] in
+      guard let splitView, let bottomHost = coordinator?.bottomHost else { return }
+      coordinator?.onResize(bottomHost.frame.height)
+    }
+    return splitView
+  }
+
+  func updateNSView(_ splitView: NativeHistoryDetailNSSplitView, context: Context) {
+    let coordinator = context.coordinator
+    coordinator.onResize = onResize
+    coordinator.topHost?.rootView = top
+    coordinator.bottomHost?.rootView = bottom
+
+    guard !splitView.inLiveResize, splitView.bounds.height > 0,
+          abs(coordinator.lastAppliedDetailHeight - detailHeight) > 0.5 else { return }
+    coordinator.lastAppliedDetailHeight = detailHeight
+    splitView.setPosition(splitView.bounds.height - detailHeight, ofDividerAt: 0)
+  }
+
+  @MainActor
+  final class Coordinator: NSObject, NSSplitViewDelegate {
+    var onResize: (CGFloat) -> Void
+    weak var splitView: NativeHistoryDetailNSSplitView?
+    weak var topHost: NSHostingView<Top>?
+    weak var bottomHost: NSHostingView<Bottom>?
+    var lastAppliedDetailHeight: CGFloat = -1
+
+    init(onResize: @escaping (CGFloat) -> Void) {
+      self.onResize = onResize
+    }
+
+    func splitView(_ splitView: NSSplitView,
+                   constrainSplitPosition proposedPosition: CGFloat,
+                   ofSubviewAt dividerIndex: Int) -> CGFloat {
+      guard dividerIndex == 0 else { return proposedPosition }
+      let minimumTopHeight: CGFloat = 140
+      let minimumDetailHeight: CGFloat = 120
+      let maximumPosition = max(minimumDetailHeight, splitView.bounds.height - minimumTopHeight)
+      return min(maximumPosition, max(minimumDetailHeight, proposedPosition))
+    }
+  }
+}
+
