@@ -627,7 +627,8 @@ public enum GitManager {
 
   /// Applies only the selected changed lines to the index. `reverse` unstages the selected lines.
   public static func stageDiffRows(
-    directory: URL, executable: String, path: String, rows: [GitDiffRow], reverse: Bool = false
+    directory: URL, executable: String, path: String, rows: [GitDiffRow],
+    reverse: Bool = false, discard: Bool = false
   ) async throws {
     try validatePath(path)
     let changedRows = rows.filter { $0.kind == .addition || $0.kind == .deletion || $0.kind == .change }
@@ -672,8 +673,10 @@ public enum GitManager {
         .appendingPathComponent("ProjectManager-PartialStage-\(UUID().uuidString).patch")
       defer { try? FileManager.default.removeItem(at: temporaryPatch) }
       try patch.write(to: temporaryPatch, atomically: true, encoding: .utf8)
-      var arguments = ["apply", "--cached", "--unidiff-zero"]
-      if reverse { arguments.append("--reverse") }
+      var arguments = ["apply"]
+      if !discard { arguments.append("--cached") }
+      if reverse || discard { arguments.append("--reverse") }
+      arguments.append("--unidiff-zero")
       arguments.append(temporaryPatch.path)
       _ = try run(directory, executable, arguments)
     }.value
