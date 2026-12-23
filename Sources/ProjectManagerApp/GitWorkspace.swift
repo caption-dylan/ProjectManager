@@ -1006,6 +1006,7 @@ private struct GitReferenceTreeNode: Identifiable {
         }
       }
       gitToolbar.frame(maxWidth: .infinity)
+      ScrollView(.horizontal, showsIndicators: false) { gitToolbar }
     }
     .padding(.horizontal, WorkspaceDesign.page)
     .padding(.vertical, WorkspaceDesign.row)
@@ -1035,7 +1036,7 @@ private struct GitReferenceTreeNode: Identifiable {
       }.frame(width: 22, height: 20)
       Text(title).font(.caption2).lineLimit(1)
     }
-    .frame(width: 48, height: 40)
+    .frame(width: 62, height: 40)
     .contentShape(Rectangle())
   }
 
@@ -1063,73 +1064,43 @@ private struct GitReferenceTreeNode: Identifiable {
       gitToolbarButton("刷新", symbol: "arrow.clockwise", help: "刷新 Git 状态", disabled: model.isBusy) {
         refresh(forceFull: true)
       }
-      Menu {
-        Button("Fetch", systemImage: "arrow.down.to.line") {
-          run("Fetch") { try await GitManager.fetch(directory: directory, executable: gitExecutable) }
-        }
-        Button("Pull（仅快进）", systemImage: "arrow.down.circle") {
-          run("Pull") { try await GitManager.pull(directory: directory, executable: gitExecutable) }
-        }
-        Button("Push", systemImage: "arrow.up.to.line") {
-          run("Push") { try await GitManager.push(directory: directory, executable: gitExecutable) }
-        }
-        if let snapshot = model.snapshot {
-          Menu("合并分支", systemImage: "arrow.triangle.merge") {
-            ForEach(snapshot.branches.filter { $0 != snapshot.branch }, id: \.self) { branch in
-              Button(branch) {
-                run("合并分支 \(branch)") {
-                  try await GitManager.merge(directory: directory, executable: gitExecutable, branch: branch)
-                }
-              }
-            }
-          }
-          .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-        }
-        Divider()
-        Button("保存 Stash…", systemImage: "archivebox") {
-          saveStash()
-        }
-        .disabled(model.rebaseInProgress || model.cherryPickInProgress)
-        Button("管理 Stash…", systemImage: "tray.full") {
-          loadStashes()
-          model.showStashPanel = true
-        }
-        .disabled(model.rebaseInProgress || model.cherryPickInProgress)
-        Button("Rebase…", systemImage: "arrow.trianglehead.branch") {
-          model.rebaseTarget = model.snapshot?.branches.first(where: { $0 != model.snapshot?.branch })
-            ?? model.snapshot?.remoteBranches.first ?? ""
-          model.showRebasePanel = true
-        }
-        .disabled(model.cherryPickInProgress)
-        if model.rebaseInProgress {
-          Divider()
-          Button("继续 Rebase", systemImage: "arrow.right.circle") {
+      gitToolbarButton("保存 Stash", symbol: "archivebox", help: "保存 Stash", disabled: model.isBusy || model.rebaseInProgress || model.cherryPickInProgress) {
+        saveStash()
+      }
+      gitToolbarButton("管理 Stash", symbol: "tray.full", help: "管理 Stash", disabled: model.isBusy || model.rebaseInProgress || model.cherryPickInProgress) {
+        loadStashes()
+        model.showStashPanel = true
+      }
+      gitToolbarButton("Rebase", symbol: "arrow.trianglehead.branch", help: "Rebase", disabled: model.isBusy || model.cherryPickInProgress) {
+        model.rebaseTarget = model.snapshot?.branches.first(where: { $0 != model.snapshot?.branch })
+          ?? model.snapshot?.remoteBranches.first ?? ""
+        model.showRebasePanel = true
+      }
+      if model.rebaseInProgress {
+        Menu {
+          Button("继续 Rebase") {
             run("继续 Rebase") { try await GitManager.rebaseContinue(directory: directory, executable: gitExecutable) }
           }
-          Button("跳过当前提交", systemImage: "forward.end") {
+          Button("跳过当前提交") {
             run("跳过 Rebase 提交") { try await GitManager.rebaseSkip(directory: directory, executable: gitExecutable) }
           }
-          Button("终止 Rebase", systemImage: "xmark.circle", role: .destructive) {
+          Button("终止 Rebase", role: .destructive) {
             run("终止 Rebase") { try await GitManager.rebaseAbort(directory: directory, executable: gitExecutable) }
           }
-        }
-        if model.cherryPickInProgress {
-          Divider()
+        } label: { gitToolbarLabel("处理中", symbol: "exclamationmark.circle") }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(model.isBusy)
+      }
+      if model.cherryPickInProgress {
+        Menu {
           Button("继续 Cherry-pick") {
             run("继续 Cherry-pick") { try await GitManager.cherryPickContinue(directory: directory, executable: gitExecutable) }
           }
           Button("终止 Cherry-pick", role: .destructive) {
             run("终止 Cherry-pick") { try await GitManager.cherryPickAbort(directory: directory, executable: gitExecutable) }
           }
-        }
-      } label: {
-        gitToolbarLabel("更多", symbol: "ellipsis.circle")
+        } label: { gitToolbarLabel("遴选中", symbol: "exclamationmark.circle") }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(model.isBusy)
       }
-      .menuStyle(.borderlessButton)
-      .menuIndicator(.hidden)
-      .fixedSize()
-      .disabled(model.isBusy)
-      .accessibilityLabel("更多 Git 操作")
     }
     .padding(3)
     .background(Color.primary.opacity(0.025), in: Capsule())
@@ -1355,7 +1326,6 @@ private struct GitReferenceTreeNode: Identifiable {
       localBranchReferenceSection(value)
       remoteBranchReferenceSections
       tagReferenceSection(value)
-      stashReferenceSection
     }
     .padding(.horizontal, 8)
     .padding(.bottom, WorkspaceDesign.page)
@@ -1614,16 +1584,6 @@ private struct GitReferenceTreeNode: Identifiable {
       }
       .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
       Button("复制标签名称", systemImage: "doc.on.doc") { copyToPasteboard(tag) }
-    }
-  }
-
-  private var stashReferenceSection: some View {
-    referenceSection("储藏", symbol: "archivebox") {
-      referenceItem("Stash 管理", symbol: "tray.full", detail: nil, selected: false) {
-        loadStashes()
-        model.showStashPanel = true
-      }
-      .padding(.leading, 22)
     }
   }
 
