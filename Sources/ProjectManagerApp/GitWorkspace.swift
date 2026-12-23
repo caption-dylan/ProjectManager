@@ -55,6 +55,8 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var workingCopyListWidth: CGFloat = 345
   @Published var pendingDropStashReference: String?
   @Published var pendingDeleteBranch: String?
+  @Published var historicalSelectedRows: Set<Int> = []
+  var historicalAnchor: Int?
   @Published var selectedCommitFiles: [GitCommitFile] = []
   @Published var selectedCommitFilePath: String?
   @Published var selectedCommitFileDiff: String = ""
@@ -1756,6 +1758,8 @@ private struct GitReferenceTreeNode: Identifiable {
                   }
                   .buttonStyle(.plain)
                   .contextMenu {
+                    Button("回滚此文件", systemImage: "arrow.uturn.backward") { rollbackHistoricalFile(file.path) }
+                      .disabled(model.isBusy)
                     Button("复制相对路径", systemImage: "doc.on.doc") { copyToPasteboard(file.path) }
                     Button("复制绝对路径", systemImage: "folder") {
                       copyToPasteboard(directory.appendingPathComponent(file.path).standardizedFileURL.path)
@@ -1781,6 +1785,12 @@ private struct GitReferenceTreeNode: Identifiable {
               if let file = model.selectedCommitFiles.first(where: { $0.path == model.selectedCommitFilePath }) {
                 Text(file.statusLabel)
                   .font(.caption2).foregroundStyle(commitFileStatusColor(file.status))
+                Menu {
+                  Button("回滚此文件", systemImage: "arrow.uturn.backward") { rollbackHistoricalFile(file.path) }
+                } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(model.isBusy || model.isLoadingSelectedCommitFileDiff)
               }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
@@ -1791,9 +1801,10 @@ private struct GitReferenceTreeNode: Identifiable {
             } else if !selectedCommitFileDiffRows.isEmpty {
               ScrollView([.vertical, .horizontal]) {
                 LazyVStack(spacing: 1) {
-                  ForEach(selectedCommitFileDiffRows) { row in diffLine(row) }
+                  ForEach(selectedCommitFileDiffRows.filter { $0.kind != .header || $0.leftText.hasPrefix("@@") }) { row in
+                    historicalDiffLine(row)
+                  }
                 }
-                .textSelection(.enabled)
                 .padding(WorkspaceDesign.row)
               }
             } else if !model.selectedCommitFileDiff.isEmpty {
@@ -1811,6 +1822,67 @@ private struct GitReferenceTreeNode: Identifiable {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       }
+    }
+  }
+
+  private func clearHistoricalSelection() {
+    model.historicalSelectedRows.removeAll()
+    model.historicalAnchor = nil
+  }
+
+  private func selectHistoricalRow(_ row: GitDiffRow) {
+    let rows = selectedCommitFileDiffRows.filter { $0.kind == .addition || $0.kind == .deletion }
+    guard let target = rows.firstIndex(of: row) else { clearHistoricalSelection(); return }
+    let flags = NSEvent.modifierFlags
+    if flags.contains(.shift), let anchor = model.historicalAnchor,
+       let start = rows.firstIndex(where: { $0.id == anchor }) {
+      model.historicalSelectedRows = Set(rows[min(start, target)...max(start, target)].map(\.id))
+    } else if flags.contains(.command) {
+      if model.historicalSelectedRows.contains(row.id) { model.historicalSelectedRows.remove(row.id) }
+      else { model.historicalSelectedRows.insert(row.id) }
+      model.historicalAnchor = row.id
+    } else {
+      model.historicalSelectedRows = [row.id]
+      model.historicalAnchor = row.id
+    }
+  }
+
+  private func historicalDiffLine(_ row: GitDiffRow) -> some View {
+    if row.kind == .header {
+      let selected = selectedCommitFileDiffRows.filter { model.historicalSelectedRows.contains($0.id) }
+      let block = Array(selectedCommitFileDiffRows.drop(while: { $0.id != row.id }).dropFirst().prefix(while: { $0.kind != .header })).filter { $0.kind == .addition || $0.kind == .deletion }
+      let actionRows = selected.isEmpty ? block : selected
+      return AnyView(HStack {
+        Text("代码块").font(.caption).foregroundStyle(.secondary)
+        Spacer()
+        Button(selected.isEmpty ? "回滚区块" : (selected.count == 1 ? "回滚行" : "回滚所选行")) {
+          guard let path = model.selectedCommitFilePath,
+                Set(selected.map(\.id)) == model.historicalSelectedRows else { return }
+          rollbackHistoricalFile(path, rows: actionRows)
+        }
+        .buttonStyle(.borderless)
+        .disabled(model.isBusy || actionRows.isEmpty)
+      }.padding(8).background(Color.secondary.opacity(0.08)))
+    }
+    return AnyView(diffLine(row)
+      .overlay(model.historicalSelectedRows.contains(row.id) ? Color.accentColor.opacity(0.28) : Color.clear)
+      .contentShape(Rectangle())
+      .onTapGesture { selectHistoricalRow(row) })
+  }
+
+  private func rollbackHistoricalFile(_ path: String, rows: [GitDiffRow]? = nil) {
+    guard let hash = model.selectedCommitHash, !model.isBusy else { return }
+    let expected = path == model.selectedCommitFilePath ? model.selectedCommitFileDiff : nil
+    let alert = NSAlert()
+    alert.messageText = rows == nil ? "回滚此文件？" : "回滚指定变更？"
+    alert.informativeText = "将历史提交的指定变更反向应用到当前工作区，不会自动提交。"
+    alert.addButton(withTitle: "回滚")
+    alert.addButton(withTitle: "取消")
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    clearHistoricalSelection()
+    run("回滚历史文件变更") {
+      try await GitManager.rollbackCommitFile(directory: directory, executable: gitExecutable,
+        commit: hash, path: path, rows: rows, expectedDiff: expected)
     }
   }
 
@@ -2047,6 +2119,7 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private func loadSelectedCommitDiff() {
+    clearHistoricalSelection()
     guard let commit = selectedCommit else {
       model.selectedCommitFiles = []
       model.selectedCommitFilePath = nil
@@ -2077,6 +2150,7 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private func loadSelectedCommitFileDiff(_ path: String) {
+    clearHistoricalSelection()
     guard let hash = model.selectedCommitHash else { return }
     model.selectedCommitFilePath = path
     setSelectedCommitFileDiff("")
