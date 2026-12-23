@@ -1543,7 +1543,7 @@ private struct GitReferenceTreeNode: Identifiable {
   private func branchGraphColor(_ branch: String) -> Color {
     let matchingRow = model.filteredCommitGraphRows.first { row in
       row.commit.decorations.contains { decoration in
-        decoration == branch || decoration.hasSuffix("-> \\(branch)")
+        decoration == branch || decoration.hasSuffix("-> \(branch)")
       }
     }
     return graphColor(matchingRow?.laneColor ?? 0)
