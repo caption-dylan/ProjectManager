@@ -1032,6 +1032,7 @@ private struct GitReferenceTreeNode: Identifiable {
       symbol: "arrow.branch",
       detail: nil,
       selected: model.navigatedReference == "refs/remotes/\(branch)",
+      isLoading: model.loadingRemoteBranchNavigation == branch,
       action: {
         model.showingWorkingCopy = false
         let ref = "refs/remotes/\(branch)"
@@ -1154,11 +1155,16 @@ private struct GitReferenceTreeNode: Identifiable {
   private func referenceItem(
     _ title: String, symbol: String, detail: String?, selected: Bool,
     selectedColor: Color = .accentColor,
+    isLoading: Bool = false,
     action: @escaping () -> Void, doubleClick: (() -> Void)? = nil
   ) -> some View {
     Button(action: action) {
       HStack(spacing: 7) {
-        Image(systemName: symbol).frame(width: 15)
+        if isLoading {
+          ProgressView().controlSize(.small).frame(width: 15, height: 15)
+        } else {
+          Image(systemName: symbol).frame(width: 15)
+        }
         Text(title).lineLimit(1).truncationMode(.middle)
         Spacer(minLength: 2)
         if let detail {
