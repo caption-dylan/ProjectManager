@@ -2890,7 +2890,7 @@ private struct GitReferenceTreeNode: Identifiable {
        let targetIndex = selectableRows.firstIndex(where: { $0.id == row.id }) {
       let lower = min(anchorIndex, targetIndex)
       let upper = max(anchorIndex, targetIndex)
-      model.selectedDiffRowIDs = Set(selectableRows[lower...upper].map(\\.id))
+      model.selectedDiffRowIDs = Set(selectableRows[lower...upper].map(\.id))
     } else {
       model.selectedDiffRowIDs = [row.id]
       model.diffSelectionAnchorRowID = row.id
