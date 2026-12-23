@@ -54,6 +54,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var selectedDiscardPaths: Set<String> = []
   var discardSelectionAnchor: String?
   @Published var workingCopyListWidth: CGFloat = 345
+  @Published var workingCopyPathWidth: CGFloat = 104
   @Published var historyFileListWidth: CGFloat = 245
   @Published var pendingDropStashReference: String?
   @Published var pendingDeleteBranch: String?
@@ -384,6 +385,7 @@ private struct GitReferenceTreeNode: Identifiable {
                 onResize: { model.workingCopyListWidth = $0 },
                 leading: workingCopyFileList(snapshot),
                 trailing: fileStatusWorkspace(snapshot)
+                  .contentShape(Rectangle())
                   .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection() })
               )
             } else {
@@ -701,6 +703,8 @@ private struct GitReferenceTreeNode: Identifiable {
     VStack(spacing: 0) {
       changeSection("已暂存文件", changes: value.staged, staged: true)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection() })
       Divider()
       changeSection("未暂存文件", changes: value.unstaged, staged: false)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2261,9 +2265,11 @@ private struct GitReferenceTreeNode: Identifiable {
       .contentShape(Rectangle())
       .onTapGesture { clearWorkingCopyFileSelection() }
 
-      HStack(spacing: 8) {
+      HStack(spacing: 0) {
         Text("文件名").frame(maxWidth: .infinity, alignment: .leading)
-        Text("路径").frame(width: 104, alignment: .leading)
+        WorkingCopyColumnHandle(width: $model.workingCopyPathWidth, maximum: max(44, model.workingCopyListWidth - 125))
+        Text("路径").frame(width: min(model.workingCopyPathWidth, max(44, model.workingCopyListWidth - 125)), alignment: .leading)
+        Color.clear.frame(width: 17)
       }
       .font(.caption2.weight(.semibold))
       .foregroundStyle(.secondary)
@@ -2339,9 +2345,7 @@ private struct GitReferenceTreeNode: Identifiable {
                         .lineLimit(1)
                         .truncationMode(.middle)
                       Spacer(minLength: 3)
-                      Text(change.statusLabel)
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(.secondary)
+
                     }
                   }
                   .padding(.horizontal, 7)
@@ -2395,7 +2399,7 @@ private struct GitReferenceTreeNode: Identifiable {
                   .foregroundStyle(.tertiary)
                   .lineLimit(1)
                   .truncationMode(.middle)
-                  .frame(width: 104, alignment: .leading)
+                  .frame(width: min(model.workingCopyPathWidth, max(44, model.workingCopyListWidth - 125)), alignment: .leading)
                   Button {
                     run(staged ? "取消暂存文件" : "暂存文件") {
                       if staged {
@@ -3317,6 +3321,27 @@ private struct GitReferenceTreeNode: Identifiable {
 /// Keeps high-frequency divider drag state out of GitWorkspace so resizing the
 /// working-copy file list does not invalidate the repository sidebar, header,
 /// commit bar, and other expensive workspace content on every mouse event.
+private struct WorkingCopyColumnHandle: View {
+  @Binding var width: CGFloat
+  let maximum: CGFloat
+  @State private var startWidth: CGFloat?
+  var body: some View {
+    Rectangle().fill(Color.secondary.opacity(0.35))
+      .frame(width: 1)
+      .padding(.horizontal, 4)
+      .contentShape(Rectangle())
+      .onHover { hovering in
+        if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+      }
+      .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+        .onChanged { value in
+          if startWidth == nil { startWidth = min(width, maximum) }
+          width = min(maximum, max(44, (startWidth ?? width) - value.translation.width))
+        }
+        .onEnded { _ in startWidth = nil })
+  }
+}
+
 private struct UnstagedSelectionKeyboard: ViewModifier {
   let enabled: Bool
   let focused: FocusState<Bool>.Binding
