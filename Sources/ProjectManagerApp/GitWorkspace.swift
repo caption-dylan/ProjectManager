@@ -836,16 +836,24 @@ private struct GitReferenceTreeNode: Identifiable {
               .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection(); clearAllDiffSelections() })
             Rectangle().fill(.quaternary).frame(width: 1)
             if model.showingWorkingCopy {
-              NativeWorkingCopySplit(
-                width: model.workingCopyListWidth,
-                onResize: { model.workingCopyListWidth = $0 },
-                leading: workingCopyFileList(snapshot)
-                  .contentShape(Rectangle())
-                  .simultaneousGesture(TapGesture().onEnded { clearAllDiffSelections() }),
-                trailing: fileStatusWorkspace(snapshot)
-                  .contentShape(Rectangle())
-                  .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection() })
-              )
+              VStack(spacing: 0) {
+                NativeWorkingCopySplit(
+                  width: model.workingCopyListWidth,
+                  onResize: { model.workingCopyListWidth = $0 },
+                  leading: workingCopyFileList(snapshot)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { clearAllDiffSelections() }),
+                  trailing: fileStatusWorkspace(snapshot)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection() })
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Divider()
+                commitBar(snapshot)
+                  .fixedSize(horizontal: false, vertical: true)
+                  .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection(); clearAllDiffSelections() })
+              }
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
               commitHistoryWorkspace(snapshot)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1156,10 +1164,7 @@ private struct GitReferenceTreeNode: Identifiable {
       Divider()
       changeSection("未暂存文件", changes: value.unstaged, staged: false)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-      Divider()
-      commitBar(value)
-        .fixedSize(horizontal: false, vertical: true)
-        .simultaneousGesture(TapGesture().onEnded { clearUnstagedSelection(); clearAllDiffSelections() })
+
     }
     .background(Color(nsColor: .controlBackgroundColor).opacity(0.42))
   }
@@ -3043,10 +3048,11 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func commitBar(_ value: GitRepositorySnapshot) -> some View {
     VStack(spacing: 7) {
+      TextField("输入 Commit Message…", text: $model.commitMessage, axis: .vertical)
+        .textFieldStyle(.roundedBorder)
+        .lineLimit(2...2)
+        .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress || value.staged.isEmpty)
       HStack(spacing: 8) {
-        TextField("输入 Commit Message…", text: $model.commitMessage)
-          .textFieldStyle(.roundedBorder)
-          .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress || value.staged.isEmpty)
         Button {
           run(model.pushAfterCommit ? "提交并推送" : "Commit") {
             try await GitManager.commit(directory: directory, executable: gitExecutable, message: model.commitMessage)
@@ -3061,8 +3067,6 @@ private struct GitReferenceTreeNode: Identifiable {
         .workspacePrimaryAction()
         .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress || value.staged.isEmpty ||
                   model.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-      }
-      HStack(spacing: 8) {
         Toggle("立即推送变更到远端", isOn: $model.pushAfterCommit)
           .toggleStyle(.checkbox)
           .font(.caption)
@@ -3070,9 +3074,6 @@ private struct GitReferenceTreeNode: Identifiable {
         Spacer()
         Label(value.upstream ?? "未关联远程分支", systemImage: "arrow.triangle.branch")
           .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-      }
-      HStack(spacing: 8) {
-        Spacer()
         if value.ahead > 0 {
           Label("\(value.ahead) 待推送", systemImage: "arrow.up")
             .font(.caption).foregroundStyle(.secondary)
