@@ -547,9 +547,17 @@
           branches[t] = "test"
         }
       } label: {
-        Image(systemName: buildSymbol(status))
-          .foregroundStyle(status.isEmpty ? Color.primary : buildColor(status))
-          .workspaceIconGlyph()
+        Group {
+          if busy {
+            ProgressView().controlSize(.regular).tint(Color.accentColor)
+          } else {
+            Image(systemName: buildSymbol(status))
+              .foregroundStyle(status.isEmpty ? Color.primary : buildColor(status))
+          }
+        }
+        .workspaceIconGlyph()
+        .background(busy ? Color.accentColor.opacity(0.16) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius))
       }.workspaceIconAction()
         .workspaceTooltip(t.title + " · " + statusText + (busy ? " · 点击详情" : " · 点击构建"))
         .accessibilityLabel(t.title + (busy ? " 构建详情" : " 构建")).accessibilityValue(statusText)
