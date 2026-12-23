@@ -39,8 +39,8 @@
       view.nativeForegroundColor = foreground
       view.caretColor = foreground
       view.caretTextColor = background
-      // Ghostty defaults: blinking block, focus-aware outline, reset blink on input.
-      view.setCursorStyle(.blinkBlock)
+      // Match the user's Ghostty cursor: blinking vertical bar when focused.
+      view.setCursorStyle(.blinkBar)
       view.caretViewTracksFocus = true
       view.cursorBlinkResetsOnInput = true
       view.selectedTextBackgroundColor = foreground
