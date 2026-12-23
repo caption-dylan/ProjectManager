@@ -1057,7 +1057,9 @@ private struct GitReferenceTreeNode: Identifiable {
         } else {
           model.loadingRemoteBranchNavigation = branch
           model.pendingRemoteBranchNavigation = branch
-          loadHistory(ref: nil)
+          // Keep the current all-branches graph visible while refreshing its
+          // data and resolving this remote ref's tip commit.
+          loadHistory(ref: nil, preservingExisting: true)
         }
       },
       doubleClick: {
@@ -1933,8 +1935,10 @@ private struct GitReferenceTreeNode: Identifiable {
       } catch {
         guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
         model.historyHasLoaded = true
-        model.historyCommits = []
-        rebuildCommitGraphCache()
+        if !preservingExisting {
+          model.historyCommits = []
+          rebuildCommitGraphCache()
+        }
         model.historyCanLoadMore = false
         model.isLoadingCommitDiff = false
         model.pendingRemoteBranchNavigation = nil
