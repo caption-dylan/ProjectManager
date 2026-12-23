@@ -1898,23 +1898,26 @@ private struct GitReferenceTreeNode: Identifiable {
         if let pendingBranch {
           let reference = "refs/remotes/\(pendingBranch)"
           let targetHash = try await GitManager.resolveCommitHash(directory: directory, executable: gitExecutable, reference: reference)
-          while !commits.contains(where: { $0.hash == targetHash }), commits.count % 100 == 0, !commits.isEmpty {
+          var pageOffset = fetchedCount
+          targetCommit = commits.first(where: { $0.hash == targetHash })
+          while targetCommit == nil && pageOffset > 0 {
             let page = try await GitManager.commitHistoryPage(
               directory: directory, executable: gitExecutable, ref: ref,
-              offset: commits.count, limit: 100, includeRemoteBranches: true
+              offset: pageOffset, limit: 100, includeRemoteBranches: true
             )
             guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
-            if page.isEmpty { break }
-            commits.append(contentsOf: page)
+            guard !page.isEmpty else { break }
+            var knownHashes = Set(commits.map(\.hash))
+            commits.append(contentsOf: page.filter { knownHashes.insert($0.hash).inserted })
+            pageOffset += page.count
+            targetCommit = commits.first(where: { $0.hash == targetHash })
             if page.count < 100 { break }
           }
-          targetCommit = commits.first(where: { $0.hash == targetHash })
-          // Pagination above may have found the SHA outside the first page.
-          // Publish the expanded history before rebuilding graph rows so the
-          // destination actually exists in the ScrollView's data source.
+          // Publish every fetched page before graph generation; otherwise the
+          // selected SHA can exist only in this local array and never get a row.
           model.historyCommits = commits
-          model.historyOffset = commits.count
-          model.historyCanLoadMore = commits.count >= 100
+          model.historyOffset = pageOffset
+          model.historyCanLoadMore = pageOffset > 0 && (pageOffset % 100 == 0)
         }
         rebuildCommitGraphCache()
         if let pendingBranch {
