@@ -267,14 +267,16 @@
             WorkspaceActionDivider()
           }
           if !tab.workspaceTabOrder.isEmpty {
+            GeometryReader { viewport in
             ScrollViewReader { reader in
               ScrollView(.horizontal) {
                 HStack(spacing: 4) {
                   ForEach(tab.workspaceTabOrder, id: \.self) { id in
-                    workspaceChip(id).id(id)
+                    workspaceChip(id, viewportWidth: viewport.size.width).id(id)
                   }
                 }
               }
+              .coordinateSpace(name: "workspaceTabViewport")
               .scrollIndicators(.hidden)
               .task(id: selectedWorkspaceTabID) {
                 let id = selectedWorkspaceTabID
@@ -284,6 +286,7 @@
                       tab.workspaceTabOrder.contains(id) else { return }
                 reader.scrollTo(id, anchor: id == tab.workspaceTabOrder.last ? .trailing : .center)
               }
+            }
             }
           } else {
             Spacer(minLength: 0)
@@ -379,13 +382,13 @@
       }
     }
 
-    @ViewBuilder private func workspaceChip(_ id: String) -> some View {
+    @ViewBuilder private func workspaceChip(_ id: String, viewportWidth: CGFloat) -> some View {
       if let session = sessions.first(where: { $0.workspaceTabID == id }) {
-        workspaceChip(id: id, title: session.exited ? session.title + "（已退出）" : session.title,
+        workspaceChip(id: id, viewportWidth: viewportWidth, title: session.exited ? session.title + "（已退出）" : session.title,
           symbol: "terminal", closeLabel: "关闭 " + session.title,
           select: { show(session) }, close: { close(session) })
       } else if let gitTab = gitTabs.first(where: { $0.id == id }) {
-        workspaceChip(id: id, title: "Git · \(gitTab.repositoryName)",
+        workspaceChip(id: id, viewportWidth: viewportWidth, title: "Git · \(gitTab.repositoryName)",
           symbol: "point.3.connected.trianglepath.dotted",
           closeLabel: "关闭 \(gitTab.repositoryName) Git 标签") {
           gitTab.model.close()
@@ -396,7 +399,7 @@
           }
         }
       } else if let i18nTab = internationalizationTabs.first(where: { $0.id == id }) {
-        workspaceChip(id: id, title: i18nTab.name, symbol: "globe",
+        workspaceChip(id: id, viewportWidth: viewportWidth, title: i18nTab.name, symbol: "globe",
           closeLabel: "关闭 \(i18nTab.name) 国际化标签") {
           internationalizationTabs.removeAll { $0.id == id }
           tab.removeWorkspaceTab(id)
@@ -407,13 +410,8 @@
       }
     }
 
-    private func workspaceChip(id: String, title: String, symbol: String,
+    private func workspaceChip(id: String, viewportWidth: CGFloat, title: String, symbol: String,
                                closeLabel: String, select: (() -> Void)? = nil, close: @escaping () -> Void) -> some View {
-      let shape = UnevenRoundedRectangle(
-        topLeadingRadius: project == nil && id == tab.workspaceTabOrder.first ? 14 : 7,
-        bottomLeadingRadius: project == nil && id == tab.workspaceTabOrder.first ? 14 : 7,
-        bottomTrailingRadius: id == tab.workspaceTabOrder.last ? 14 : 7,
-        topTrailingRadius: id == tab.workspaceTabOrder.last ? 14 : 7)
       return HStack(spacing: 3) {
         Button { if let select { select() } else { selectedWorkspaceTabID = id } } label: {
           Label(title, systemImage: symbol)
@@ -431,10 +429,35 @@
       }
       .padding(.horizontal, 7)
       .frame(width: min(220, max(126, ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width) + 88)), height: 28)
-      .background(selectedWorkspaceTabID == id ? Color.accentColor.opacity(0.15) : Color.clear,
-                  in: shape)
-      .workspaceTabHover(selected: selectedWorkspaceTabID == id, in: shape)
+      .modifier(WorkspaceChipEdgeStyle(
+        selected: selectedWorkspaceTabID == id,
+        first: project == nil && id == tab.workspaceTabOrder.first,
+        last: id == tab.workspaceTabOrder.last,
+        viewportWidth: viewportWidth))
       .workspaceTooltip(title)
+    }
+
+    private struct WorkspaceChipEdgeStyle: ViewModifier {
+      let selected: Bool
+      let first: Bool
+      let last: Bool
+      let viewportWidth: CGFloat
+      @State private var touchesTrailingEdge = false
+
+      func body(content: Content) -> some View {
+        let trailing: CGFloat = last && touchesTrailingEdge ? 14 : 7
+        let shape = UnevenRoundedRectangle(
+          topLeadingRadius: first ? 14 : 7,
+          bottomLeadingRadius: first ? 14 : 7,
+          bottomTrailingRadius: trailing,
+          topTrailingRadius: trailing)
+        content
+          .background(selected ? Color.accentColor.opacity(0.15) : Color.clear, in: shape)
+          .workspaceTabHover(selected: selected, in: shape)
+          .onGeometryChange(for: Bool.self) { geometry in
+            last && abs(geometry.frame(in: .named("workspaceTabViewport")).maxX - viewportWidth) <= 1
+          } action: { touchesTrailingEdge = $0 }
+      }
     }
 
     private func terminalTabID(_ session: ProjectTerminalSession) -> String {
