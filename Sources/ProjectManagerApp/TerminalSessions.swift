@@ -84,8 +84,37 @@
   // The view lives on ProjectTerminalSession, so tab switches only re-mount it.
   private struct TerminalHost: NSViewRepresentable {
     let terminal: LocalProcessTerminalView
-    func makeNSView(context: Context) -> LocalProcessTerminalView { terminal }
-    func updateNSView(_ nsView: LocalProcessTerminalView, context: Context) {}
+
+    final class FocusContainer: NSView {
+      weak var terminal: LocalProcessTerminalView?
+      private var focusGeneration = 0
+
+      override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        focusGeneration += 1
+        guard let window else { return }
+        let generation = focusGeneration
+        DispatchQueue.main.async { [weak self, weak window] in
+          guard let self, let window, self.window === window,
+                self.focusGeneration == generation,
+                let terminal = self.terminal, terminal.window === window,
+                !self.isHiddenOrHasHiddenAncestor, window.isKeyWindow else { return }
+          window.makeFirstResponder(terminal)
+        }
+      }
+    }
+
+    func makeNSView(context: Context) -> FocusContainer {
+      let container = FocusContainer()
+      container.terminal = terminal
+      terminal.removeFromSuperview()
+      terminal.frame = container.bounds
+      terminal.autoresizingMask = [.width, .height]
+      container.addSubview(terminal)
+      return container
+    }
+
+    func updateNSView(_ nsView: FocusContainer, context: Context) {}
   }
 
   @MainActor private struct TerminalChip: View {
