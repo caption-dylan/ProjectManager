@@ -989,7 +989,29 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private var header: some View {
-    HStack(spacing: 10) {
+    ViewThatFits(in: .horizontal) {
+      ZStack {
+        HStack {
+          gitHeaderIdentity.frame(maxWidth: 180, alignment: .leading)
+          Spacer(minLength: 0)
+        }
+        HStack(spacing: 0) {
+          Color.clear.frame(width: 190, height: 1)
+          Spacer(minLength: 0)
+          gitToolbar
+          Spacer(minLength: 0)
+          Color.clear.frame(width: 190, height: 1)
+        }
+      }
+      gitToolbar.frame(maxWidth: .infinity)
+    }
+    .padding(.horizontal, WorkspaceDesign.page)
+    .padding(.vertical, WorkspaceDesign.row)
+    .background(.bar)
+  }
+
+  private var gitHeaderIdentity: some View {
+    HStack(spacing: 8) {
       Image(systemName: "point.3.connected.trianglepath.dotted")
         .font(.system(size: 18, weight: .semibold))
         .foregroundStyle(Color.accentColor)
@@ -999,45 +1021,46 @@ private struct GitReferenceTreeNode: Identifiable {
         Text("\(projectName) · \(repository.displayName)").font(.headline).lineLimit(1)
         Text(directory.path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }
-      Spacer()
-      WorkspaceIconButton(symbol: "arrow.down.to.line", title: "Fetch 远程更新") {
+    }
+    .help(directory.path)
+  }
+
+  private func gitToolbarLabel(_ title: String, symbol: String, loading: Bool = false) -> some View {
+    VStack(spacing: 3) {
+      Group {
+        if loading { ProgressView().controlSize(.small).tint(.white) }
+        else { Image(systemName: symbol).font(.system(size: 16, weight: .medium)) }
+      }.frame(width: 22, height: 20)
+      Text(title).font(.caption2).lineLimit(1)
+    }
+    .frame(width: 48, height: 40)
+    .contentShape(Rectangle())
+  }
+
+  private func gitToolbarButton(_ title: String, symbol: String, help: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      gitToolbarLabel(title, symbol: symbol, loading: model.toolbarLoadingOperation == title)
+    }
+    .buttonStyle(.plain)
+    .disabled(disabled)
+    .workspaceTooltip(help)
+    .accessibilityLabel(help)
+  }
+
+  private var gitToolbar: some View {
+    HStack(spacing: 3) {
+      gitToolbarButton("Fetch", symbol: "arrow.down.to.line", help: "Fetch 远程更新", disabled: model.isBusy) {
         run("Fetch") { try await GitManager.fetch(directory: directory, executable: gitExecutable) }
       }
-      .disabled(model.isBusy)
-      .opacity(model.toolbarLoadingOperation == "Fetch" ? 0 : 1)
-      .overlay {
-        if model.toolbarLoadingOperation == "Fetch" {
-          ProgressView().controlSize(.small)
-            .frame(width: 28, height: 28)
-            .accessibilityLabel("正在 Fetch")
-        }
-      }
-      WorkspaceIconButton(symbol: "arrow.down.circle", title: "Pull 拉取更新") {
+      gitToolbarButton("Pull", symbol: "arrow.down.circle", help: "Pull 拉取更新", disabled: model.isBusy || model.rebaseInProgress || model.cherryPickInProgress) {
         run("Pull") { try await GitManager.pull(directory: directory, executable: gitExecutable) }
       }
-      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-      .opacity(model.toolbarLoadingOperation == "Pull" ? 0 : 1)
-      .overlay {
-        if model.toolbarLoadingOperation == "Pull" {
-          ProgressView().controlSize(.small)
-            .frame(width: 28, height: 28)
-            .accessibilityLabel("正在 Pull")
-        }
-      }
-      WorkspaceIconButton(symbol: "arrow.up.to.line", title: "Push 推送提交") {
+      gitToolbarButton("Push", symbol: "arrow.up.to.line", help: "Push 推送提交", disabled: model.isBusy || model.rebaseInProgress || model.cherryPickInProgress) {
         run("Push") { try await GitManager.push(directory: directory, executable: gitExecutable) }
       }
-      .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress)
-      .opacity(model.toolbarLoadingOperation == "Push" ? 0 : 1)
-      .overlay {
-        if model.toolbarLoadingOperation == "Push" {
-          ProgressView().controlSize(.small)
-            .frame(width: 28, height: 28)
-            .accessibilityLabel("正在 Push")
-        }
+      gitToolbarButton("刷新", symbol: "arrow.clockwise", help: "刷新 Git 状态", disabled: model.isBusy) {
+        refresh(forceFull: true)
       }
-      WorkspaceIconButton(symbol: "arrow.clockwise", title: "刷新 Git 状态") { refresh(forceFull: true) }
-        .disabled(model.isBusy)
       Menu {
         Button("Fetch", systemImage: "arrow.down.to.line") {
           run("Fetch") { try await GitManager.fetch(directory: directory, executable: gitExecutable) }
@@ -1098,17 +1121,18 @@ private struct GitReferenceTreeNode: Identifiable {
           }
         }
       } label: {
-        Image(systemName: "ellipsis.circle")
-          .font(.system(size: 16, weight: .medium))
-          .frame(width: 30, height: 30)
-          .contentShape(Rectangle())
+        gitToolbarLabel("更多", symbol: "ellipsis.circle")
       }
       .menuStyle(.borderlessButton)
+      .menuIndicator(.hidden)
+      .fixedSize()
       .disabled(model.isBusy)
+      .accessibilityLabel("更多 Git 操作")
     }
-    .padding(.horizontal, WorkspaceDesign.page)
-    .padding(.vertical, WorkspaceDesign.row)
-    .background(.bar)
+    .padding(3)
+    .background(Color.primary.opacity(0.025), in: Capsule())
+    .overlay { Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1).allowsHitTesting(false) }
+    .fixedSize(horizontal: true, vertical: false)
   }
 
 
