@@ -50,6 +50,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var historyShowsAllBranches: Bool = true
   @Published var historyScopeInitialized: Bool = false
   @Published var pendingHistoryScrollHash: String?
+  @Published var pendingLocalBranchNavigation: String?
   @Published var pendingRemoteBranchNavigation: String?
   @Published var loadingRemoteBranchNavigation: String?
   @Published var navigatedReference: String?
@@ -1271,7 +1272,7 @@ private struct GitReferenceTreeNode: Identifiable {
             }
           }
             .padding(.horizontal, 8)
-              .onChange(of: model.pendingHistoryScrollHash) { _, hash in
+              .onChange(of: model.pendingHistoryScrollHash, initial: true) { _, hash in
                 guard let hash else { return }
                 // LazyVStack may not have laid out the destination row yet.
                 // Defer scrolling until the updated graph has completed a
@@ -1473,8 +1474,14 @@ private struct GitReferenceTreeNode: Identifiable {
         model.showingWorkingCopy = false
         let ref = "refs/heads/\(branch)"
         model.navigatedReference = ref
+        model.pendingRemoteBranchNavigation = nil
+        model.loadingRemoteBranchNavigation = nil
         if let row = model.filteredCommitGraphRows.first(where: { $0.commit.decorations.contains { $0 == branch || $0 == "HEAD -> \(branch)" } }) {
+          model.pendingLocalBranchNavigation = nil
           selectAndNavigateToCommit(row.commit.hash)
+        } else {
+          model.pendingLocalBranchNavigation = branch
+          loadHistory(ref: model.historySelectedRef, preservingExisting: true)
         }
       },
       doubleClick: {
@@ -1527,6 +1534,7 @@ private struct GitReferenceTreeNode: Identifiable {
       action: {
         model.showingWorkingCopy = false
         let ref = "refs/remotes/\(branch)"
+        model.pendingLocalBranchNavigation = nil
         model.navigatedReference = ref
         if let row = model.filteredCommitGraphRows.first(where: { $0.commit.decorations.contains { $0 == branch || $0.contains(branch) } }) {
           selectAndNavigateToCommit(row.commit.hash)
@@ -2520,6 +2528,7 @@ private struct GitReferenceTreeNode: Identifiable {
         // from the newly fetched commit objects, not the asynchronously built
         // graph cache.
         let pendingBranch = model.pendingRemoteBranchNavigation
+        let pendingLocal = model.pendingLocalBranchNavigation
         var targetCommit: GitCommit?
         if let pendingBranch {
           let reference = "refs/remotes/\(pendingBranch)"
@@ -2558,6 +2567,16 @@ private struct GitReferenceTreeNode: Identifiable {
           } else {
             model.errorMessage = "已解析远端分支，但其提交不在当前历史结果中：\(pendingBranch)。请刷新仓库状态后重试。"
           }
+        } else if let pendingLocal {
+          model.pendingLocalBranchNavigation = nil
+          if let target = commits.first(where: { $0.decorations.contains { $0 == pendingLocal || $0 == "HEAD -> \(pendingLocal)" } }) {
+            model.selectedCommitHash = target.hash
+            model.selectedCommitHashes = [target.hash]
+            model.commitSelectionAnchorHash = target.hash
+            model.pendingHistoryScrollHash = target.hash
+          } else {
+            model.selectedCommitHash = existingSelectedHash ?? commits.first?.hash
+          }
         } else if let existingSelectedHash,
                   commits.contains(where: { $0.hash == existingSelectedHash }) {
           model.selectedCommitHash = existingSelectedHash
@@ -2576,6 +2595,7 @@ private struct GitReferenceTreeNode: Identifiable {
         }
         model.historyCanLoadMore = false
         model.isLoadingCommitDiff = false
+        model.pendingLocalBranchNavigation = nil
         model.pendingRemoteBranchNavigation = nil
         model.loadingRemoteBranchNavigation = nil
         model.errorMessage = error.localizedDescription
@@ -2665,6 +2685,11 @@ private struct GitReferenceTreeNode: Identifiable {
       }
       if let selectedHash = model.selectedCommitHash,
          model.filteredCommitGraphRows.contains(where: { $0.commit.hash == selectedHash }) {
+        if model.pendingHistoryScrollHash == selectedHash {
+          model.pendingHistoryScrollHash = nil
+          await Task.yield()
+          guard model.graphRequestID == requestID, model.selectedCommitHash == selectedHash else { return }
+        }
         model.pendingHistoryScrollHash = selectedHash
       }
     }
