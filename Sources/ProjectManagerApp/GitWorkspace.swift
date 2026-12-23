@@ -1472,36 +1472,43 @@ private struct GitReferenceTreeNode: Identifiable {
       // The previous commit's final native connector row tells us exactly how
       // its graph reaches this commit. Do not assume the commits are adjacent
       // in the sorted list: another branch may have commits between them.
-      func incomingConnector() -> (column: Int, glyph: Character)? {
+      func incomingConnectors() -> [(column: Int, glyph: Character)] {
         guard let currentColumn = nodeColumn(row.commit),
-              let previousRow else { return nil }
+              let previousRow else { return [] }
         let previousLines = previousRow.commit.graphLines
-        guard let lastConnector = previousLines.dropFirst().last else {
-          // When Git emits no connector-only row, another lane can still pass
-          // through the previous commit row. A '|' at this column is the
-          // continuation that reaches the current node on the next row.
-          let previousPrefix = Array(previousLines.first ?? "")
-          if previousPrefix.indices.contains(currentColumn),
-             previousPrefix[currentColumn] == "|" {
-            return (currentColumn, "|")
+        if let lastConnector = previousLines.dropFirst().last {
+          let glyphs = Array(lastConnector)
+          var result: [(column: Int, glyph: Character)] = []
+
+          // A merge can have more than one incoming lane. Preserve every
+          // connector that reaches this node, not just the first match.
+          if glyphs.indices.contains(currentColumn), glyphs[currentColumn] == "|" {
+            result.append((currentColumn, "|"))
           }
-          guard nodeColumn(previousRow.commit) == currentColumn else { return nil }
-          return (currentColumn, "|")
+          if currentColumn > 0,
+             glyphs.indices.contains(currentColumn - 1),
+             glyphs[currentColumn - 1] == "\\" {
+            result.append((currentColumn - 1, "\\"))
+          }
+          if glyphs.indices.contains(currentColumn + 1),
+             glyphs[currentColumn + 1] == "/" {
+            result.append((currentColumn + 1, "/"))
+          }
+          return result
         }
-        let glyphs = Array(lastConnector)
-        if glyphs.indices.contains(currentColumn), glyphs[currentColumn] == "|" {
-          return (currentColumn, "|")
+
+        // No connector-only row: a vertical lane in the preceding commit
+        // prefix can still flow into this node (e.g. a side commit between
+        // two commits on the first-parent lane).
+        let previousPrefix = Array(previousLines.first ?? "")
+        if previousPrefix.indices.contains(currentColumn),
+           previousPrefix[currentColumn] == "|" {
+          return [(currentColumn, "|")]
         }
-        if currentColumn > 0,
-           glyphs.indices.contains(currentColumn - 1),
-           glyphs[currentColumn - 1] == "\\" {
-          return (currentColumn - 1, "\\")
+        if nodeColumn(previousRow.commit) == currentColumn {
+          return [(currentColumn, "|")]
         }
-        if glyphs.indices.contains(currentColumn + 1),
-           glyphs[currentColumn + 1] == "/" {
-          return (currentColumn + 1, "/")
-        }
-        return nil
+        return []
       }
 
       if !graphLines.isEmpty {
@@ -1514,7 +1521,7 @@ private struct GitReferenceTreeNode: Identifiable {
           let pointX = x(column)
           switch glyph {
           case "*":
-            if let incoming = incomingConnector() {
+            for incoming in incomingConnectors() {
               var path = Path()
               switch incoming.glyph {
               case "|":
