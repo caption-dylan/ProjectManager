@@ -367,6 +367,22 @@
     }
   }
 
+  private struct BuildStatusGlyph: View {
+    let status: String
+    let busy: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+      let glyph = Image(systemName: buildSymbol(status))
+        .foregroundStyle(busy ? Color.white : (status.isEmpty ? Color.primary : buildColor(status)))
+      if busy && !reduceMotion && ["SUBMITTING", "QUEUED", "RUNNING"].contains(status) {
+        glyph.symbolEffect(.pulse, options: .repeating)
+      } else {
+        glyph
+      }
+    }
+  }
+
   struct BuildLogRoute: Identifiable {
     let type: RepoType
     let recordID: Int64?
@@ -548,12 +564,7 @@
         }
       } label: {
         Group {
-          if busy {
-            ProgressView().controlSize(.regular).tint(Color.accentColor)
-          } else {
-            Image(systemName: buildSymbol(status))
-              .foregroundStyle(status.isEmpty ? Color.primary : buildColor(status))
-          }
+          BuildStatusGlyph(status: status, busy: busy)
         }
         .workspaceIconGlyph()
         .background(busy ? Color.accentColor.opacity(0.16) : Color.clear,

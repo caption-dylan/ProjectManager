@@ -1667,7 +1667,7 @@ private struct GitReferenceTreeNode: Identifiable {
     Button(action: action) {
       HStack(spacing: 7) {
         if isLoading {
-          ProgressView().controlSize(.regular).tint(Color.accentColor)
+          ProgressView().controlSize(.small).tint(.white)
             .frame(width: 20, height: 20)
             .accessibilityLabel("正在加载")
         } else {

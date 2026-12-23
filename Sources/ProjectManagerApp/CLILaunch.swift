@@ -244,7 +244,7 @@
             RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius)
               .fill(Color.accentColor.opacity(0.16))
               .overlay {
-                ProgressView().controlSize(.regular).tint(Color.accentColor)
+                ProgressView().controlSize(.small).tint(.white)
               }
               .allowsHitTesting(false).accessibilityHidden(true)
           }
