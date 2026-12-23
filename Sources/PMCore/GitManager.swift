@@ -626,59 +626,119 @@ public enum GitManager {
   }
 
   /// Applies only the selected changed lines to the index. `reverse` unstages the selected lines.
+  /// Rebuild selected hunks against the original source, retaining unselected
+  /// deletions as context and omitting unselected additions.
+  public static func partialPatch(_ diff: String, rows: [GitDiffRow], reversed: Bool) throws -> String {
+    let parsed = diffRows(diff)
+    let selected = Set(rows)
+    guard !selected.isEmpty, selected.isSubset(of: Set(parsed)),
+          selected.allSatisfy({ $0.kind == .addition || $0.kind == .deletion }) else {
+      throw PMError("差异已变化，请刷新后重新选择")
+    }
+    guard !diff.contains("\\ No newline at end of file"),
+          !diff.contains("GIT binary patch"), !diff.contains("Subproject commit") else {
+      throw PMError("此差异暂不支持安全的部分操作")
+    }
+    var output = ""
+    var delta = 0
+    var index = 0
+    var processed = 0
+    let regex = try NSRegularExpression(pattern: #"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@"#)
+    for line in diff.components(separatedBy: "\n") {
+      if line.hasPrefix("diff --git ") {
+        guard output.isEmpty else { throw PMError("不支持跨文件部分补丁") }
+        output = line + "\n"
+        continue
+      }
+      if line.hasPrefix("--- ") || line.hasPrefix("+++ ") {
+        // File creation/deletion metadata is handled separately by the caller.
+        continue
+      }
+    }
+    guard !output.isEmpty else { throw PMError("无有效文件差异") }
+    let headers = diff.components(separatedBy: "\n")
+    guard let oldHeader = headers.first(where: { $0.hasPrefix("--- ") }),
+          let newHeader = headers.first(where: { $0.hasPrefix("+++ ") }) else {
+      throw PMError("缺少补丁文件头")
+    }
+    let source = reversed ? String(newHeader.dropFirst(4)) : String(oldHeader.dropFirst(4))
+    let target = reversed ? String(oldHeader.dropFirst(4)) : String(newHeader.dropFirst(4))
+    // A partial deletion must not delete the file itself.
+    let sourcePath = source
+    let targetPath = target == "/dev/null" ? source : target
+    if sourcePath == "/dev/null" { output += "new file mode 100644\n" }
+    output += "--- \(sourcePath)\n+++ \(targetPath)\n"
+    while index < parsed.count {
+      let header = parsed[index]
+      index += 1
+      guard header.kind == .header, header.leftText.hasPrefix("@@") else { continue }
+      let text = header.leftText
+      guard let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else {
+        throw PMError("无法解析补丁区块")
+      }
+      func number(_ group: Int, fallback: Int = 1) -> Int {
+        guard let range = Range(match.range(at: group), in: text) else { return fallback }
+        return Int(text[range]) ?? fallback
+      }
+      let start = number(reversed ? 3 : 1)
+      let count = number(reversed ? 4 : 2)
+      let before = count == 0 ? start : start - 1
+      var body = ""
+      var oldCount = 0
+      var newCount = 0
+      var changed = false
+      while index < parsed.count && parsed[index].kind != .header {
+        let row = parsed[index]
+        index += 1
+        let chosen = selected.contains(row)
+        if chosen { processed += 1; changed = true }
+        switch row.kind {
+        case .context:
+          body += " \(row.leftText)\n"; oldCount += 1; newCount += 1
+        case .deletion, .addition:
+          let removal = reversed ? row.kind == .addition : row.kind == .deletion
+          let value = row.kind == .deletion ? row.leftText : row.rightText
+          if removal {
+            oldCount += 1
+            if chosen { body += "-\(value)\n" }
+            else { body += " \(value)\n"; newCount += 1 }
+          } else if chosen {
+            body += "+\(value)\n"; newCount += 1
+          }
+        default: throw PMError("不支持的差异行")
+        }
+      }
+      guard oldCount == count else { throw PMError("补丁源行数不一致") }
+      if changed {
+        let oldStart = before + (oldCount == 0 ? 0 : 1)
+        let newStart = before + delta + (newCount == 0 ? 0 : 1)
+        output += "@@ -\(oldStart),\(oldCount) +\(newStart),\(newCount) @@\n" + body
+        delta += newCount - oldCount
+      }
+    }
+    guard processed == selected.count else { throw PMError("选中行未完整匹配") }
+    return output
+  }
+
   public static func stageDiffRows(
     directory: URL, executable: String, path: String, rows: [GitDiffRow],
-    reverse: Bool = false, discard: Bool = false
+    reverse: Bool = false, discard: Bool = false, expectedDiff: String? = nil
   ) async throws {
     try validatePath(path)
-    let changedRows = rows.filter { $0.kind == .addition || $0.kind == .deletion || $0.kind == .change }
-    guard !changedRows.isEmpty else { throw PMError("请选择至少一行代码差异") }
+    let current = try await diff(directory: directory, executable: executable, path: path, staged: reverse)
+    guard expectedDiff == nil || expectedDiff == current else {
+      throw PMError("文件差异已变化，请刷新后重新选择")
+    }
+    let patch = try partialPatch(current, rows: rows, reversed: reverse || discard)
     try await Task.detached(priority: .userInitiated) {
-      let tracked = try run(directory, executable,
-                            ["ls-files", "--error-unmatch", "--", literalPath(path)],
-                            allowFailure: true)
-      let isNewFile = !reverse && tracked.status != 0
-      var patch = "diff --git a/\(path) b/\(path)\n"
-      if isNewFile { patch += "new file mode 100644\n--- /dev/null\n" }
-      else { patch += "--- a/\(path)\n" }
-      patch += "+++ b/\(path)\n"
-      for row in changedRows {
-        let oldStart: Int
-        let oldCount: Int
-        let newStart: Int
-        let newCount: Int
-        let body: String
-        switch row.kind {
-        case .change:
-          guard let oldLine = row.oldLine, let newLine = row.newLine else { continue }
-          oldStart = oldLine; oldCount = 1
-          newStart = newLine; newCount = 1
-          body = "-\(row.leftText)\n+\(row.rightText)\n"
-        case .deletion:
-          guard let oldLine = row.oldLine else { continue }
-          oldStart = oldLine; oldCount = 1
-          newStart = max(0, oldLine - 1); newCount = 0
-          body = "-\(row.leftText)\n"
-        case .addition:
-          guard let newLine = row.newLine else { continue }
-          oldStart = max(0, newLine - 1); oldCount = 0
-          newStart = newLine; newCount = 1
-          body = "+\(row.rightText)\n"
-        default:
-          continue
-        }
-        patch += "@@ -\(oldStart),\(oldCount) +\(newStart),\(newCount) @@\n" + body
-      }
       let temporaryPatch = FileManager.default.temporaryDirectory
         .appendingPathComponent("ProjectManager-PartialStage-\(UUID().uuidString).patch")
       defer { try? FileManager.default.removeItem(at: temporaryPatch) }
       try patch.write(to: temporaryPatch, atomically: true, encoding: .utf8)
-      var arguments = ["apply"]
+      var arguments = ["apply", "--unidiff-zero"]
       if !discard { arguments.append("--cached") }
-      if reverse || discard { arguments.append("--reverse") }
-      arguments.append("--unidiff-zero")
-      arguments.append(temporaryPatch.path)
-      _ = try run(directory, executable, arguments)
+      _ = try run(directory, executable, arguments + ["--check", temporaryPatch.path])
+      _ = try run(directory, executable, arguments + [temporaryPatch.path])
     }.value
   }
 
