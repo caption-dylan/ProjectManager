@@ -3311,8 +3311,8 @@ private struct UnstagedSelectionKeyboard: ViewModifier {
   @ViewBuilder func body(content: Content) -> some View {
     if enabled {
       content.focusable().focused(focused)
-        .onKeyPress("a") { press in
-          guard press.modifiers.contains(.command) else { return .ignored }
+        .onKeyPress("a") {
+          guard NSEvent.modifierFlags.contains(.command) else { return .ignored }
           selectAll()
           return .handled
         }
