@@ -2957,12 +2957,13 @@ private struct GitReferenceTreeNode: Identifiable {
     guard let selectedPath = model.selectedPath, !rows.isEmpty, !model.isBusy else { return }
     let path = selectedPath
     let staged = model.selectedDiffIsStaged
+    let expectedDiff = model.diff
     model.selectedDiffRowIDs.removeAll()
     model.diffSelectionAnchorRowID = nil
     run(staged ? "取消暂存所选代码" : "暂存所选代码") {
       try await GitManager.stageDiffRows(
         directory: directory, executable: gitExecutable, path: path,
-        rows: rows, reverse: staged
+        rows: rows, reverse: staged, expectedDiff: expectedDiff
       )
     }
   }
@@ -2971,12 +2972,13 @@ private struct GitReferenceTreeNode: Identifiable {
     guard let selectedPath = model.selectedPath, !rows.isEmpty, !model.isBusy,
           !model.selectedDiffIsStaged else { return }
     let path = selectedPath
+    let expectedDiff = model.diff
     model.selectedDiffRowIDs.removeAll()
     model.diffSelectionAnchorRowID = nil
     run("放弃所选代码") {
       try await GitManager.stageDiffRows(
         directory: directory, executable: gitExecutable, path: path,
-        rows: rows, discard: true
+        rows: rows, discard: true, expectedDiff: expectedDiff
       )
     }
   }
