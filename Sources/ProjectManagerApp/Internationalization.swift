@@ -25,6 +25,8 @@ import PMCore
   @State private var choosingCandidate = false
   @State private var pendingWrites: [String: String] = [:]
   @State private var previewSummary: [String] = []
+  @State private var validatedJSON = ""
+  @State private var validatedContent = ""
   @State private var promptTemplate = ""
   @State private var targetLanguages = ""
   @State private var copiedTarget: String?
@@ -197,7 +199,7 @@ import PMCore
         Text(title).font(.callout.weight(.semibold))
       }
       Text(detail).font(.caption).foregroundStyle(.secondary)
-      TextEditor(text: text)
+      I18nPlainEditor(text: text)
         .font(.system(.body, design: .monospaced))
         .scrollContentBackground(.hidden)
         .padding(8)
@@ -280,7 +282,7 @@ import PMCore
             Spacer()
             Button("确认写入") { commitTranslation() }
               .workspacePrimaryAction()
-              .disabled(pendingWrites.isEmpty || applying)
+              .disabled(pendingWrites.isEmpty || applying || validatedJSON != translationJSON || validatedContent != content)
           }
         }
         .workspaceContentSurface(borderColor: Color.orange.opacity(0.35))
@@ -480,9 +482,61 @@ import PMCore
   private func prepareTranslation() {
     applying = true
     defer { applying = false }
+    pendingWrites = [:]; previewSummary = []
     struct Entry: Decodable { let key: String; let value: [String: String] }
     do {
-      let entries = try JSONDecoder().decode([Entry].self, from: Data(translationJSON.utf8))
+      let decoder = JSONDecoder()
+      let entries: [Entry]
+      do {
+        entries = try decoder.decode([Entry].self, from: Data(translationJSON.utf8))
+      } catch {
+        var source = translationJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fence = String(repeating: String(UnicodeScalar(96)!), count: 3)
+        if source.hasPrefix(fence), source.hasSuffix(fence), let newline = source.firstIndex(of: "\n") {
+          source = String(source[source.index(after: newline)...].dropLast(3))
+        }
+        let chars = Array(source)
+        var repaired = ""
+        var inside = false
+        var escaped = false
+        for i in chars.indices {
+          let c = chars[i]
+          let next = chars.dropFirst(i + 1).first { !$0.isWhitespace }
+          if inside {
+            if escaped { repaired.append(c); escaped = false; continue }
+            if c == "\\" { repaired.append(c); escaped = true; continue }
+            if c == "\"" || (c == "”" && next.map { ",:}]".contains($0) } == true) {
+              repaired.append("\""); inside = false
+            } else { repaired.append(c) }
+          } else if c == "\"" || c == "“" {
+            repaired.append("\""); inside = true
+          } else if c == "," && (next == "}" || next == "]") {
+            continue
+          } else { repaired.append(c) }
+        }
+        if (try? decoder.decode([Entry].self, from: Data(repaired.utf8))) != nil {
+          translationJSON = repaired
+          logs.append("已修复 JSON 格式，请检查输入框内容，再次点击校验并预览。")
+          return
+        }
+        do { _ = try JSONSerialization.jsonObject(with: Data(translationJSON.utf8)) }
+        catch {
+          let info = (error as NSError).userInfo
+          let detail = info["NSDebugDescription"] as? String ?? error.localizedDescription
+          throw PMError("JSON 格式错误：" + detail)
+        }
+        throw PMError("JSON 结构错误：\(error)")
+      }
+      let expected = Set(I18nPrompt.formatContent(content).components(separatedBy: .newlines).compactMap { line -> String? in
+        guard let separator = line.firstIndex(of: "=") else { return nil }
+        return String(line[..<separator]).trimmingCharacters(in: .whitespaces)
+      })
+      if !expected.isEmpty {
+        let actual = Set(entries.map(\.key))
+        guard expected == actual else {
+          throw PMError("Key 不一致：缺少 \(expected.subtracting(actual).sorted().joined(separator: "、"))；多余 \(actual.subtracting(expected).sorted().joined(separator: "、"))")
+        }
+      }
       var seen = Set<String>()
       for entry in entries where !seen.insert(entry.key).inserted { throw PMError("JSON 存在重复 Key：\(entry.key)") }
       let languageMap = try JSONDecoder().decode([String: [String]].self, from: Data(targetLanguages.utf8))
@@ -491,7 +545,9 @@ import PMCore
       var skipped = 0
       for entry in entries {
         for (language, message) in entry.value {
-          for code in languageMap[language] ?? [] {
+          let aliases = ["印尼语": "印度尼西亚语", "印度尼西亚语": "印尼语", "简体中文": "中文简体", "繁体中文": "中文繁体"]
+          let codes = languageMap[language] ?? aliases[language].flatMap { languageMap[$0] } ?? []
+          for code in codes {
             let normalizedCode = code.replacingOccurrences(of: "-", with: "_").lowercased()
             guard let file = files.first(where: { $0.lastPathComponent.lowercased().replacingOccurrences(of: "-", with: "_").contains(normalizedCode) }) else { continue }
             let name = file.lastPathComponent
@@ -503,12 +559,14 @@ import PMCore
           }
         }
       }
+      validatedJSON = translationJSON; validatedContent = content
       pendingWrites = writes
       previewSummary = writes.keys.sorted().map { "\($0)：准备更新" } + ["已存在 Key 跳过：\(skipped)"]
       if writes.isEmpty { logs.append("没有可写入的文件，请检查语言名称与文件名配置。") }
     } catch { logs.append("校验失败：" + error.localizedDescription) }
   }
   private func commitTranslation() {
+    guard validatedJSON == translationJSON, validatedContent == content else { return }
     applying = true
     defer { applying = false }
     var backups: [URL: Data] = [:]
@@ -624,7 +682,7 @@ import PMCore
                   .font(.caption).foregroundStyle(.secondary)
               }
             }
-            TextEditor(text: $template)
+            I18nPlainEditor(text: $template)
               .font(.system(.body, design: .monospaced))
               .scrollContentBackground(.hidden)
               .padding(9)
@@ -650,7 +708,7 @@ import PMCore
                   .font(.caption).foregroundStyle(.secondary)
               }
             }
-            TextEditor(text: $languages)
+            I18nPlainEditor(text: $languages)
               .font(.system(.body, design: .monospaced))
               .scrollContentBackground(.hidden)
               .padding(9)
@@ -754,4 +812,44 @@ import PMCore
   }
 }
 
+private struct I18nPlainEditor: NSViewRepresentable {
+  @Binding var text: String
+  func makeCoordinator() -> Coordinator { Coordinator(self) }
+  func makeNSView(context: Context) -> NSScrollView {
+    let scroll = NSScrollView()
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.drawsBackground = false
+    let editor = NSTextView(frame: scroll.contentView.bounds)
+    editor.isRichText = false
+    editor.isAutomaticQuoteSubstitutionEnabled = false
+    editor.isAutomaticDashSubstitutionEnabled = false
+    editor.isAutomaticTextReplacementEnabled = false
+    editor.isAutomaticSpellingCorrectionEnabled = false
+    editor.isContinuousSpellCheckingEnabled = false
+    editor.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+    editor.drawsBackground = false
+    editor.isVerticallyResizable = true
+    editor.isHorizontallyResizable = false
+    editor.autoresizingMask = [.width]
+    editor.textContainer?.widthTracksTextView = true
+    editor.string = text
+    editor.delegate = context.coordinator
+    scroll.documentView = editor
+    return scroll
+  }
+  func updateNSView(_ scroll: NSScrollView, context: Context) {
+    context.coordinator.parent = self
+    guard let editor = scroll.documentView as? NSTextView else { return }
+    if editor.string != text && !editor.hasMarkedText() { editor.string = text }
+  }
+  final class Coordinator: NSObject, NSTextViewDelegate {
+    var parent: I18nPlainEditor
+    init(_ parent: I18nPlainEditor) { self.parent = parent }
+    func textDidChange(_ notification: Notification) {
+      guard let editor = notification.object as? NSTextView else { return }
+      parent.text = editor.string
+    }
+  }
+}
 #endif
