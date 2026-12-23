@@ -32,9 +32,7 @@
       }
       let background = nativeColor(0x282C34)
       let foreground = nativeColor(0xFFFFFF)
-      let defaults = UserDefaults.standard
-      let useMenlo = defaults.bool(forKey: "TerminalDiagnosticMenlo")
-      view.font = NSFont(name: useMenlo ? "Menlo-Regular" : "JetBrainsMono-Regular", size: 13)
+      view.font = NSFont(name: "JetBrainsMono-Regular", size: 13)
         ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
       view.nativeBackgroundColor = background
       view.backgroundOpacity = 1
@@ -221,7 +219,6 @@
     private var sessions: [ProjectTerminalSession] { tab.terminals }
     private var active: ProjectTerminalSession? { tab.activeTerminal }
     @State private var failure: String?
-    @AppStorage("TerminalDiagnosticMenlo") private var diagnosticMenlo = false
 
     var body: some View {
       VStack(spacing: 0) {
@@ -257,8 +254,6 @@
                   }
                 }
               }
-              Divider()
-              Toggle("诊断 B：Menlo 字体（新终端）", isOn: $diagnosticMenlo)
             } label: { Image(systemName: "plus") }
               .fixedSize().help("新建终端或 Git 工作区").accessibilityLabel("新建终端或 Git 工作区")
           }
