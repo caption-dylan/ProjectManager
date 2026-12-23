@@ -39,6 +39,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var historyRequestID: Int = 0
   @Published var historySelectedRef: String?
   @Published var historyShowsAllBranches: Bool = true
+  @Published var historyScopeInitialized: Bool = false
   @Published var showingWorkingCopy: Bool = true
   @Published var collapsedReferenceSections: Set<String> = ["远程分支"]
   @Published var expandedReferenceFolders: Set<String> = []
@@ -803,10 +804,9 @@ private struct GitReferenceTreeNode: Identifiable {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .onAppear {
-      // History opens in the all-branches scope by default, matching SourceTree.
-      if !model.historyHasLoaded {
-        model.historyShowsAllBranches = true
-        model.historySelectedRef = nil
+      // Initialize the scope only once. Returning from the working-copy view or
+      // refreshing history must not silently reset a manually selected branch.
+      if !model.historyScopeInitialized {
         loadHistory(ref: nil)
       }
     }
@@ -1786,6 +1786,7 @@ private struct GitReferenceTreeNode: Identifiable {
   private func loadHistory(ref: String?) {
     model.historyRequestID += 1
     let requestID = model.historyRequestID
+    model.historyScopeInitialized = true
     model.historySelectedRef = ref
     model.historyShowsAllBranches = ref == nil
     model.historyCommits = []
