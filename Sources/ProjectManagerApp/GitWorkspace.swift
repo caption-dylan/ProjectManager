@@ -53,6 +53,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var pendingDiscardChanges: [GitChange] = []
   @Published var selectedDiscardPaths: Set<String> = []
   @Published var workingCopyListWidth: CGFloat = 345
+  @Published var historyFileListWidth: CGFloat = 245
   @Published var pendingDropStashReference: String?
   @Published var pendingDeleteBranch: String?
   @Published var historicalSelectedRows: Set<Int> = []
@@ -1717,7 +1718,11 @@ private struct GitReferenceTreeNode: Identifiable {
         ContentUnavailableView("该提交没有文件变更", systemImage: "doc.text")
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-        HStack(spacing: 0) {
+        NativeWorkingCopySplit(
+          width: model.historyFileListWidth,
+          onResize: { model.historyFileListWidth = $0 },
+          autosaveKey: "ProjectManager.HistoryFiles",
+          leading:
           VStack(alignment: .leading, spacing: 0) {
             HStack {
               Text("变更文件").font(.caption.weight(.semibold))
@@ -1774,9 +1779,8 @@ private struct GitReferenceTreeNode: Identifiable {
               .padding(5)
             }
           }
-          .frame(width: 245)
-          Rectangle().fill(.quaternary).frame(width: 1)
-          VStack(alignment: .leading, spacing: 0) {
+          .frame(maxWidth: .infinity, maxHeight: .infinity),
+          trailing: VStack(alignment: .leading, spacing: 0) {
             HStack {
               Text(model.selectedCommitFilePath ?? "选择文件查看差异")
                 .font(.caption.weight(.medium))
@@ -1797,13 +1801,16 @@ private struct GitReferenceTreeNode: Identifiable {
               ProgressView("正在读取文件差异…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if !selectedCommitFileDiffRows.isEmpty {
-              ScrollView([.vertical, .horizontal]) {
-                LazyVStack(spacing: 1) {
-                  ForEach(selectedCommitFileDiffRows.filter { $0.kind != .header || $0.leftText.hasPrefix("@@") }) { row in
-                    historicalDiffLine(row)
+              GeometryReader { geometry in
+                ScrollView(.vertical) {
+                  LazyVStack(alignment: .leading, spacing: 1) {
+                    ForEach(selectedCommitFileDiffRows.filter { $0.kind != .header || $0.leftText.hasPrefix("@@") }) { row in
+                      historicalDiffLine(row)
+                    }
                   }
+                  .frame(width: max(1, geometry.size.width), alignment: .leading)
+                  .frame(minHeight: geometry.size.height, alignment: .topLeading)
                 }
-                .padding(WorkspaceDesign.row)
               }
             } else if !model.selectedCommitFileDiff.isEmpty {
               ScrollView([.vertical, .horizontal]) {
@@ -1818,7 +1825,7 @@ private struct GitReferenceTreeNode: Identifiable {
             }
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+        )
       }
     }
   }
@@ -1860,9 +1867,10 @@ private struct GitReferenceTreeNode: Identifiable {
         }
         .buttonStyle(.borderless)
         .disabled(model.isBusy || actionRows.isEmpty)
-      }.padding(8).background(Color.secondary.opacity(0.08)))
+      }.padding(8).frame(maxWidth: .infinity, alignment: .leading).background(Color.secondary.opacity(0.08)))
     }
     return AnyView(diffLine(row)
+      .frame(maxWidth: .infinity, alignment: .leading)
       .overlay(model.historicalSelectedRows.contains(row.id) ? Color.accentColor.opacity(0.28) : Color.clear)
       .contentShape(Rectangle())
       .onTapGesture { selectHistoricalRow(row) })
@@ -3283,6 +3291,7 @@ private final class NativeWorkingCopyNSSplitView: NSSplitView {
 private struct NativeWorkingCopySplit<Leading: View, Trailing: View>: NSViewRepresentable {
   let width: CGFloat
   let onResize: (CGFloat) -> Void
+  var autosaveKey: String = "ProjectManager.WorkingCopy"
   let leading: Leading
   let trailing: Trailing
 
@@ -3295,7 +3304,7 @@ private struct NativeWorkingCopySplit<Leading: View, Trailing: View>: NSViewRepr
     splitView.isVertical = true
     splitView.dividerStyle = .thin
     splitView.delegate = context.coordinator
-    splitView.autosaveName = NSSplitView.AutosaveName("ProjectManager.WorkingCopy")
+    splitView.autosaveName = NSSplitView.AutosaveName(autosaveKey)
 
     let leadingHost = NSHostingView(rootView: leading)
     let trailingHost = NSHostingView(rootView: trailing)
