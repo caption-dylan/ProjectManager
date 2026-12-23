@@ -5,7 +5,7 @@ import PackageDescription
 #if os(macOS)
 let sqlitePkgConfig: String? = nil
 let terminalPackages: [Package.Dependency] = [
-  .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.21.0")
+  .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.99.6")
 ]
 let terminalProducts: [Target.Dependency] = [.product(name: "SwiftTerm", package: "SwiftTerm")]
 #else
