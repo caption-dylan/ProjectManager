@@ -1884,7 +1884,7 @@ private struct GitReferenceTreeNode: Identifiable {
         }
         model.historyCommits = commits
         model.historyHasLoaded = true
-        model.historyOffset = max(existingOffset, fetchedCount)
+        model.historyOffset = commits.count
         model.historyCanLoadMore = fetchedCount == 100 || (preservingExisting && sameScope && existingCanLoadMore)
 
         // A branch-navigation request must not be overwritten by the default
