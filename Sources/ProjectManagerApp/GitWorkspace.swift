@@ -1909,6 +1909,12 @@ private struct GitReferenceTreeNode: Identifiable {
             if page.count < 100 { break }
           }
           targetCommit = commits.first(where: { $0.hash == targetHash })
+          // Pagination above may have found the SHA outside the first page.
+          // Publish the expanded history before rebuilding graph rows so the
+          // destination actually exists in the ScrollView's data source.
+          model.historyCommits = commits
+          model.historyOffset = commits.count
+          model.historyCanLoadMore = commits.count >= 100
         }
         rebuildCommitGraphCache()
         if let pendingBranch {
