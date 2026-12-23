@@ -380,13 +380,10 @@
     @EnvironmentObject var launchState: BuildLaunchState
     let projectID: Int64
     let onConfigure: () -> Void
-    var onOpenInternationalization: ((DashboardBuildRow) -> Void)? = nil
-    var onOpenWorkspaceShortcut: ((DashboardBuildRow, ProjectWorkspaceShortcut) -> Void)? = nil
     var body: some View {
       BuildControlsContent(m: m, projectID: projectID, project: m.projectsByID[projectID],
         rows: m.dashboardRows(projectID: projectID), availability: m.directoryAvailability[projectID],
-        tools: m.repositoryTools, inGrid: false, compactActions: false, onConfigure: onConfigure,
-        onOpenInternationalization: onOpenInternationalization, onOpenWorkspaceShortcut: onOpenWorkspaceShortcut)
+        tools: m.repositoryTools, inGrid: false, compactActions: true, onConfigure: onConfigure)
     }
   }
 
@@ -401,8 +398,6 @@
     let inGrid: Bool
     let compactActions: Bool
     let onConfigure: () -> Void
-    var onOpenInternationalization: ((DashboardBuildRow) -> Void)? = nil
-    var onOpenWorkspaceShortcut: ((DashboardBuildRow, ProjectWorkspaceShortcut) -> Void)? = nil
     var onOpenLog: ((BuildLogRoute) -> Void)? = nil
     @State private var branches: [RepoType: String] = [:]
     @State private var log: BuildLogRoute?
@@ -424,20 +419,16 @@
       }
     }
     private var content: some View {
-      VStack(alignment: .leading, spacing: inGrid ? CGFloat(ProjectCardLayout.rowSpacing) : WorkspaceDesign.row) {
+      VStack(alignment: .leading, spacing: inGrid ? CGFloat(ProjectCardLayout.rowSpacing) : 4) {
         header.frame(height: inGrid ? CGFloat(ProjectCardLayout.headerHeight) : nil)
         if rows.isEmpty {
           WorkspaceEmptySection(title: "尚未配置构建", detail: "添加仓库或绑定 Jenkins Job", symbol: "hammer")
         } else {
           ForEach(rows) { row in
-            if !inGrid, let repository = row.repository, let onOpenWorkspaceShortcut {
-              VStack(alignment: .leading, spacing: WorkspaceDesign.shortcutHitSpacing) {
-                backendRow(row)
-                workspaceShortcuts(row, repository: repository, action: onOpenWorkspaceShortcut)
-              }
+            if inGrid {
+              backendRow(row).frame(height: CGFloat(ProjectCardLayout.rowHeight))
             } else {
-              backendRow(row)
-                .frame(height: inGrid ? CGFloat(ProjectCardLayout.rowHeight) : nil)
+              inspectorBuildRow(row)
             }
           }
         }
@@ -448,7 +439,9 @@
     }
     private var header: some View {
       HStack(spacing: 8) {
-        Text("测试构建").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        Text(inGrid ? "测试构建" : "构建部署")
+          .font(inGrid ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
+          .foregroundStyle(inGrid ? Color.secondary : Color.primary)
         Spacer(minLength: 4)
         if rows.contains(where: { $0.binding != nil }) {
           Button {
@@ -495,71 +488,38 @@
         WorkspaceActionDivider()
         shortcuts
       }.fixedSize(horizontal: true, vertical: false)
-      if inGrid {
-        // A narrow card must not grow taller simply because one backend has
-        // additional tools. Keep its label visible and its actions on one row.
-        HStack(alignment: .center, spacing: WorkspaceDesign.shortcutHitSpacing) {
-          Text(repository?.displayName ?? t.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-          if let onOpenInternationalization {
-            WorkspaceIconButton(symbol: "globe", title: (repository?.displayName ?? t.title) + " 国际化") {
-              onOpenInternationalization(row)
-            }
-          }
-          // The minimum grid width accommodates the bounded action strip.
-          // No nested NSScrollView/gesture recognizers in dashboard cards.
-          Spacer(minLength: 2)
-          actions
-        }
-      } else {
-        ViewThatFits(in: .horizontal) {
-          HStack(alignment: .center, spacing: WorkspaceDesign.shortcutHitSpacing) {
-            HStack(spacing: 6) {
-              Text(repository?.displayName ?? t.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-              if let onOpenInternationalization {
-                WorkspaceIconButton(symbol: "globe", title: (repository?.displayName ?? t.title) + " 国际化") {
-                  onOpenInternationalization(row)
-                }
-              }
-            }
-            Spacer(minLength: WorkspaceDesign.shortcutHitSpacing)
-            actions
-          }
-          VStack(alignment: .leading, spacing: WorkspaceDesign.shortcutHitSpacing) {
-            HStack(spacing: 6) {
-              Text(repository?.displayName ?? t.title).font(.subheadline).foregroundStyle(.secondary)
-              if let onOpenInternationalization {
-                WorkspaceIconButton(symbol: "globe", title: (repository?.displayName ?? t.title) + " 国际化") {
-                  onOpenInternationalization(row)
-                }
-              }
-            }
-            VStack(alignment: .leading, spacing: WorkspaceDesign.shortcutHitSpacing) {
-              controls
-              HStack { shortcuts }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-          }
-        }
+      // Dashboard card layout is unchanged; only the inspector splits these controls.
+      HStack(alignment: .center, spacing: WorkspaceDesign.shortcutHitSpacing) {
+        Text(repository?.displayName ?? t.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+        // No nested NSScrollView or gesture recognizers in dashboard cards.
+        Spacer(minLength: 2)
+        actions
       }
     }
-    private func workspaceShortcuts(_ row: DashboardBuildRow, repository: Repository,
-                                    action: @escaping (DashboardBuildRow, ProjectWorkspaceShortcut) -> Void) -> some View {
-      let available = availability?.repositoryIDs.contains(repository.id) == true
+
+    private func inspectorBuildRow(_ row: DashboardBuildRow) -> some View {
+      let title = row.repository?.displayName ?? row.type.title
       return HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
-        ForEach(ProjectWorkspaceShortcut.allCases, id: \.self) { shortcut in
-          WorkspaceIconButton(symbol: shortcut.symbol, title: shortcut.title + " · " + repository.displayName + "（应用内）") {
-            action(row, shortcut)
-          }
-          .disabled(!available || !shortcut.isEnabled(repository: repository, gitExecutable: tools.gitExecutable))
+        Text(title).font(.callout).lineLimit(1).truncationMode(.middle)
+          .help(title).frame(maxWidth: .infinity, alignment: .leading)
+        if let binding = row.binding {
+          branchControl(row.type, binding: binding)
+          buildButton(row.type, binding: binding, latest: row.latest, blocking: row.blocking,
+            busy: row.busy, pending: row.pending, currentStatus: row.currentStatus)
+        } else {
+          Text(row.latest?.active == true ? buildStatus(row.latest?.status ?? "") : "未绑定 Job")
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
+        logButton(row.type, binding: row.binding, record: row.latest, pending: row.pending,
+          enabled: row.latest != nil || row.busy || row.launchFailed)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
     }
+
     @ViewBuilder private func branchControl(_ t: RepoType, binding: JenkinsBinding) -> some View {
       if binding.branchEnabled {
         TextField("test", text: Binding(get: { branches[t] ?? "test" }, set: { branches[t] = $0 }))
           .workspaceLogField().font(.system(.caption, design: .monospaced))
-          .frame(width: inGrid && compactActions ? 62 : 84).workspaceTooltip("仅本次构建分支；实际传入：" + binding.branchParameter + "=" + binding.wireBranch(branches[t] ?? "test"))
+          .frame(width: compactActions ? 62 : 84).workspaceTooltip("仅本次构建分支；实际传入：" + binding.branchParameter + "=" + binding.wireBranch(branches[t] ?? "test"))
           .accessibilityLabel(t.title + " 本次构建分支")
       } else {
         Text(inGrid && compactActions ? "无分支" : "无分支参数").font(.caption).foregroundStyle(.secondary).lineLimit(1)

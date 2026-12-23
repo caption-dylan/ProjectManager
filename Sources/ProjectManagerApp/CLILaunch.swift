@@ -194,16 +194,24 @@
     }
   }
 
-  @MainActor private struct RepositoryPullControl: View {
+  @MainActor struct RepositoryPullControl: View {
     @ObservedObject var state: RepositoryPullState
     let project: Project
     let repository: Repository
     let gitExecutable: String?
     let available: Bool
+    var inspectorMatrix = false
     var body: some View {
       HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
+        if inspectorMatrix {
+          Color.clear.frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.iconTarget)
+          Color.clear.frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.iconTarget)
+        }
         pullButton(.test)
         pullButton(.master)
+        if inspectorMatrix {
+          Color.clear.frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.iconTarget)
+        }
       }
     }
     private func pullButton(_ mode: CLILaunchMode) -> some View {
@@ -231,6 +239,7 @@
         }
       }.workspaceIconAction()
         .disabled(!available || repository.status != "SUCCESS" || gitExecutable == nil || state.progress.isRunning(repositoryID: repository.id))
+        .workspaceTooltip(title + " · " + statusText)
         .accessibilityLabel(title).accessibilityValue(statusText)
     }
   }

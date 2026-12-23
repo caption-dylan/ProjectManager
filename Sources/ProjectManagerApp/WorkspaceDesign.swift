@@ -77,6 +77,16 @@ private extension EnvironmentValues {
     set { self[WorkspaceFastControlsKey.self] = newValue }
   }
 }
+private struct WorkspaceInspectorFlatActionsKey: EnvironmentKey {
+  static let defaultValue = false
+}
+extension EnvironmentValues {
+  var workspaceInspectorFlatActions: Bool {
+    get { self[WorkspaceInspectorFlatActionsKey.self] }
+    set { self[WorkspaceInspectorFlatActionsKey.self] = newValue }
+  }
+}
+
 extension View {
   @MainActor func workspaceFastControls() -> some View {
     environment(\.workspaceFastControls, true)
@@ -102,9 +112,10 @@ extension View {
   var kind: Kind
   var selected = false
   @Environment(\.workspaceFastControls) private var fastControls
+  @Environment(\.workspaceInspectorFlatActions) private var inspectorFlat
   @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-    if fastControls && kind == .icon {
-      FastIconSurface(configuration: configuration, selected: selected)
+    if (fastControls || inspectorFlat) && kind == .icon {
+      FastIconSurface(configuration: configuration, selected: selected, flat: inspectorFlat)
     } else {
       Surface(configuration: configuration, kind: kind, selected: selected)
     }
@@ -116,11 +127,13 @@ extension View {
   @MainActor private struct FastIconSurface: View {
     let configuration: ButtonStyle.Configuration
     let selected: Bool
+    let flat: Bool
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
     var body: some View {
       let ink: Color = configuration.role == .destructive ? Color(nsColor: .systemRed) : .primary
-      let fill: Double = !enabled ? 0.025 : configuration.isPressed || selected ? 0.17 : hovered ? 0.10 : 0.025
+      let idleFill = flat ? 0.0 : 0.025
+      let fill: Double = !enabled ? idleFill : configuration.isPressed || selected ? 0.17 : hovered ? 0.10 : idleFill
       let shape = RoundedRectangle(cornerRadius: WorkspaceDesign.controlRadius)
       configuration.label
         .foregroundStyle(ink)

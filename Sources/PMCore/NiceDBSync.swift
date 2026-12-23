@@ -13,7 +13,7 @@ public struct NiceDBImportPlan: Sendable {
   public static func make(projectName: String, databases: [DBResource], environment: String,
                           only: UUID? = nil) throws -> Self {
     let group = projectName.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !group.isEmpty, ["TEST", "PROD"].contains(environment) else {
+    guard !group.isEmpty, ["TEST", "PROD", "ALL"].contains(environment) else {
       throw PMError("项目名称或数据库环境无效。")
     }
     struct Candidate {
@@ -41,7 +41,12 @@ public struct NiceDBImportPlan: Sendable {
     }
     // Calculate labels across the project so individual and batch imports use the same names.
     let frequencies = Dictionary(grouping: candidates, by: { $0.base.lowercased() }).mapValues { $0.count }
-    let selected = candidates.filter { $0.db.environment == environment && (only == nil || $0.db.id == only) }
+    let selected = candidates.filter {
+      (environment == "ALL" || $0.db.environment == environment) && (only == nil || $0.db.id == only)
+    }
+    guard selected.allSatisfy({ ["TEST", "PROD"].contains($0.db.environment) }) else {
+      throw PMError("数据库环境无效，尚未同步。")
+    }
     guard !selected.isEmpty else { throw PMError("当前环境没有可同步的数据库。") }
     var records: [[String: Any]] = []
     var warnings = Set<String>()
@@ -56,7 +61,7 @@ public struct NiceDBImportPlan: Sendable {
             (1...65535).contains(db.port), driver != "redis" || (db.index ?? 0) >= 0 else {
         throw PMError("第 \(offset + 1) 条连接的主机、端口或 Redis DB Index 无效，请先编辑项目。")
       }
-      let env = environment == "TEST" ? "development" : "production"
+      let env = db.environment == "TEST" ? "development" : "production"
       var name = c.base
       if frequencies[c.base.lowercased(), default: 0] > 1 {
         name += " [\(env) \(host):\(db.port)"

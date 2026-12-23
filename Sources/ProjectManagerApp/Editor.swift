@@ -1309,7 +1309,7 @@
       self.session = session
       self.isActive = isActive
       self.onClose = onClose
-      _section = State(initialValue: session.section)
+      _section = State(initialValue: session.section == "PROD" ? "TEST" : session.section)
       _snapshot = State(initialValue: session.snapshot)
       _loadedRevision = State(initialValue: session.revision)
     }
@@ -1318,8 +1318,7 @@
     @State private var detailVisible = false
     @State private var loginAttempt = UUID()
     private let menuItems: [WorkspaceMenuItem] = [
-      .init(id: "TEST", title: "测试环境", symbol: "testtube.2"),
-      .init(id: "PROD", title: "生产环境", symbol: "server.rack"),
+      .init(id: "TEST", title: "项目信息", symbol: "sidebar.right"),
       .init(id: "REPO", title: "代码仓库", symbol: "chevron.left.forwardslash.chevron.right"),
       .init(id: "HISTORY", title: "构建历史", symbol: "clock.arrow.circlepath")
     ]
@@ -1391,7 +1390,10 @@
         guard !Task.isCancelled, toast?.id == id else { return }
         toast = nil
       }
-      .onAppear { detailVisible = isActive }
+      .onAppear {
+        detailVisible = isActive
+        session.section = section
+      }
       .onChange(of: isActive) { _, active in
         detailVisible = active
         if !active {
@@ -1400,7 +1402,7 @@
         }
       }
       .onChange(of: m.detailRevision) { _, revision in
-        guard snapshot != nil, loadedRevision != revision else { return }
+        guard loadedRevision != revision else { return }
         retryID = UUID()
       }
       .onChange(of: section) { _, value in
@@ -1417,21 +1419,22 @@
         JobConfigurationSheet(projectID: projectID).environmentObject(m)
       }
       .task(id: retryID) {
-        if snapshot != nil && loadError == nil { return }
+        let targetRevision = m.detailRevision
+        if snapshot != nil && loadError == nil && loadedRevision == targetRevision { return }
         snapshot = nil
         loadError = nil
         do {
           guard let store = m.store else { throw PMError("数据库未初始化") }
           let fresh = try await store.detailSnapshot(projectID: projectID)
-          guard !Task.isCancelled else { return }
+          guard !Task.isCancelled, targetRevision == m.detailRevision else { return }
           snapshot = fresh
-          loadedRevision = m.detailRevision
+          loadedRevision = targetRevision
           session.snapshot = fresh
-          session.revision = m.detailRevision
+          session.revision = targetRevision
         } catch {
-          guard !Task.isCancelled else { return }
+          guard !Task.isCancelled, targetRevision == m.detailRevision else { return }
           loadError = (error as? PMError)?.message ?? "读取项目配置失败，请重新加载。"
-          loadedRevision = m.detailRevision
+          loadedRevision = targetRevision
         }
       }
     }
@@ -1473,7 +1476,7 @@
     Group {
       if let d = currentSnapshot?.draft {
           ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: section == "TEST" ? 10 : 20) {
               if section == "REPO" {
                 if p?.repositories.isEmpty != false {
                   WorkspaceEmptySection(title: "尚无代码仓库", detail: "请在项目编辑中配置 Git 地址，或刷新本地目录。", symbol: "folder").workspaceContentSurface()
@@ -1521,7 +1524,7 @@
               } else {
                 environmentResources(d)
               }
-            }.padding(WorkspaceDesign.group).frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(section == "TEST" ? 10 : WorkspaceDesign.group).frame(maxWidth: .infinity, alignment: .leading)
           }.id(section).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if loadedRevision == m.detailRevision, let loadError {
           VStack(spacing: 12) {
@@ -1601,138 +1604,104 @@
         if workspaceSize.width < 800 { showResources = false }
       } catch { m.error = error.localizedDescription }
     }
-    @ViewBuilder private func environmentResources(_ draft: ProjectDraft) -> some View {
-      if section == "TEST", !draft.servers.isEmpty {
-        jenkinsSection(draft.servers)
-      }
-      endpointSection(draft: draft, isXXLJob: true)
-      if draft.databases.contains(where: { $0.environment == section }) {
-        NiceDBResourceSection(draft: draft, environment: section, onResult: showNiceDBToast,
-                               onTestResult: showDatabaseTestToast)
-      }
-      endpointSection(draft: draft, isXXLJob: false)
-      customResourceSection(draft)
-    }
-    private func jenkinsSection(_ servers: [Server]) -> some View {
-      VStack(alignment: .leading, spacing: 12) {
-        Text("Jenkins 服务").font(.headline)
-        ForEach(servers) { s in
-          VStack(alignment: .leading) {
-            AdaptiveStack {
-              Text(s.viewURL.isEmpty ? s.baseURL : s.viewURL).textSelection(.enabled)
-                .lineLimit(2).truncationMode(.middle)
-              WideSpacer()
-              HStack {
-              AdaptiveButton("打开", "arrow.up.right.square") { m.open(s.viewURL.isEmpty ? s.baseURL : s.viewURL, override: s.browser) }.workspaceSecondaryAction()
-              AdaptiveButton("登录", "key") { m.visit(s, onFailure: loginFailureHandler()) }.workspaceSecondaryAction()
-              }
-            }
-            field("账号", s.username)
-            field("密码", s.password)
-          }.workspaceContentSurface()
+    // The inspector is an all-environment workbench. The legacy TEST route
+    // is retained internally for existing tabs; production is no longer a page.
+    private func environmentResources(_ draft: ProjectDraft) -> some View {
+      VStack(alignment: .leading, spacing: 10) {
+        if let project = p {
+          ProjectInspectorRepositorySection(
+            model: m, project: project,
+            onConfigure: { m.edit(project) },
+            onInternationalization: { openInternationalization(project, $0) },
+            onWorkspaceShortcut: { repository, shortcut in
+              do {
+                selectedWorkspaceTabID = try shortcut.open(project: project, repository: repository,
+                  session: session, gitTabs: &gitTabs, gitExecutable: m.repositoryTools.gitExecutable)
+                if workspaceSize.width < 800 { showResources = false }
+              } catch { m.error = error.localizedDescription }
+            })
+          Divider()
         }
-        BuildControls(
-          projectID: projectID,
-          onConfigure: { showJobConfiguration = true },
-          onOpenInternationalization: { row in
-            guard let project = p else { return }
-            let repositoryPath: String = {
-              guard let repository = row.repository else { return "" }
-              // Auto-discovered repository.path is relative to project.root;
-              // only manualPath is already an absolute local filesystem path.
-              if !repository.manualPath.isEmpty {
-                return URL(fileURLWithPath: repository.manualPath, isDirectory: true)
-                  .standardizedFileURL.path
-              }
-              guard !project.root.isEmpty, !repository.path.isEmpty,
-                    let resolved = try? ProjectPaths.inside(
-                      root: URL(fileURLWithPath: project.root, isDirectory: true),
-                      relative: repository.path
-                    ) else { return "" }
-              return resolved.standardizedFileURL.path
-            }()
-            let projectPath: String = {
-              guard !project.root.isEmpty, !project.relativePath.isEmpty,
-                    let resolved = try? ProjectPaths.inside(
-                      root: URL(fileURLWithPath: project.root, isDirectory: true),
-                      relative: project.relativePath
-                    ) else { return "" }
-              return resolved.standardizedFileURL.path
-            }()
-            let rootPath = !repositoryPath.isEmpty ? repositoryPath : projectPath
-            let tabID = rootPath.isEmpty ? "i18n:\(row.type.title)" : "i18n:\(rootPath)"
-            let tabName = row.repository?.displayName ?? row.type.title
-            let newTab = ProjectInternationalizationTab(id: tabID, name: tabName, rootPath: rootPath)
-            if let index = internationalizationTabs.firstIndex(where: { $0.id == tabID }) {
-              internationalizationTabs[index] = newTab
-            } else {
-              internationalizationTabs.append(newTab)
-            }
-            selectedWorkspaceTabID = tabID
-            section = "TEST"
-            showResources = workspaceSize.width >= 800
-          },
-          onOpenWorkspaceShortcut: { row, shortcut in
-            guard let project = p, let repository = row.repository else { return }
-            do {
-              selectedWorkspaceTabID = try shortcut.open(project: project, repository: repository,
-                session: session, gitTabs: &gitTabs, gitExecutable: m.repositoryTools.gitExecutable)
-              if workspaceSize.width < 800 { showResources = false }
-            } catch { m.error = error.localizedDescription }
-          }
-        ).workspaceContentSurface()
+        BuildControls(projectID: projectID, onConfigure: { showJobConfiguration = true })
         if !m.buildNotice.isEmpty {
           Text(m.buildNotice).font(.caption).foregroundStyle(.secondary)
         }
-      }.frame(maxWidth: .infinity, alignment: .leading)
+        if !draft.databases.isEmpty {
+          Divider()
+          ProjectInspectorDatabaseSection(
+            draft: draft, expansion: session.inspectorExpansion, tests: session.inspectorTests,
+            onConfigure: { if let project = p { m.edit(project) } },
+            onResult: showNiceDBToast, onTestResult: showDatabaseTestToast)
+        }
+        if !draft.servers.isEmpty {
+          Divider()
+          ProjectInspectorServiceSection(title: "Jenkins 服务",
+            resources: draft.servers.map { .jenkins($0) }, groupedByEnvironment: false,
+            expansion: session.inspectorExpansion,
+            onConfigure: { if let project = p { m.edit(project) } },
+            loginFailureHandler: loginFailureHandler)
+        }
+        inspectorEndpoints(draft, isXXLJob: true)
+        inspectorEndpoints(draft, isXXLJob: false)
+        if !draft.resources.isEmpty {
+          Divider()
+          ProjectInspectorCustomSection(resources: draft.resources, expansion: session.inspectorExpansion)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .environment(\.workspaceInspectorFlatActions, true)
     }
-    // Both endpoint sections share actions and filter by environment AND type.
-    @ViewBuilder private func endpointSection(draft: ProjectDraft, isXXLJob: Bool) -> some View {
-      let endpoints = draft.endpoints.filter { $0.environment == section && $0.isXXLJob == isXXLJob }
+
+    @ViewBuilder private func inspectorEndpoints(_ draft: ProjectDraft, isXXLJob: Bool) -> some View {
+      let endpoints = draft.endpoints.filter { $0.isXXLJob == isXXLJob }
       if !endpoints.isEmpty {
-        VStack(alignment: .leading, spacing: 12) {
-          Text(isXXLJob ? "XXL-Job" : "访问地址").font(.headline)
-          ForEach(endpoints) { e in endpointRow(e) }
-        }.frame(maxWidth: .infinity, alignment: .leading)
+        Divider()
+        ProjectInspectorServiceSection(title: isXXLJob ? "XXL-Job" : "访问地址",
+          resources: endpoints.map { .endpoint($0) }, groupedByEnvironment: true,
+          expansion: session.inspectorExpansion,
+          onConfigure: { if let project = p { m.edit(project) } },
+          loginFailureHandler: loginFailureHandler)
       }
     }
-    @ViewBuilder private func customResourceSection(_ draft: ProjectDraft) -> some View {
-      let resources = draft.resources.filter { $0.environment == section }
-      if !resources.isEmpty {
-        VStack(alignment: .leading, spacing: 12) {
-          Text("自定义资源").font(.headline)
-          ForEach(resources) { r in
-            AdaptiveStack {
-              VStack(alignment: .leading) {
-                Text(r.name).font(.headline)
-                Text(r.content).textSelection(.enabled)
-              }
-              WideSpacer()
-              CopyButton(value: r.content)
-            }.workspaceContentSurface()
-          }
-        }.frame(maxWidth: .infinity, alignment: .leading)
+
+    private func openInternationalization(_ project: Project, _ repository: Repository?) {
+      let repositoryPath: String = {
+        guard let repository else { return "" }
+        // Auto-discovered repository.path is relative to project.root;
+        // only manualPath is already an absolute local filesystem path.
+        if !repository.manualPath.isEmpty {
+          return URL(fileURLWithPath: repository.manualPath, isDirectory: true)
+            .standardizedFileURL.path
+        }
+        guard !project.root.isEmpty, !repository.path.isEmpty,
+              let resolved = try? ProjectPaths.inside(
+                root: URL(fileURLWithPath: project.root, isDirectory: true),
+                relative: repository.path
+              ) else { return "" }
+        return resolved.standardizedFileURL.path
+      }()
+      let projectPath: String = {
+        guard !project.root.isEmpty, !project.relativePath.isEmpty,
+              let resolved = try? ProjectPaths.inside(
+                root: URL(fileURLWithPath: project.root, isDirectory: true),
+                relative: project.relativePath
+              ) else { return "" }
+        return resolved.standardizedFileURL.path
+      }()
+      let rootPath = !repositoryPath.isEmpty ? repositoryPath : projectPath
+      let tabID = rootPath.isEmpty ? "i18n:\(repository?.type.title ?? project.name)" : "i18n:\(rootPath)"
+      let tabName = repository?.displayName ?? project.name
+      let newTab = ProjectInternationalizationTab(id: tabID, name: tabName, rootPath: rootPath)
+      if let index = internationalizationTabs.firstIndex(where: { $0.id == tabID }) {
+        internationalizationTabs[index] = newTab
+      } else {
+        internationalizationTabs.append(newTab)
       }
+      selectedWorkspaceTabID = tabID
+      section = "TEST"
+      showResources = workspaceSize.width >= 800
     }
-    private func endpointRow(_ e: Endpoint) -> some View {
-      VStack(alignment: .leading, spacing: 6) {
-        AdaptiveStack {
-          Text(e.name).font(.headline)
-          WideSpacer()
-          HStack {
-          AdaptiveButton("打开", "arrow.up.right.square") { m.open(e.url, override: e.browser) }.workspaceSecondaryAction()
-          if BrowserLoginPlan.canAutoLogin(e) {
-            AdaptiveButton("登录", "key") { m.visit(e, onFailure: loginFailureHandler()) }.workspaceSecondaryAction()
-          }
-          }
-        }
-        field("地址", e.url)
-        if !e.username.isEmpty || !e.password.isEmpty {
-          field("账号", e.username)
-          field("密码", e.password)
-        }
-      }.workspaceContentSurface()
-    }
+
     // A newer attempt invalidates older login callbacks, even when the same
     // detail sheet stays open. Sync results share the same overlay slot.
     private func loginFailureHandler() -> @MainActor (String) -> Void {
@@ -1820,63 +1789,7 @@
       }.help(title).accessibilityLabel(title)
     }
   }
-  /// Kept separate from ProjectDetail's large result builder to reduce type-checking pressure.
-  @MainActor private struct NiceDBResourceSection: View {
-    @EnvironmentObject var m: AppModel
-    let draft: ProjectDraft
-    let environment: String
-    let onResult: @MainActor (String, Bool) -> Void
-    let onTestResult: @MainActor (String, Bool) -> Void
-    private var databases: [DBResource] { draft.databases.filter { $0.environment == environment } }
-    var body: some View {
-      if !databases.isEmpty {
-        VStack(alignment: .leading, spacing: 12) {
-          header
-          ForEach(databases) { db in databaseRow(db) }
-        }
-      }
-    }
-    private var header: some View {
-      HStack {
-        Text("数据库连接").font(.headline)
-        Spacer()
-        if m.niceDBSyncBusy { ProgressView().controlSize(.small) }
-        AdaptiveButton("一键同步到 NiceDB", "arrow.triangle.2.circlepath") {
-          m.syncNiceDB(draft: draft, environment: environment, onResult: onResult)
-        }.workspaceSecondaryAction().disabled(databases.isEmpty || m.niceDBSyncBusy)
-          .workspaceTooltip("同步当前环境全部数据库；不存在则新增，已存在则更新。请先退出 NiceDB。")
-      }
-    }
-    private func databaseRow(_ db: DBResource) -> some View {
-      VStack(alignment: .leading, spacing: 8) {
-        AdaptiveStack {
-          Text(db.name.isEmpty ? db.type : db.name).font(.headline)
-          WideSpacer()
-          HStack {
-          NiceDBConnectionTestButton(database: db, configuredPath: m.niceDBCLIPath, onResult: onTestResult)
-          AdaptiveButton("同步到 NiceDB", "arrow.up.circle") {
-            m.syncNiceDB(draft: draft, environment: environment, only: db.id, onResult: onResult)
-          }.workspaceSecondaryAction().disabled(m.niceDBSyncBusy)
-          CopyButton(value: db.copyText, title: "复制信息")
-          }
-        }
-        Text(db.type).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-        FieldRow(name: "主机", value: db.host)
-        FieldRow(name: "端口", value: String(db.port))
-        if !db.username.isEmpty { FieldRow(name: "账号", value: db.username) }
-        if !db.password.isEmpty { FieldRow(name: "密码", value: db.password) }
-        if let index = db.index { FieldRow(name: "数据库", value: String(index)) }
-        ForEach(db.schemas) { schema in
-          FieldRow(name: schema.label.isEmpty ? "数据库" : schema.label, value: schema.name)
-        }
-        ForEach(db.extra.keys.sorted(), id: \.self) { key in
-          FieldRow(name: key, value: db.extra[key] ?? "")
-        }
-      }.workspaceContentSurface()
-    }
-  }
-
-  /// Shared by saved database cards and unsaved editor rows; testing never saves or syncs.
+  /// Tests unsaved editor rows without saving or syncing.
   @MainActor private struct NiceDBConnectionTestButton: View {
     let database: DBResource
     let configuredPath: String

@@ -780,6 +780,8 @@
     var section = "TEST"
     var snapshot: ProjectDetailSnapshot?
     var revision: UUID?
+    let inspectorExpansion = ProjectInspectorExpansion()
+    let inspectorTests = ProjectInspectorDatabaseTests()
     @Published var terminals: [ProjectTerminalSession] = []
     @Published var activeTerminal: ProjectTerminalSession?
     init(_ project: Project) { projectID = project.id; title = project.name }

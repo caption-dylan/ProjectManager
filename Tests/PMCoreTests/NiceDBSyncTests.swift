@@ -27,6 +27,26 @@ final class NiceDBSyncTests: XCTestCase {
     XCTAssertEqual(prod[0]["environment"] as? String, "production")
     XCTAssertEqual(prod[0]["name"] as? String, "商城-mysql")
   }
+  func testCombinedEnvironmentSyncPreservesScopeAndStableLabels() throws {
+    var test = db(); test.name = "Shared"; test.schemas = [Schema(name: "shop")]
+    var production = db(environment: "PROD"); production.name = "Shared"
+    production.port = 3306; production.schemas = [Schema(name: "shop")]
+    let resources = [test, production]
+    let batch = try rows(NiceDBImportPlan.make(projectName: "p", databases: resources, environment: "ALL"))
+    let testOnly = try rows(NiceDBImportPlan.make(projectName: "p", databases: resources, environment: "TEST"))
+    let productionOnly = try rows(NiceDBImportPlan.make(projectName: "p", databases: resources, environment: "PROD"))
+    XCTAssertEqual(batch.count, 2)
+    XCTAssertEqual(batch.map { $0["environment"] as? String }, ["development", "production"])
+    XCTAssertEqual(batch[0]["name"] as? String, testOnly[0]["name"] as? String)
+    XCTAssertEqual(batch[1]["name"] as? String, productionOnly[0]["name"] as? String)
+    XCTAssertNotEqual(batch[0]["name"] as? String, batch[1]["name"] as? String)
+    XCTAssertEqual(batch[0]["password"] as? String, test.password)
+    XCTAssertEqual(batch[1]["port"] as? Int, production.port)
+    var invalid = db(environment: "INVALID")
+    invalid.name = "invalid"
+    XCTAssertThrowsError(try NiceDBImportPlan.make(projectName: "p", databases: [test, invalid], environment: "ALL"))
+  }
+
   func testSingleAndBatchStableLabels() throws {
     var a = db(); a.name = "Same"; var b = db(); b.name = "Same"; b.port = 3307
     let all = try rows(NiceDBImportPlan.make(projectName: "p", databases: [a,b], environment: "TEST"))

@@ -19,14 +19,14 @@ edit = app.split("func edit(_ p:", 1)[1].split("func save(", 1)[0]
 loader = editor.split("struct ProjectEditorLoader:", 1)[1].split("struct ProjectEditor:", 1)[0]
 project_reads = store.split("public func projects()", 1)[1].split("/// Reversible local status change", 1)[0]
 detail_reads = store.split("public func detailSnapshot(", 1)[1].split("private func makeDraft(", 1)[0]
-grid_branch = controls.split("No nested NSScrollView", 1)[1].split("} else {", 1)[0]
+grid_branch = controls.split("No nested NSScrollView", 1)[1].split("private func inspectorBuildRow", 1)[0]
 checks = {
     "equatable grid and card": "lhs.bindingsRevision == rhs.bindingsRevision" in grid and "lhs.rows == rhs.rows" in card and app.count(".equatable()") >= 2,
     "no global observation in grid cards": all("@EnvironmentObject" not in part for part in [grid, card, controls]),
     "fixed column sizing": "GridItem(.fixed(cardWidth)" in grid and "LazyVGrid" in grid,
     "no nested scrolling in grid rows": "ScrollView" not in grid_branch and "Spacer(minLength: 2)" in grid_branch and "compactActions ? 62 : 84" in controls,
     "central dashboard log sheet": ".sheet(item: $buildLog)" in app and "if let onOpenLog { onOpenLog(route) }" in controls and "if inGrid {\n        content\n      } else {" in controls,
-    "light icon surface only for dashboard": ".workspaceFastControls()" in grid and "fastControls && kind == .icon" in design and ".animation(" not in fast and ".scaleEffect(" not in fast,
+    "light icon surface for dashboard and inspector": ".workspaceFastControls()" in grid and "(fastControls || inspectorFlat) && kind == .icon" in design and ".animation(" not in fast and ".scaleEffect(" not in fast,
     "search result cache": "cachedQuery == query" in app and "searchIndex.matching(query)" in app,
     "targeted launch cache invalidation": "oldValue.symmetricDifference(launching)" in app and "failedLaunchIDs.symmetricDifference(next)" in app and "dashboardRowsCache.removeValue(forKey: projectID)" in app and "dashboardRowsCacheLaunching" not in app,
     "cached failed IDs": "failed: m.failedLaunchIDs" in app and "failed: failedLaunchIDs" in app and "Set(buildLaunchErrors.keys)" not in app.split("func dashboardRows(projectID:", 1)[1].split("@Published var launching", 1)[0],
