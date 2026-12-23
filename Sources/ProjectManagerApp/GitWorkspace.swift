@@ -3047,6 +3047,11 @@ private final class NativeHistoryDetailNSSplitView: NSSplitView {
   var onDividerDragEnded: (() -> Void)?
 
   override func mouseDown(with event: NSEvent) {
+    // AppKit treats a double-click on an NSSplitView divider as a request to
+    // collapse an adjacent pane. For the commit-note/diff area this causes the
+    // detail pane to keep shrinking. Ignore divider double-clicks; normal
+    // single-click dragging remains native.
+    if event.clickCount > 1 { return }
     super.mouseDown(with: event)
     onDividerDragEnded?()
   }
@@ -3108,6 +3113,12 @@ private struct NativeHistoryDetailSplit<Top: View, Bottom: View>: NSViewRepresen
 
     init(onResize: @escaping (CGFloat) -> Void) {
       self.onResize = onResize
+    }
+
+    func splitView(_ splitView: NSSplitView,
+                   canCollapseSubview subview: NSView) -> Bool {
+      // Neither the commit list nor the note/diff pane should collapse.
+      false
     }
 
     func splitView(_ splitView: NSSplitView,
