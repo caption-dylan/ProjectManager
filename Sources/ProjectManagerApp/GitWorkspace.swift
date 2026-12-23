@@ -1036,13 +1036,13 @@ private struct GitReferenceTreeNode: Identifiable {
       }.frame(width: 22, height: 20)
       Text(title).font(.caption2).lineLimit(1)
     }
-    .frame(width: 62, height: 40)
+    .frame(width: 48, height: 40)
     .contentShape(Rectangle())
   }
 
-  private func gitToolbarButton(_ title: String, symbol: String, help: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+  private func gitToolbarButton(_ title: String, symbol: String, help: String, disabled: Bool, operation: String? = nil, action: @escaping () -> Void) -> some View {
     Button(action: action) {
-      gitToolbarLabel(title, symbol: symbol, loading: model.toolbarLoadingOperation == title)
+      gitToolbarLabel(title, symbol: symbol, loading: operation != nil && model.toolbarLoadingOperation == operation)
     }
     .buttonStyle(.plain)
     .disabled(disabled)
@@ -1052,53 +1052,53 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private var gitToolbar: some View {
     HStack(spacing: 3) {
-      gitToolbarButton("Fetch", symbol: "arrow.down.to.line", help: "Fetch 远程更新", disabled: model.isBusy) {
+      gitToolbarButton("获取", symbol: "arrow.down.to.line", help: "获取远程更新", disabled: model.isBusy, operation: "Fetch") {
         run("Fetch") { try await GitManager.fetch(directory: directory, executable: gitExecutable) }
       }
-      gitToolbarButton("Pull", symbol: "arrow.down.circle", help: "Pull 拉取更新", disabled: model.isBusy || model.rebaseInProgress || model.cherryPickInProgress) {
+      gitToolbarButton("拉取", symbol: "arrow.down.circle", help: "拉取远程更新", disabled: model.isBusy || model.rebaseInProgress || model.cherryPickInProgress, operation: "Pull") {
         run("Pull") { try await GitManager.pull(directory: directory, executable: gitExecutable) }
       }
-      gitToolbarButton("Push", symbol: "arrow.up.to.line", help: "Push 推送提交", disabled: model.isBusy || model.rebaseInProgress || model.cherryPickInProgress) {
+      gitToolbarButton("推送", symbol: "arrow.up.to.line", help: "推送提交", disabled: model.isBusy || model.rebaseInProgress || model.cherryPickInProgress, operation: "Push") {
         run("Push") { try await GitManager.push(directory: directory, executable: gitExecutable) }
       }
       gitToolbarButton("刷新", symbol: "arrow.clockwise", help: "刷新 Git 状态", disabled: model.isBusy) {
         refresh(forceFull: true)
       }
-      gitToolbarButton("保存 Stash", symbol: "archivebox", help: "保存 Stash", disabled: model.isBusy || model.rebaseInProgress || model.cherryPickInProgress) {
+      gitToolbarButton("储藏", symbol: "archivebox", help: "保存储藏", disabled: model.isBusy || model.rebaseInProgress || model.cherryPickInProgress) {
         saveStash()
       }
-      gitToolbarButton("管理 Stash", symbol: "tray.full", help: "管理 Stash", disabled: model.isBusy || model.rebaseInProgress || model.cherryPickInProgress) {
+      gitToolbarButton("管理", symbol: "tray.full", help: "管理储藏", disabled: model.isBusy || model.rebaseInProgress || model.cherryPickInProgress) {
         loadStashes()
         model.showStashPanel = true
       }
-      gitToolbarButton("Rebase", symbol: "arrow.trianglehead.branch", help: "Rebase", disabled: model.isBusy || model.cherryPickInProgress) {
+      gitToolbarButton("变基", symbol: "arrow.trianglehead.branch", help: "变基", disabled: model.isBusy || model.cherryPickInProgress) {
         model.rebaseTarget = model.snapshot?.branches.first(where: { $0 != model.snapshot?.branch })
           ?? model.snapshot?.remoteBranches.first ?? ""
         model.showRebasePanel = true
       }
       if model.rebaseInProgress {
         Menu {
-          Button("继续 Rebase") {
+          Button("继续变基") {
             run("继续 Rebase") { try await GitManager.rebaseContinue(directory: directory, executable: gitExecutable) }
           }
           Button("跳过当前提交") {
             run("跳过 Rebase 提交") { try await GitManager.rebaseSkip(directory: directory, executable: gitExecutable) }
           }
-          Button("终止 Rebase", role: .destructive) {
+          Button("终止变基", role: .destructive) {
             run("终止 Rebase") { try await GitManager.rebaseAbort(directory: directory, executable: gitExecutable) }
           }
-        } label: { gitToolbarLabel("处理中", symbol: "exclamationmark.circle") }
+        } label: { gitToolbarLabel("变基", symbol: "exclamationmark.circle") }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(model.isBusy)
       }
       if model.cherryPickInProgress {
         Menu {
-          Button("继续 Cherry-pick") {
+          Button("继续遴选") {
             run("继续 Cherry-pick") { try await GitManager.cherryPickContinue(directory: directory, executable: gitExecutable) }
           }
-          Button("终止 Cherry-pick", role: .destructive) {
+          Button("终止遴选", role: .destructive) {
             run("终止 Cherry-pick") { try await GitManager.cherryPickAbort(directory: directory, executable: gitExecutable) }
           }
-        } label: { gitToolbarLabel("遴选中", symbol: "exclamationmark.circle") }
+        } label: { gitToolbarLabel("遴选", symbol: "exclamationmark.circle") }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(model.isBusy)
       }
     }
