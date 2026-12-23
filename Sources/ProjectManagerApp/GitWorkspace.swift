@@ -41,6 +41,9 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var historyShowsAllBranches: Bool = true
   @Published var historyScopeInitialized: Bool = false
   @Published var pendingHistoryScrollHash: String?
+  @Published var pendingRemoteBranchNavigation: String?
+  @Published var loadingRemoteBranchNavigation: String?
+  @Published var navigatedReference: String?
   @Published var showingWorkingCopy: Bool = true
   @Published var collapsedReferenceSections: Set<String> = ["远程分支"]
   @Published var expandedReferenceFolders: Set<String> = []
@@ -973,21 +976,14 @@ private struct GitReferenceTreeNode: Identifiable {
       branch,
       symbol: branch == value.branch ? "checkmark.circle.fill" : "arrow.branch",
       detail: value.branchTracking[branch]?.sidebarLabel ?? (branch == value.branch ? "当前" : nil),
-      selected: model.historySelectedRef == "refs/heads/\(branch)" || (model.historySelectedRef == nil && branch == value.branch),
+      selected: model.navigatedReference == "refs/heads/\(branch)" || (model.navigatedReference == nil && branch == value.branch),
       selectedColor: branch == value.branch ? branchGraphColor(branch) : .accentColor,
       action: {
-        // Navigate to this branch's tip without changing the history scope.
         model.showingWorkingCopy = false
-        if let row = model.filteredCommitGraphRows.first(where: { row in
-          row.commit.decorations.contains { $0 == branch || $0 == "HEAD -> \(branch)" }
-        }) {
-          model.selectedCommitHash = row.commit.hash
-          model.selectedCommitHashes = [row.commit.hash]
-          model.commitSelectionAnchorHash = row.commit.hash
-          model.pendingHistoryScrollHash = row.commit.hash
-          loadSelectedCommitDiff()
-        } else if !model.historyShowsAllBranches {
-          loadHistory(ref: "refs/heads/\(branch)")
+        let ref = "refs/heads/\(branch)"
+        model.navigatedReference = ref
+        if let row = model.filteredCommitGraphRows.first(where: { $0.commit.decorations.contains { $0 == branch || $0 == "HEAD -> \(branch)" } }) {
+          selectAndNavigateToCommit(row.commit.hash)
         }
       },
       doubleClick: {
@@ -1035,24 +1031,17 @@ private struct GitReferenceTreeNode: Identifiable {
       branch.replacingOccurrences(of: "\(remote)/", with: ""),
       symbol: "arrow.branch",
       detail: nil,
-      selected: model.historySelectedRef == "refs/remotes/\(branch)",
+      selected: model.navigatedReference == "refs/remotes/\(branch)",
       action: {
-        // Match local-branch navigation: select and scroll to the remote ref's
-        // tip in the existing graph without changing the history scope.
         model.showingWorkingCopy = false
-        if let row = model.filteredCommitGraphRows.first(where: { row in
-          row.commit.decorations.contains { decoration in
-            decoration == branch ||
-            decoration == "HEAD -> \(branch)" ||
-            decoration.hasSuffix(", \(branch)") ||
-            decoration.hasSuffix(" \(branch)")
-          }
-        }) {
-          model.selectedCommitHash = row.commit.hash
-          model.selectedCommitHashes = [row.commit.hash]
-          model.commitSelectionAnchorHash = row.commit.hash
-          model.pendingHistoryScrollHash = row.commit.hash
-          loadSelectedCommitDiff()
+        let ref = "refs/remotes/\(branch)"
+        model.navigatedReference = ref
+        if let row = model.filteredCommitGraphRows.first(where: { $0.commit.decorations.contains { $0 == branch || $0.contains(branch) } }) {
+          selectAndNavigateToCommit(row.commit.hash)
+        } else {
+          model.loadingRemoteBranchNavigation = branch
+          model.pendingRemoteBranchNavigation = branch
+          loadHistory(ref: nil)
         }
       },
       doubleClick: {
@@ -1809,6 +1798,14 @@ private struct GitReferenceTreeNode: Identifiable {
     }
   }
 
+  private func selectAndNavigateToCommit(_ hash: String) {
+    model.selectedCommitHash = hash
+    model.selectedCommitHashes = [hash]
+    model.commitSelectionAnchorHash = hash
+    model.pendingHistoryScrollHash = hash
+    loadSelectedCommitDiff()
+  }
+
   private var historyScopeTitle: String {
     if model.historyShowsAllBranches { return "所有分支" }
     guard let ref = model.historySelectedRef else { return "所有分支" }
@@ -1854,6 +1851,17 @@ private struct GitReferenceTreeNode: Identifiable {
         model.historyCommits = commits
         rebuildCommitGraphCache()
         model.historyHasLoaded = true
+        if let pendingBranch = model.pendingRemoteBranchNavigation {
+          model.pendingRemoteBranchNavigation = nil
+          model.loadingRemoteBranchNavigation = nil
+          let refName = "origin/\(pendingBranch.split(separator: "/", maxSplits: 1).dropFirst().joined(separator: "/"))"
+          if let row = model.filteredCommitGraphRows.first(where: { $0.commit.decorations.contains { $0 == pendingBranch || $0.contains(pendingBranch) } }) {
+            model.navigatedReference = "refs/remotes/\(pendingBranch)"
+            selectAndNavigateToCommit(row.commit.hash)
+          } else {
+            model.errorMessage = "已加载远端分支，但未找到对应提交：\(pendingBranch)"
+          }
+        }
         model.historyOffset = commits.count
         model.historyCanLoadMore = commits.count == 100
         model.selectedCommitHash = commits.first?.hash
