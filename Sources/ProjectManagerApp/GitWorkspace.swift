@@ -1479,7 +1479,7 @@ private struct GitReferenceTreeNode: Identifiable {
       branch,
       symbol: branch == value.branch ? "checkmark.circle.fill" : "arrow.branch",
       detail: value.branchTracking[branch]?.sidebarLabel ?? (branch == value.branch ? "当前" : nil),
-      selected: model.navigatedReference == "refs/heads/\(branch)" || (model.navigatedReference == nil && branch == value.branch),
+      selected: !model.showingWorkingCopy && (model.navigatedReference == "refs/heads/\(branch)" || (model.navigatedReference == nil && model.historySelectedRef == nil && branch == value.branch)),
       selectedColor: branch == value.branch ? branchGraphColor(branch) : .accentColor,
       action: {
         model.showingWorkingCopy = false
@@ -1534,7 +1534,7 @@ private struct GitReferenceTreeNode: Identifiable {
       branch.replacingOccurrences(of: "\(remote)/", with: ""),
       symbol: "arrow.branch",
       detail: nil,
-      selected: model.navigatedReference == "refs/remotes/\(branch)",
+      selected: !model.showingWorkingCopy && model.navigatedReference == "refs/remotes/\(branch)",
       isLoading: model.loadingRemoteBranchNavigation == branch,
       action: {
         model.showingWorkingCopy = false
@@ -1598,9 +1598,10 @@ private struct GitReferenceTreeNode: Identifiable {
       tag,
       symbol: "tag",
       detail: nil,
-      selected: model.historySelectedRef == "refs/tags/\(tag)",
+      selected: !model.showingWorkingCopy && model.navigatedReference == "refs/tags/\(tag)",
       action: {
         model.showingWorkingCopy = false
+        model.navigatedReference = "refs/tags/\(tag)"
         loadHistory(ref: "refs/tags/\(tag)")
       }
     )
