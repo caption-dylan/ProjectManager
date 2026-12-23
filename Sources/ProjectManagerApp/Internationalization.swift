@@ -461,14 +461,21 @@ import PMCore
     catch { logs.append("读取失败：" + error.localizedDescription) }
   }
   private func generatePrompt() {
-    let languages = (try? JSONSerialization.jsonObject(with: Data(targetLanguages.utf8)) as? [String: [String]]) ?? [:]
-    let languageNames = languages.keys.sorted().joined(separator: "、")
-    let fallback = "%s\n\n请将以上内容翻译为：%s"
-    let template = promptTemplate.isEmpty ? fallback : promptTemplate
-    var result = template.replacingOccurrences(of: "%s", with: "%@", options: [], range: nil)
-    result = result.replacingOccurrences(of: "%@", with: content, range: result.range(of: "%@"))
-    result = result.replacingOccurrences(of: "%@", with: languageNames, range: result.range(of: "%@"))
-    prompt = result
+    prompt = ""
+    do {
+      let mapping = try JSONDecoder().decode([String: [String]].self, from: Data(targetLanguages.utf8))
+      let files = try FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
+        .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+        .map(\.lastPathComponent)
+      let names = I18nPrompt.languageNames(files: files, mapping: mapping)
+      guard !names.isEmpty else { throw PMError("当前项目没有匹配的语言资源文件，请检查国际化目录和语言映射。") }
+      let formatted = I18nPrompt.formatContent(content)
+      guard !formatted.isEmpty else { throw PMError("请输入待翻译内容。") }
+      let fallback = "将 “%s” 双引号中的内容按、号分割，并将=号右边的中文翻译为 %s 语言. 如果存在 {0}、{1} 这些占位符则保留. 只输出结果. 以JSON数组格式输出，示例：[{\"key\":\"EXAMPLE_ONE\",\"value\":{\"中文繁体\":\"测试1\",\"中文简体\":\"测试1\"}}]"
+      let template = promptTemplate.isEmpty ? fallback : promptTemplate
+      guard template.replacingOccurrences(of: "%@", with: "%s").components(separatedBy: "%s").count == 3 else { throw PMError("提示词模板需要两个 %s 占位符。") }
+      prompt = I18nPrompt.render(template: template, content: formatted, languages: names)
+    } catch { logs.append("生成提示词失败：" + error.localizedDescription) }
   }
   private func prepareTranslation() {
     applying = true

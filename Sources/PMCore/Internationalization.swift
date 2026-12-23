@@ -113,3 +113,45 @@ public enum I18nProperties {
     }.joined(separator: "\n")
   }
 }
+
+
+public enum I18nPrompt {
+  public static func formatContent(_ input: String) -> String {
+    let pattern = #"(\w+)\s*\(\s*-?\d+\s*,\s*"((?:\\.|[^"\\])*)"\s*\)"#
+    guard let regex = try? NSRegularExpression(pattern: pattern) else { return input }
+    let source = input as NSString
+    let matches = regex.matches(in: input, range: NSRange(location: 0, length: source.length))
+    if matches.isEmpty {
+      return input.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "、")
+    }
+    return matches.map { source.substring(with: $0.range(at: 1)) + "=" + source.substring(with: $0.range(at: 2)) }.joined(separator: "、")
+  }
+
+  public static func languageNames(files: [String], mapping: [String: [String]]) -> [String] {
+    func normalize(_ code: String) -> String {
+      code.replacingOccurrences(of: "_", with: "-").lowercased()
+    }
+    let stems = files.filter { $0.lowercased().hasSuffix(".properties") }.map { normalize(String($0.dropLast(".properties".count))) }
+    var names: [String] = []
+    for stem in stems {
+      let candidates = mapping.keys.sorted().filter { name in
+        (mapping[name] ?? []).contains { code in
+          let value = normalize(code)
+          return !value.isEmpty && (stem == value || stem.hasSuffix("-" + value))
+        }
+      }
+      if let name = candidates.max(by: { lhs, rhs in
+        let a = (mapping[lhs] ?? []).map { normalize($0).count }.max() ?? 0
+        let b = (mapping[rhs] ?? []).map { normalize($0).count }.max() ?? 0
+        return a == b ? lhs > rhs : a < b
+      }), !names.contains(name) { names.append(name) }
+    }
+    return names
+  }
+
+  public static func render(template: String, content: String, languages: [String]) -> String {
+    let parts = template.replacingOccurrences(of: "%@", with: "%s").components(separatedBy: "%s")
+    guard parts.count == 3 else { return template }
+    return parts[0] + content + parts[1] + languages.joined(separator: "、") + parts[2]
+  }
+}
