@@ -1292,7 +1292,14 @@ public enum GitManager {
       func exists(_ name: String) -> Bool {
         FileManager.default.fileExists(atPath: gitURL.appendingPathComponent(name).path)
       }
-      return (exists("rebase-merge") || exists("rebase-apply"), exists("CHERRY_PICK_HEAD"))
+      let rebase = exists("rebase-merge") || exists("rebase-apply")
+      let todoURL = gitURL.appendingPathComponent("sequencer/todo")
+      let todo = (try? String(contentsOf: todoURL, encoding: .utf8)) ?? ""
+      let hasPick = todo.split(whereSeparator: \.isNewline).contains {
+        let line = $0.trimmingCharacters(in: .whitespaces)
+        return line.hasPrefix("pick ") || line.hasPrefix("p ")
+      }
+      return (rebase, !rebase && (exists("CHERRY_PICK_HEAD") || hasPick))
     }.value
   }
 
