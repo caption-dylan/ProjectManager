@@ -223,7 +223,18 @@ import PMCore
                 HStack(alignment: .top, spacing: 6) {
                   Image(systemName: line.hasPrefix("已写入") ? "checkmark.circle" : line.hasPrefix("待写入") ? "clock" : line.hasPrefix("跳过") ? "minus.circle" : line.contains("失败") ? "exclamationmark.circle" : "circle.fill")
                     .font(.caption2).foregroundStyle(line.hasPrefix("已写入") ? Color.green : line.hasPrefix("待写入") ? Color.orange : line.contains("失败") ? Color.red : Color.secondary)
-                  Text(line).font(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                  let parts = line.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+                  let titleColor: Color = line.hasPrefix("已写入") ? .green : line.hasPrefix("待写入") ? .orange : line.contains("失败") ? .red : line.hasPrefix("跳过") ? .secondary : .primary
+                  VStack(alignment: .leading, spacing: 3) {
+                    Text(String(parts.first ?? ""))
+                      .foregroundStyle(titleColor)
+                    if parts.count > 1 {
+                      Text(String(parts[1])).foregroundStyle(.primary)
+                    }
+                  }
+                  .font(.caption)
+                  .textSelection(.enabled)
+                  .fixedSize(horizontal: false, vertical: true)
                 }.frame(maxWidth: .infinity, alignment: .leading).id(index)
               }
             }
