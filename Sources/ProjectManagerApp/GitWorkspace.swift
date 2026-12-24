@@ -895,26 +895,6 @@ private struct GitReferenceTreeNode: Identifiable {
           .padding(.bottom, WorkspaceDesign.page)
       }
     }
-    .overlay(alignment: .center) {
-      if let progress = model.discardProgress, model.isBusy {
-        ZStack {
-          Color.black.opacity(0.08).contentShape(Rectangle())
-          VStack(alignment: .leading, spacing: 10) {
-            Text(progress.completed == progress.total ? "正在刷新文件状态…" : "正在丢弃所选文件…")
-              .font(.headline)
-            ProgressView(value: Double(progress.completed), total: Double(progress.total))
-              .progressViewStyle(.linear)
-            Text("已处理 \(progress.completed) / \(progress.total) 个文件")
-              .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-          }
-          .frame(width: 260)
-          .padding(18)
-          .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-          .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.12)))
-          .shadow(radius: 8, y: 3)
-        }
-      }
-    }
     .task(id: directory.path) {
       if isActive && model.snapshot == nil { refresh(forceFull: true) }
     }
@@ -3024,6 +3004,27 @@ private struct GitReferenceTreeNode: Identifiable {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .overlay(alignment: .center) {
+      if !staged, let progress = model.discardProgress, model.isBusy {
+        ZStack {
+          Rectangle().fill(.ultraThinMaterial).opacity(0.65).contentShape(Rectangle())
+          VStack(alignment: .leading, spacing: 10) {
+            Text(progress.completed == progress.total ? "正在刷新文件状态…" : "正在丢弃所选文件…")
+              .font(.headline)
+            ProgressView(value: Double(progress.completed), total: Double(progress.total))
+              .progressViewStyle(.linear)
+            Text("已处理 \(progress.completed) / \(progress.total) 个文件")
+              .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+          }
+          .frame(maxWidth: 260)
+          .padding(18)
+          .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+          .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.12)))
+          .shadow(radius: 5, y: 2)
+          .padding(12)
+        }
+      }
+    }
   }
 
   private var diffPanel: some View {
