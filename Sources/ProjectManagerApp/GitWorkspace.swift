@@ -28,6 +28,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var isLoadingDiff = false
   @Published var isBusy = false
   @Published var busyTitle = ""
+  @Published var discardProgress: (completed: Int, total: Int)?
   @Published var toolbarLoadingOperation: String?
   @Published var errorMessage: String?
   @Published var commitMessage: String = ""
@@ -894,6 +895,26 @@ private struct GitReferenceTreeNode: Identifiable {
           .padding(.bottom, WorkspaceDesign.page)
       }
     }
+    .overlay(alignment: .center) {
+      if let progress = model.discardProgress, model.isBusy {
+        ZStack {
+          Color.black.opacity(0.08).contentShape(Rectangle())
+          VStack(alignment: .leading, spacing: 10) {
+            Text(progress.completed == progress.total ? "正在刷新文件状态…" : "正在丢弃所选文件…")
+              .font(.headline)
+            ProgressView(value: Double(progress.completed), total: Double(progress.total))
+              .progressViewStyle(.linear)
+            Text("已处理 \(progress.completed) / \(progress.total) 个文件")
+              .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+          }
+          .frame(width: 260)
+          .padding(18)
+          .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+          .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.12)))
+          .shadow(radius: 8, y: 3)
+        }
+      }
+    }
     .task(id: directory.path) {
       if isActive && model.snapshot == nil { refresh(forceFull: true) }
     }
@@ -930,10 +951,12 @@ private struct GitReferenceTreeNode: Identifiable {
           let changes = model.pendingDiscardChanges
           model.pendingDiscardChanges = []
           run("批量丢弃文件更改") {
-            for change in changes {
+            model.discardProgress = (0, changes.count)
+            for (index, change) in changes.enumerated() {
               try await GitManager.discardWorktreeChanges(
                 directory: directory, executable: gitExecutable, path: change.path, untracked: change.isUntracked
               )
+              model.discardProgress = (index + 1, changes.count)
             }
             model.selectedDiscardPaths.subtract(changes.map(\.path))
           }
@@ -3842,6 +3865,7 @@ private struct GitReferenceTreeNode: Identifiable {
         model.rebaseInProgress = operation.rebase
         model.cherryPickInProgress = operation.cherryPick
         if !model.showingWorkingCopy && !preserveHistory { loadHistory(ref: model.historySelectedRef, preservingExisting: true) }
+        model.discardProgress = nil
         model.isBusy = false
         model.busyTitle = ""
         model.toolbarLoadingOperation = nil
@@ -3869,6 +3893,7 @@ private struct GitReferenceTreeNode: Identifiable {
         }
       } catch {
         guard !model.isClosed, model.refreshRequestID == requestID else { return }
+        model.discardProgress = nil
         model.isBusy = false
         model.busyTitle = ""
         model.toolbarLoadingOperation = nil
@@ -3900,6 +3925,7 @@ private struct GitReferenceTreeNode: Identifiable {
           model.toolbarLoadingOperation = nil
         }
       } catch {
+        model.discardProgress = nil
         model.isBusy = false
         model.busyTitle = ""
         if let onFailure { onFailure(error.localizedDescription) }
