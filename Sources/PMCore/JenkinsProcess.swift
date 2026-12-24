@@ -104,6 +104,21 @@ public struct JSONLineDecoder {
 }
 public enum JenkinsResources {
   public static var script: URL? {
-    Bundle.module.url(forResource: "jenkins-build", withExtension: "sh")
+    // Bundle.module traps when SwiftPM's resource bundle is absent.
+    // Resolve only installed resources and let callers handle a missing script.
+    let fm = FileManager.default
+    var candidates: [URL] = []
+    if let resources = Bundle.main.resourceURL {
+      candidates.append(resources.appendingPathComponent("jenkins-build.sh"))
+      candidates.append(resources.appendingPathComponent("ProjectManager_PMCore.bundle/Contents/Resources/jenkins-build.sh"))
+      candidates.append(resources.appendingPathComponent("ProjectManager_PMCore.resources/jenkins-build.sh"))
+    }
+    let executableDirectory = Bundle.main.executableURL?.deletingLastPathComponent()
+    for root in [Bundle.main.bundleURL, executableDirectory, executableDirectory?.deletingLastPathComponent()].compactMap({ $0 }) {
+      candidates.append(root.appendingPathComponent("ProjectManager_PMCore.bundle/Contents/Resources/jenkins-build.sh"))
+      candidates.append(root.appendingPathComponent("ProjectManager_PMCore.resources/jenkins-build.sh"))
+      candidates.append(root.appendingPathComponent("Resources/jenkins-build.sh"))
+    }
+    return candidates.first { fm.isReadableFile(atPath: $0.path) }
   }
 }

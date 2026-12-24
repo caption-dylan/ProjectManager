@@ -41,4 +41,7 @@ APP="$PWD/DerivedData/Build/Products/Release/ProjectManager.app"
 if [[ ! -s "$APP/Contents/Resources/AppIcon.icns" && ! -s "$APP/Contents/Resources/Assets.car" ]]; then
   echo "error: compiled app icon missing in $APP" >&2; exit 1
 fi
+if [[ ! -s "$APP/Contents/Resources/jenkins-build.sh" ]]; then
+  echo "error: Jenkins build script missing in $APP" >&2; exit 1
+fi
 printf 'App: %s\n' "$APP"

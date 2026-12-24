@@ -47,3 +47,8 @@ if [[ "${CODE_SIGNING_ALLOWED:-NO}" == YES ]]; then
 fi
 mv -f "$STAGED" "$DEST/JenkinsHelper"
 echo "JenkinsHelper bundled: $DEST/JenkinsHelper (${architectures[*]})"
+
+# Install the script explicitly rather than relying on Xcode's SwiftPM bundle embedding.
+RESOURCE_DEST="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Resources"
+mkdir -p "$RESOURCE_DEST"
+/usr/bin/install -m 644 "$SRCROOT/Sources/PMCore/Resources/jenkins-build.sh" "$RESOURCE_DEST/jenkins-build.sh"
