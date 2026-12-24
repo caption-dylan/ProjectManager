@@ -1492,6 +1492,11 @@ private struct GitReferenceTreeNode: Identifiable {
       doubleClick: {
         run("切换分支 \(branch)") {
           try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
+          model.showingWorkingCopy = false
+          model.navigatedReference = "refs/heads/\(branch)"
+          model.pendingRemoteBranchNavigation = nil
+          model.loadingRemoteBranchNavigation = nil
+          model.pendingLocalBranchNavigation = branch
         }
       }
     )
@@ -1499,6 +1504,11 @@ private struct GitReferenceTreeNode: Identifiable {
       Button("切换到此分支", systemImage: "arrow.triangle.branch") {
         run("切换分支") {
           try await GitManager.checkout(directory: directory, executable: gitExecutable, branch: branch)
+          model.showingWorkingCopy = false
+          model.navigatedReference = "refs/heads/\(branch)"
+          model.pendingRemoteBranchNavigation = nil
+          model.loadingRemoteBranchNavigation = nil
+          model.pendingLocalBranchNavigation = branch
         }
       }
       .disabled(model.isBusy || branch == value.branch || model.rebaseInProgress || model.cherryPickInProgress)
@@ -2482,10 +2492,9 @@ private struct GitReferenceTreeNode: Identifiable {
     let requestID = model.historyRequestID
     model.historyScopeInitialized = true
     let sameScope = model.historySelectedRef == ref
-    let existingCommits = preservingExisting && sameScope ? model.historyCommits : []
     let existingOffset = preservingExisting && sameScope ? model.historyOffset : 0
-    let existingCanLoadMore = preservingExisting && sameScope ? model.historyCanLoadMore : true
     let existingSelectedHash = preservingExisting && sameScope ? model.selectedCommitHash : nil
+    model.isLoadingMoreHistory = false
     model.historySelectedRef = ref
     model.historyShowsAllBranches = ref == nil
     if !preservingExisting || !sameScope {
@@ -2518,47 +2527,37 @@ private struct GitReferenceTreeNode: Identifiable {
           includeRemoteBranches: model.historyShowRemoteBranches || model.pendingRemoteBranchNavigation != nil
         )
         guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
-        let fetchedCount = commits.count
-        if preservingExisting, sameScope {
-          var seen = Set(commits.map(\.hash))
-          commits.append(contentsOf: existingCommits.filter { seen.insert($0.hash).inserted })
+        var pageOffset = commits.count
+        var canLoadMore = commits.count == 100
+        let pendingBranch = model.pendingRemoteBranchNavigation
+        let pendingLocal = model.pendingLocalBranchNavigation
+        let targetReference = pendingBranch.map { "refs/remotes/\($0)" }
+          ?? pendingLocal.map { "refs/heads/\($0)" }
+        var targetHash: String?
+        if let targetReference {
+          targetHash = try await GitManager.resolveCommitHash(
+            directory: directory, executable: gitExecutable, reference: targetReference
+          )
+          guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
+        }
+        let includeRemote = model.historyShowRemoteBranches || pendingBranch != nil
+        while canLoadMore && (pageOffset < existingOffset ||
+          (ref == nil && targetHash != nil && !commits.contains(where: { $0.hash == targetHash }))) {
+          let page = try await GitManager.commitHistoryPage(
+            directory: directory, executable: gitExecutable, ref: ref,
+            offset: pageOffset, limit: 100, includeRemoteBranches: includeRemote
+          )
+          guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
+          var known = Set(commits.map(\.hash))
+          commits.append(contentsOf: page.filter { known.insert($0.hash).inserted })
+          pageOffset += page.count
+          canLoadMore = page.count == 100
         }
         model.historyCommits = commits
         model.historyHasLoaded = true
-        model.historyOffset = commits.count
-        model.historyCanLoadMore = fetchedCount == 100 || (preservingExisting && sameScope && existingCanLoadMore)
-
-        // A branch-navigation request must not be overwritten by the default
-        // first-row selection below. Match the exact remote ref decoration
-        // from the newly fetched commit objects, not the asynchronously built
-        // graph cache.
-        let pendingBranch = model.pendingRemoteBranchNavigation
-        let pendingLocal = model.pendingLocalBranchNavigation
-        var targetCommit: GitCommit?
-        if let pendingBranch {
-          let reference = "refs/remotes/\(pendingBranch)"
-          let targetHash = try await GitManager.resolveCommitHash(directory: directory, executable: gitExecutable, reference: reference)
-          var pageOffset = fetchedCount
-          targetCommit = commits.first(where: { $0.hash == targetHash })
-          while targetCommit == nil && pageOffset > 0 {
-            let page = try await GitManager.commitHistoryPage(
-              directory: directory, executable: gitExecutable, ref: ref,
-              offset: pageOffset, limit: 100, includeRemoteBranches: true
-            )
-            guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
-            guard !page.isEmpty else { break }
-            var knownHashes = Set(commits.map(\.hash))
-            commits.append(contentsOf: page.filter { knownHashes.insert($0.hash).inserted })
-            pageOffset += page.count
-            targetCommit = commits.first(where: { $0.hash == targetHash })
-            if page.count < 100 { break }
-          }
-          // Publish every fetched page before graph generation; otherwise the
-          // selected SHA can exist only in this local array and never get a row.
-          model.historyCommits = commits
-          model.historyOffset = pageOffset
-          model.historyCanLoadMore = pageOffset > 0 && (pageOffset % 100 == 0)
-        }
+        model.historyOffset = pageOffset
+        model.historyCanLoadMore = canLoadMore
+        let targetCommit = commits.first(where: { $0.hash == targetHash })
         rebuildCommitGraphCache()
         if let pendingBranch {
           model.pendingRemoteBranchNavigation = nil
@@ -2572,9 +2571,9 @@ private struct GitReferenceTreeNode: Identifiable {
           } else {
             model.errorMessage = "已解析远端分支，但其提交不在当前历史结果中：\(pendingBranch)。请刷新仓库状态后重试。"
           }
-        } else if let pendingLocal {
+        } else if pendingLocal != nil {
           model.pendingLocalBranchNavigation = nil
-          if let target = commits.first(where: { $0.decorations.contains { $0 == pendingLocal || $0 == "HEAD -> \(pendingLocal)" } }) {
+          if let target = targetCommit {
             model.selectedCommitHash = target.hash
             model.selectedCommitHashes = [target.hash]
             model.commitSelectionAnchorHash = target.hash
@@ -3935,7 +3934,7 @@ private struct GitReferenceTreeNode: Identifiable {
                    onFailure: ((String) -> Void)? = nil, action: @escaping () async throws -> Void) {
     guard !model.isBusy else { return }
     let invalidatesMetadata = [
-      "Fetch", "Pull", "Push", "Commit", "提交并推送", "检出提交", "切换分支",
+      "Fetch", "Pull", "Push", "Commit", "提交并推送", "检出提交", "切换分支", "检出远程分支",
       "创建分支", "创建书签", "创建标签", "删除分支", "合并分支", "合并提交",
       "变基到提交", "回滚提交", "遴选", "Rebase", "Cherry-pick"
     ].contains { title.localizedCaseInsensitiveContains($0) }
