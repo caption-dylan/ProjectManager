@@ -222,20 +222,33 @@ import PMCore
               ForEach(Array(logs.enumerated()), id: \.offset) { index, line in
                 HStack(alignment: .top, spacing: 6) {
                   Image(systemName: line.hasPrefix("已写入") ? "checkmark.circle" : line.hasPrefix("待写入") ? "clock" : line.hasPrefix("跳过") ? "minus.circle" : line.contains("失败") ? "exclamationmark.circle" : "circle.fill")
-                    .font(.caption2).foregroundStyle(line.hasPrefix("已写入") ? Color.green : line.hasPrefix("待写入") ? Color.orange : line.contains("失败") ? Color.red : Color.secondary)
+                    .font(.caption2)
+                    .foregroundStyle(line.hasPrefix("已写入") ? Color.green : line.hasPrefix("待写入") ? Color.orange : line.contains("失败") ? Color.red : Color.secondary)
+                    .frame(width: 14, height: 17, alignment: .center)
                   let parts = line.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
                   let titleColor: Color = line.hasPrefix("已写入") ? .green : line.hasPrefix("待写入") ? .orange : line.contains("失败") ? .red : line.hasPrefix("跳过") ? .secondary : .primary
                   VStack(alignment: .leading, spacing: 3) {
                     Text(String(parts.first ?? ""))
+                      .font(.callout.weight(.medium))
                       .foregroundStyle(titleColor)
                     if parts.count > 1 {
-                      Text(String(parts[1])).foregroundStyle(.primary)
+                      Text(String(parts[1]))
+                        .font(.caption)
+                        .foregroundStyle(.primary)
                     }
                   }
-                  .font(.caption)
-                  .textSelection(.enabled)
+                  .frame(maxWidth: .infinity, alignment: .leading)
                   .fixedSize(horizontal: false, vertical: true)
-                }.frame(maxWidth: .infinity, alignment: .leading).id(index)
+                }
+                .padding(.horizontal, 5)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 6))
+                .contextMenu {
+                  Button("复制此记录") { copy(line, target: "executionLog") }
+                }
+                .id(index)
               }
             }
           }
