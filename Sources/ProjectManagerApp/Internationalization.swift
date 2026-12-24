@@ -23,7 +23,6 @@ import PMCore
   @State private var translated = ""
   @State private var assembled = ""
   @State private var logs: [String] = []
-  @State private var showExecutionLog = false
   @State private var pendingKeyFiles: [String: Set<String>] = [:]
   @State private var choosingCandidate = false
   @State private var pendingWrites: [String: String] = [:]
@@ -40,10 +39,10 @@ import PMCore
 
   var body: some View {
     GeometryReader { geometry in
-      if geometry.size.width >= 840 {
+      if geometry.size.width >= 800 {
         HStack(alignment: .top, spacing: 0) {
           operationPane
-            .frame(minWidth: 440, maxWidth: 980, maxHeight: .infinity)
+            .frame(minWidth: 400, maxWidth: 980, maxHeight: .infinity)
           executionLog
             .frame(width: 360)
             .padding(.vertical, WorkspaceDesign.page)
@@ -53,24 +52,28 @@ import PMCore
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(nsColor: .windowBackgroundColor))
       } else {
-        VStack(spacing: 0) {
-          HStack {
-            Spacer()
-            WorkspaceIconButton(symbol: "list.bullet.rectangle", title: "执行记录") { showExecutionLog = true }
-            Text("\(logs.count)").font(.caption).foregroundStyle(.secondary)
-          }.padding(.horizontal, 12).padding(.vertical, 4)
-          operationPane
+        ScrollView {
+          VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
+            if loading && !isBound {
+              ProgressView().frame(maxWidth: .infinity, minHeight: 180)
+            } else if !isBound {
+              discoveryEmptyState
+            } else {
+              directoryOverview
+              HStack(spacing: 8) {
+                segment("项目翻译", "translation", symbol: "character.book.closed")
+                segment("提取合成", "assembly", symbol: "arrow.triangle.merge")
+              }
+              if page == "translation" { translationPage } else { assemblyPage }
+            }
+            executionLog.frame(height: 320)
+          }
+          .padding(WorkspaceDesign.page)
+          .frame(maxWidth: 980, alignment: .leading)
+          .frame(maxWidth: .infinity, alignment: .top)
         }
+        .background(Color(nsColor: .windowBackgroundColor))
       }
-    }
-    .sheet(isPresented: $showExecutionLog) {
-      VStack(spacing: 0) {
-        HStack {
-          Spacer()
-          Button("关闭") { showExecutionLog = false }.workspaceSecondaryAction()
-        }.padding(12)
-        executionLog.padding([.horizontal, .bottom], WorkspaceDesign.page)
-      }.frame(minWidth: 340, idealWidth: 460, minHeight: 360, idealHeight: 560)
     }
     .task(id: projectID) { await identify(force: false) }
     .confirmationDialog("选择国际化目录", isPresented: $choosingCandidate, titleVisibility: .visible) {
