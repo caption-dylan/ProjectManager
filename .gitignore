@@ -7,3 +7,4 @@ xcuserdata/
 *.sqlite-wal
 *.sqlite-shm
 *.log
+/dist/
