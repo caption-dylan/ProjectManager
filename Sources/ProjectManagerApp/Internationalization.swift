@@ -42,9 +42,15 @@ import PMCore
     GeometryReader { geometry in
       if geometry.size.width >= 760 {
         HSplitView {
-          operationPane.frame(minWidth: 440, maxWidth: .infinity)
-          executionLog.frame(minWidth: 220, idealWidth: 280, maxWidth: 440, maxHeight: .infinity)
+          operationPane.frame(minWidth: 440, maxWidth: 980)
+          executionLog
+            .padding(.vertical, WorkspaceDesign.page)
+            .padding(.leading, 4)
+            .frame(minWidth: 220, idealWidth: 280, maxWidth: 440, maxHeight: .infinity)
         }
+        .padding(.trailing, WorkspaceDesign.page)
+        .frame(maxWidth: 1420, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       } else {
         VStack(spacing: 0) {
           HStack {
@@ -62,7 +68,7 @@ import PMCore
           Spacer()
           Button("关闭") { showExecutionLog = false }.workspaceSecondaryAction()
         }.padding(12)
-        executionLog
+        executionLog.padding([.horizontal, .bottom], WorkspaceDesign.page)
       }.frame(minWidth: 340, idealWidth: 460, minHeight: 360, idealHeight: 560)
     }
     .task(id: projectID) { await identify(force: false) }
@@ -224,9 +230,8 @@ import PMCore
         }
       }
     }
-    .padding(12)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .background(Color(nsColor: .windowBackgroundColor))
+    .workspaceContentSurface(padding: 12)
   }
 
   private func segment(_ title: String, _ id: String, symbol: String) -> some View {
