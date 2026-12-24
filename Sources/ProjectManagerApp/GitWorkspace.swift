@@ -88,6 +88,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var rebaseTarget: String = ""
   @Published var rebaseInProgress: Bool = false
   @Published var cherryPickInProgress: Bool = false
+  @Published var commitOperationPhase: String?
   var refreshRequestID = 0
   var diffRequestID = 0
   var selectionRevision = 0
@@ -3240,7 +3241,8 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private func commitBar(_ value: GitRepositorySnapshot) -> some View {
-    VStack(spacing: 7) {
+    let committing = model.commitOperationPhase != nil && model.isBusy
+    return VStack(spacing: 7) {
       if model.cherryPickInProgress {
         Label("遴选进行中：解决冲突并暂存后，点击继续遴选。", systemImage: "info.circle")
           .font(.caption).foregroundStyle(.secondary)
@@ -3264,19 +3266,33 @@ private struct GitReferenceTreeNode: Identifiable {
         Button {
           if model.cherryPickInProgress {
             run("继续 Cherry-pick") {
+              model.commitOperationPhase = "正在遴选…"
               try await GitManager.cherryPickContinue(directory: directory, executable: gitExecutable)
+              model.commitOperationPhase = "正在刷新…"
             }
           } else {
           run(model.pushAfterCommit ? "提交并推送" : "Commit") {
+            model.commitOperationPhase = "正在提交…"
             try await GitManager.commit(directory: directory, executable: gitExecutable, message: model.commitMessage)
             model.commitMessage = ""
             if model.pushAfterCommit {
+              model.commitOperationPhase = "正在推送…"
               try await GitManager.push(directory: directory, executable: gitExecutable)
             }
+            model.commitOperationPhase = "正在刷新…"
           }
           }
         } label: {
-          Label(model.cherryPickInProgress ? "继续遴选" : "Commit", systemImage: "checkmark.circle")
+          HStack(spacing: 5) {
+            Group {
+              if committing { ProgressView().controlSize(.small).tint(.white) }
+              else { Image(systemName: "checkmark.circle") }
+            }.frame(width: 16, height: 16)
+            Text(committing ? (model.commitOperationPhase ?? "正在提交…") : (model.cherryPickInProgress ? "继续遴选" : "Commit"))
+              .lineLimit(1)
+          }
+          .frame(minWidth: 100)
+          .accessibilityLabel(committing ? (model.commitOperationPhase ?? "正在提交") : "提交")
         }
         .workspacePrimaryAction()
         .disabled(model.isBusy || model.rebaseInProgress || (!model.cherryPickInProgress && (value.staged.isEmpty ||
@@ -3919,6 +3935,7 @@ private struct GitReferenceTreeNode: Identifiable {
         if !model.showingWorkingCopy && !preserveHistory { loadHistory(ref: model.historySelectedRef, preservingExisting: true) }
         model.discardProgress = nil
         model.bulkStageProgress = nil
+        model.commitOperationPhase = nil
         model.isBusy = false
         model.busyTitle = ""
         model.toolbarLoadingOperation = nil
@@ -3948,6 +3965,7 @@ private struct GitReferenceTreeNode: Identifiable {
         guard !model.isClosed, model.refreshRequestID == requestID else { return }
         model.discardProgress = nil
         model.bulkStageProgress = nil
+        model.commitOperationPhase = nil
         model.isBusy = false
         model.busyTitle = ""
         model.toolbarLoadingOperation = nil
@@ -3981,6 +3999,7 @@ private struct GitReferenceTreeNode: Identifiable {
       } catch {
         model.discardProgress = nil
         model.bulkStageProgress = nil
+        model.commitOperationPhase = nil
         model.isBusy = false
         model.busyTitle = ""
         if let onFailure { onFailure(error.localizedDescription) }
