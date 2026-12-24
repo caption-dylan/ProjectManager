@@ -3004,27 +3004,31 @@ private struct GitReferenceTreeNode: Identifiable {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .overlay(alignment: .center) {
+    .overlay(alignment: .bottom) {
       if !staged, let progress = model.discardProgress, model.isBusy {
-        ZStack {
-          Rectangle()
-            .fill(.ultraThinMaterial)
-            .contentShape(Rectangle())
-          VStack(alignment: .leading, spacing: 10) {
-            Text(progress.completed == progress.total ? "正在刷新文件状态…" : "正在丢弃所选文件…")
-              .font(.headline)
-            ProgressView(value: Double(progress.completed), total: Double(progress.total))
-              .progressViewStyle(.linear)
-            Text("已处理 \(progress.completed) / \(progress.total) 个文件")
-              .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        VStack(alignment: .leading, spacing: 7) {
+          HStack(spacing: 8) {
+            Text(progress.completed == progress.total ? "正在刷新文件状态…" : "正在丢弃文件…")
+              .font(.caption.weight(.medium))
+              .lineLimit(1)
+            Spacer(minLength: 4)
+            Text("\(progress.completed) / \(progress.total)")
+              .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+              .fixedSize()
           }
-          .frame(maxWidth: 260)
-          .padding(18)
-          .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-          .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.12)))
-          .shadow(radius: 5, y: 2)
-          .padding(12)
+          ProgressView(value: Double(progress.completed), total: Double(progress.total))
+            .progressViewStyle(.linear)
+            .controlSize(.small)
         }
+        .padding(12)
+        .frame(maxWidth: 320)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.12)))
+        .shadow(radius: 5, y: 2)
+        .padding(8)
+        .allowsHitTesting(false)
+        .accessibilityLabel("正在处理所选文件")
+        .accessibilityValue("\(progress.completed) / \(progress.total)")
       }
     }
   }
