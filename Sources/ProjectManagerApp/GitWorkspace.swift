@@ -3011,13 +3011,13 @@ private struct GitReferenceTreeNode: Identifiable {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .overlay(alignment: .bottom) {
       if model.isBusy {
-        if !staged, let progress = model.discardProgress {
+        if !staged, let progress = model.discardProgress, progress.total >= 10 {
           bulkFileProgress(
             title: progress.completed == progress.total ? "正在刷新文件状态…" : "正在丢弃文件…",
             detail: "\(progress.completed) / \(progress.total)",
             fraction: Double(progress.completed) / Double(max(1, progress.total))
           )
-        } else if let progress = model.bulkStageProgress, progress.staged == staged {
+        } else if let progress = model.bulkStageProgress, progress.staged == staged, progress.total >= 10 {
           bulkFileProgress(
             title: progress.refreshing ? "正在刷新文件状态…" : staged ? "正在取消全部暂存…" : "正在暂存全部文件…",
             detail: "\(progress.total) 个文件",
