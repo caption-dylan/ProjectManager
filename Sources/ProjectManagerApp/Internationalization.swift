@@ -41,16 +41,17 @@ import PMCore
   var body: some View {
     GeometryReader { geometry in
       if geometry.size.width >= 760 {
-        HSplitView {
-          operationPane.frame(minWidth: 440, maxWidth: 980)
+        HStack(alignment: .top, spacing: 0) {
+          operationPane
+            .frame(minWidth: 440, maxWidth: 980, maxHeight: .infinity)
           executionLog
+            .frame(width: 280)
             .padding(.vertical, WorkspaceDesign.page)
-            .padding(.leading, 4)
-            .frame(minWidth: 220, idealWidth: 280, maxWidth: 440, maxHeight: .infinity)
+            .padding(.trailing, WorkspaceDesign.page)
         }
-        .padding(.trailing, WorkspaceDesign.page)
-        .frame(maxWidth: 1420, maxHeight: .infinity, alignment: .topLeading)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: 1280, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color(nsColor: .windowBackgroundColor))
       } else {
         VStack(spacing: 0) {
           HStack {
