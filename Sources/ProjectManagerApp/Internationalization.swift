@@ -221,8 +221,8 @@ import PMCore
             LazyVStack(alignment: .leading, spacing: 8) {
               ForEach(Array(logs.enumerated()), id: \.offset) { index, line in
                 HStack(alignment: .top, spacing: 6) {
-                  Image(systemName: line.hasPrefix("已写入") ? "checkmark.circle" : line.hasPrefix("跳过") ? "minus.circle" : line.contains("失败") ? "exclamationmark.circle" : "circle.fill")
-                    .font(.caption2).foregroundStyle(line.hasPrefix("已写入") ? Color.green : line.contains("失败") ? Color.red : Color.secondary)
+                  Image(systemName: line.hasPrefix("已写入") ? "checkmark.circle" : line.hasPrefix("待写入") ? "clock" : line.hasPrefix("跳过") ? "minus.circle" : line.contains("失败") ? "exclamationmark.circle" : "circle.fill")
+                    .font(.caption2).foregroundStyle(line.hasPrefix("已写入") ? Color.green : line.hasPrefix("待写入") ? Color.orange : line.contains("失败") ? Color.red : Color.secondary)
                   Text(line).font(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }.frame(maxWidth: .infinity, alignment: .leading).id(index)
               }
