@@ -1,7 +1,20 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+fail() { echo "error: $*" >&2; exit 1; }
+identity="${PM_SIGN_IDENTITY:-}"
+unsigned=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --unsigned) unsigned=1; shift ;;
+    --identity) [[ $# -ge 2 ]] || fail "missing identity"; identity="$2"; shift 2 ;;
+    --help|-h) echo "Usage: bash scripts/build-app.sh [--unsigned] [--identity HASH]"; exit 0 ;;
+    *) fail "unknown option: $1" ;;
+  esac
+done
 if [[ "$(uname -s)" != Darwin ]]; then echo '需要 macOS 和 Xcode。' >&2; exit 1; fi
+source scripts/signing-common.sh
+if [[ "$unsigned" == 0 ]]; then resolve_sign_identity; fi
 # Import the supplied icon catalog before Xcode plans the resource build.
 # Rounded PNGs are the default for a single app supporting macOS 14 and later.
 # Do not select by the build host OS: the resulting app may run on another OS.
@@ -43,5 +56,11 @@ if [[ ! -s "$APP/Contents/Resources/AppIcon.icns" && ! -s "$APP/Contents/Resourc
 fi
 if [[ ! -s "$APP/Contents/Resources/jenkins-build.sh" ]]; then
   echo "error: Jenkins build script missing in $APP" >&2; exit 1
+fi
+if [[ "$unsigned" == 0 ]]; then
+  sign_app "$APP"
+  echo "Developer ID 签名完成（未公证）"
+else
+  echo "未执行 Developer ID 签名"
 fi
 printf 'App: %s\n' "$APP"

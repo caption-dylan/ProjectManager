@@ -17,13 +17,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ "$(uname -s)" == Darwin ]] || fail "需要 macOS 和 Xcode"
-if [[ -z "$identity" ]]; then
-  identities="$(security find-identity -v -p codesigning | awk '/"Developer ID Application:/ {print $2}')"
-  [[ -n "$identities" ]] || fail "未找到有效 Developer ID Application 证书"
-  [[ "$(printf '%s\n' "$identities" | wc -l | tr -d ' ')" == 1 ]] || fail "存在多个证书，请使用 --identity HASH"
-  identity="$identities"
-fi
-security find-identity -v -p codesigning | grep -F "$identity" | grep 'Developer ID Application:' >/dev/null || fail "无效 Developer ID Application 签名身份"
+source scripts/signing-common.sh
+resolve_sign_identity
 if [[ "$sign_only" == 0 ]]; then
   xcrun notarytool history --keychain-profile "$profile" >/dev/null
 fi
@@ -32,7 +27,7 @@ work="$(mktemp -d "$PWD/dist/.release.XXXXXXXX")"
 # Keep failed staging output for diagnosis; never publish it as a successful release.
 trap 'echo "工作目录: $work"' EXIT
 exec > >(tee "$work/release.log") 2>&1
-[[ "$skip" == 1 ]] || bash scripts/build-app.sh
+[[ "$skip" == 1 ]] || bash scripts/build-app.sh --unsigned
 source_app="$PWD/DerivedData/Build/Products/Release/ProjectManager.app"
 app="$work/ProjectManager.app"
 [[ -d "$source_app" ]] || fail "未找到编译产物"
@@ -40,18 +35,7 @@ ditto "$source_app" "$app"
 [[ -x "$app/Contents/Helpers/JenkinsHelper" ]] || fail "JenkinsHelper missing"
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
 [[ "$version" =~ ^[A-Za-z0-9._-]+$ ]] || fail "invalid version"
-sign() { codesign --force --sign "$identity" --options runtime --timestamp "$1"; }
-# Sign Mach-O files first, then nested bundles from deepest to shallowest.
-while IFS= read -r -d '' file; do
-  # The outer bundle signs its main executable after all nested code is signed.
-  [[ "$file" != "$app/Contents/MacOS/ProjectManager" ]] || continue
-  if /usr/bin/file -b "$file" | grep -q 'Mach-O'; then sign "$file"; fi
-done < <(find "$app/Contents" -type f -print0)
-while IFS= read -r -d '' bundle; do
-  sign "$bundle"
-done < <(find "$app/Contents" -depth -type d \( -name '*.framework' -o -name '*.app' -o -name '*.xpc' -o -name '*.appex' \) -print0)
-sign "$app"
-codesign --verify --deep --strict --verbose=2 "$app"
+sign_app "$app"
 if [[ "$sign_only" == 1 ]]; then
   echo "仅签名，未公证: $app"
   exit 0
