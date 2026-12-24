@@ -40,16 +40,16 @@ import PMCore
 
   var body: some View {
     GeometryReader { geometry in
-      if geometry.size.width >= 800 {
+      if geometry.size.width >= 840 {
         HStack(alignment: .top, spacing: 0) {
           operationPane
-            .frame(minWidth: 440, maxWidth: 1120, maxHeight: .infinity)
+            .frame(minWidth: 440, maxWidth: 980, maxHeight: .infinity)
           executionLog
-            .frame(width: 320)
+            .frame(width: 360)
             .padding(.vertical, WorkspaceDesign.page)
             .padding(.trailing, WorkspaceDesign.page)
         }
-        .frame(maxWidth: 1460, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: 1360, maxHeight: .infinity, alignment: .top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(nsColor: .windowBackgroundColor))
       } else {
@@ -104,7 +104,7 @@ import PMCore
           }
         }
         .padding(WorkspaceDesign.page)
-        .frame(maxWidth: 1120, alignment: .leading)
+        .frame(maxWidth: 980, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .top)
         ScrollView {
           VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
@@ -112,7 +112,7 @@ import PMCore
           }
           .padding(.horizontal, WorkspaceDesign.page)
           .padding(.bottom, WorkspaceDesign.page)
-          .frame(maxWidth: 1120, alignment: .leading)
+          .frame(maxWidth: 980, alignment: .leading)
           .frame(maxWidth: .infinity, alignment: .top)
         }
         .id(page)
