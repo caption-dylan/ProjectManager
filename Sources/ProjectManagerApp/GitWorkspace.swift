@@ -3228,6 +3228,11 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func commitBar(_ value: GitRepositorySnapshot) -> some View {
     VStack(spacing: 7) {
+      if model.cherryPickInProgress {
+        Label("遴选进行中：解决冲突并暂存后，点击继续遴选。", systemImage: "info.circle")
+          .font(.caption).foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
       TextField("输入 Commit Message…", text: $model.commitMessage, axis: .vertical)
         .textFieldStyle(.plain)
         .focusEffectDisabled()
@@ -3244,6 +3249,11 @@ private struct GitReferenceTreeNode: Identifiable {
         .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress || value.staged.isEmpty)
       HStack(spacing: 8) {
         Button {
+          if model.cherryPickInProgress {
+            run("继续 Cherry-pick") {
+              try await GitManager.cherryPickContinue(directory: directory, executable: gitExecutable)
+            }
+          } else {
           run(model.pushAfterCommit ? "提交并推送" : "Commit") {
             try await GitManager.commit(directory: directory, executable: gitExecutable, message: model.commitMessage)
             model.commitMessage = ""
@@ -3251,16 +3261,18 @@ private struct GitReferenceTreeNode: Identifiable {
               try await GitManager.push(directory: directory, executable: gitExecutable)
             }
           }
+          }
         } label: {
-          Label("Commit", systemImage: "checkmark.circle")
+          Label(model.cherryPickInProgress ? "继续遴选" : "Commit", systemImage: "checkmark.circle")
         }
         .workspacePrimaryAction()
-        .disabled(model.isBusy || model.rebaseInProgress || model.cherryPickInProgress || value.staged.isEmpty ||
-                  model.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .disabled(model.isBusy || model.rebaseInProgress || (!model.cherryPickInProgress && (value.staged.isEmpty ||
+                  model.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
         Toggle("立即推送变更到远端", isOn: $model.pushAfterCommit)
           .toggleStyle(.checkbox)
           .font(.caption)
           .help("提交成功后立即执行 Git Push")
+          .disabled(model.cherryPickInProgress || model.rebaseInProgress || model.isBusy)
         Spacer()
         Label(value.upstream ?? "未关联远程分支", systemImage: "arrow.triangle.branch")
           .font(.caption).foregroundStyle(.secondary).lineLimit(1)
