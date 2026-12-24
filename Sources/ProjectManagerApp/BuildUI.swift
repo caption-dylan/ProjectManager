@@ -529,6 +529,9 @@
         logButton(row.type, binding: row.binding, record: row.latest, pending: row.pending,
           enabled: row.latest != nil || row.busy || row.launchFailed)
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
+      .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
     }
 
     @ViewBuilder private func branchControl(_ t: RepoType, binding: JenkinsBinding) -> some View {

@@ -128,6 +128,8 @@ private struct InspectorColumnHeading: View {
           onInternationalization(repository)
         }
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
       .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
       HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
         matrixLabel("")
@@ -135,12 +137,13 @@ private struct InspectorColumnHeading: View {
           InspectorColumnHeading(title: $0)
         }
       }
-      .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
       HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
         matrixLabel("拉取")
         RepositoryPullControl(state: model.repositoryPulls, project: project, repository: repository,
           gitExecutable: tools.gitExecutable, available: available, inspectorMatrix: true)
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
       .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
       HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
         matrixLabel("外部")
@@ -150,6 +153,8 @@ private struct InspectorColumnHeading: View {
         externalButton(.master, repository, available: available && tools.gitExecutable != nil && repository.status == "SUCCESS")
         externalButton(.idea, repository, available: available && tools.idea)
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
       .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
       HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
         matrixLabel("内部")
@@ -163,6 +168,8 @@ private struct InspectorColumnHeading: View {
         Color.clear.frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.iconTarget)
           .accessibilityHidden(true)
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
       .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
     }
     .frame(maxWidth: .infinity, alignment: .leading)
