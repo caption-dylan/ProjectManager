@@ -77,6 +77,8 @@ private struct InspectorColumnHeading: View {
       }
       CopyButton(value: value, title: "复制" + name).disabled(value.isEmpty)
     }
+    .contentShape(Rectangle())
+    .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
     .onChange(of: value) { _, _ in revealed = false }
   }
 }
@@ -126,17 +128,20 @@ private struct InspectorColumnHeading: View {
           onInternationalization(repository)
         }
       }
+      .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
       HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
         matrixLabel("")
         ForEach(["Git", "Shell", "测试", "生产", "IDE"], id: \.self) {
           InspectorColumnHeading(title: $0)
         }
       }
+      .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
       HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
         matrixLabel("拉取")
         RepositoryPullControl(state: model.repositoryPulls, project: project, repository: repository,
           gitExecutable: tools.gitExecutable, available: available, inspectorMatrix: true)
       }
+      .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
       HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
         matrixLabel("外部")
         externalButton(.sourceTree, repository, available: available && tools.sourceTree)
@@ -145,6 +150,7 @@ private struct InspectorColumnHeading: View {
         externalButton(.master, repository, available: available && tools.gitExecutable != nil && repository.status == "SUCCESS")
         externalButton(.idea, repository, available: available && tools.idea)
       }
+      .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
       HStack(spacing: WorkspaceDesign.shortcutHitSpacing) {
         matrixLabel("内部")
         ForEach(ProjectWorkspaceShortcut.allCases, id: \.self) { shortcut in
@@ -157,6 +163,7 @@ private struct InspectorColumnHeading: View {
         Color.clear.frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.iconTarget)
           .accessibilityHidden(true)
       }
+      .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -333,6 +340,7 @@ private struct InspectorColumnHeading: View {
         CopyButton(value: database.copyText, title: "复制" + name + "完整连接信息")
         testButton(database)
       }
+      .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
       if open { databaseDetails(database) }
     }
   }
@@ -498,6 +506,7 @@ enum ProjectInspectorService: Identifiable {
           Color.clear.frame(width: WorkspaceDesign.iconTarget, height: WorkspaceDesign.iconTarget).accessibilityHidden(true)
         }
       }
+      .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
       if open {
         ForEach(fields.indices, id: \.self) { index in
           InspectorField(name: fields[index].0, value: fields[index].1, secret: fields[index].2)
@@ -530,6 +539,7 @@ enum ProjectInspectorService: Identifiable {
               }
               CopyButton(value: resource.content)
             }
+            .workspaceTabHover(selected: false, in: RoundedRectangle(cornerRadius: 5))
             if expansion.contains(resource.id) {
               Text(resource.content).font(.caption).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
