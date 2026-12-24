@@ -3007,7 +3007,9 @@ private struct GitReferenceTreeNode: Identifiable {
     .overlay(alignment: .center) {
       if !staged, let progress = model.discardProgress, model.isBusy {
         ZStack {
-          Rectangle().fill(.ultraThinMaterial).opacity(0.65).contentShape(Rectangle())
+          Rectangle()
+            .fill(.ultraThinMaterial)
+            .contentShape(Rectangle())
           VStack(alignment: .leading, spacing: 10) {
             Text(progress.completed == progress.total ? "正在刷新文件状态…" : "正在丢弃所选文件…")
               .font(.headline)
