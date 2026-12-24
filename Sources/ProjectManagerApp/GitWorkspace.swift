@@ -1115,7 +1115,20 @@ private struct GitReferenceTreeNode: Identifiable {
             run("继续 Cherry-pick") { try await GitManager.cherryPickContinue(directory: directory, executable: gitExecutable) }
           }
           Button("终止遴选", role: .destructive) {
-            run("终止 Cherry-pick") { try await GitManager.cherryPickAbort(directory: directory, executable: gitExecutable) }
+            run("终止 Cherry-pick") {
+              try await GitManager.cherryPickAbort(directory: directory, executable: gitExecutable)
+              model.selectionRevision += 1
+              model.diffRequestID += 1
+              model.selectedPath = nil
+              model.selectedDiscardPaths.removeAll()
+              model.discardSelectionAnchor = nil
+              model.selectedDiffRowIDs.removeAll()
+              model.diff = ""
+              model.diffRowsCache = []
+              model.isLoadingDiff = false
+              model.cherryPickInProgress = false
+              model.showingWorkingCopy = true
+            }
           }
         } label: { gitToolbarLabel("遴选", symbol: "exclamationmark.circle") }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -3899,6 +3912,7 @@ private struct GitReferenceTreeNode: Identifiable {
         let operation = try await GitManager.operationState(directory: directory, executable: gitExecutable)
         guard !model.isClosed, model.refreshRequestID == requestID else { return }
         model.snapshot = fresh
+        model.selectedDiscardPaths.formIntersection(Set(fresh.unstaged.map(\.path)))
         if shouldLoadMetadata { model.metadataInvalidated = false }
         model.rebaseInProgress = operation.rebase
         model.cherryPickInProgress = operation.cherryPick
