@@ -117,14 +117,22 @@ public enum I18nProperties {
 
 public enum I18nPrompt {
   public static func formatContent(_ input: String) -> String {
-    let pattern = #"(\w+)\s*\(\s*-?\d+\s*,\s*"((?:\\.|[^"\\])*)"\s*\)"#
-    guard let regex = try? NSRegularExpression(pattern: pattern) else { return input }
-    let source = input as NSString
-    let matches = regex.matches(in: input, range: NSRange(location: 0, length: source.length))
-    if matches.isEmpty {
-      return input.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n")
-    }
-    return matches.map { source.substring(with: $0.range(at: 1)) + "=" + source.substring(with: $0.range(at: 2)) }.joined(separator: "\n")
+    let enumPattern = #"(\w+)\s*\(\s*(?:(?:-?\d+|"(?:\\.|[^"\\])*")\s*,\s*)?"((?:\\.|[^"\\])*)"\s*\)\s*[,;]?"#
+    let propertyPattern = #"^\s*\*{0,2}(\w+)\*{0,2}\s*=(.*)$"#
+    guard let enumRegex = try? NSRegularExpression(pattern: enumPattern),
+          let propertyRegex = try? NSRegularExpression(pattern: propertyPattern) else { return input }
+    return input.components(separatedBy: .newlines).flatMap { line -> [String] in
+      let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return [] }
+      let source = trimmed as NSString
+      let range = NSRange(location: 0, length: source.length)
+      if let match = propertyRegex.firstMatch(in: trimmed, range: range) {
+        return [source.substring(with: match.range(at: 1)) + "=" + source.substring(with: match.range(at: 2))]
+      }
+      let matches = enumRegex.matches(in: trimmed, range: range)
+      if matches.isEmpty { return [trimmed] }
+      return matches.map { source.substring(with: $0.range(at: 1)) + "=" + source.substring(with: $0.range(at: 2)) }
+    }.joined(separator: "\n")
   }
 
   public static func languageNames(files: [String], mapping: [String: [String]]) -> [String] {

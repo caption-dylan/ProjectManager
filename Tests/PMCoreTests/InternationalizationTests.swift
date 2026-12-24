@@ -58,4 +58,22 @@ final class InternationalizationTests: XCTestCase {
     XCTAssertEqual(I18nPrompt.languageNames(files: ["message_es_ES.properties", "message_zh_CN.properties", "message.properties"], mapping: ["西班牙语": ["es-ES"], "中文简体": ["zh-CN"], "英语": ["en-US"]]), ["西班牙语", "中文简体"])
     XCTAssertEqual(I18nPrompt.render(template: "%s / %s", content: "A=%s", languages: ["英语"]), "A=%s / 英语")
   }
+  func testMixedPromptInputFormats() {
+    let input = """
+    SIGN_ERROR(999, "签名错误"),
+    NETWORK_ERROR=网络异常
+    NO_CODE("参数{0}错误")
+    RMD_REGISTER("RMD_REGISTER","邀请注册任务"),
+    *OTHER_ERROR*=其他、异常
+    **LOGIN_ERROR**=登录异常
+    """
+    XCTAssertEqual(I18nPrompt.formatContent(input), """
+    SIGN_ERROR=签名错误
+    NETWORK_ERROR=网络异常
+    NO_CODE=参数{0}错误
+    RMD_REGISTER=邀请注册任务
+    OTHER_ERROR=其他、异常
+    LOGIN_ERROR=登录异常
+    """)
+  }
 }
