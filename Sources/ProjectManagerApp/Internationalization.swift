@@ -78,7 +78,7 @@ import PMCore
 
   private var operationPane: some View {
     VStack(alignment: .leading, spacing: 0) {
-      if loading {
+      if loading && !isBound {
         VStack(spacing: 12) {
           ProgressView()
           Text(status).font(.callout).foregroundStyle(.secondary)
@@ -180,7 +180,7 @@ import PMCore
       }
       Spacer(minLength: 4)
       HStack(spacing: 6) {
-        if loading || applying { ProgressView().controlSize(.small) }
+        ProgressView().controlSize(.small).opacity(loading || applying ? 1 : 0).accessibilityHidden(!(loading || applying))
         WorkspaceIconButton(symbol: "arrow.clockwise", title: "重新扫描国际化目录") {
           Task { await identify(force: true) }
         }
@@ -465,6 +465,7 @@ import PMCore
   }
 
   private func identify(force: Bool) async {
+    guard !loading || !force else { return }
     loading = true
     defer { loading = false }
     guard let store else { status = "项目存储尚未就绪。"; return }
@@ -501,12 +502,14 @@ import PMCore
     guard I18nResourceDiscovery.isInside(url, root: projectRoot), FileManager.default.fileExists(atPath: url.path) else {
       status = "目录无效或超出当前项目范围。"; return
     }
-    config.directory = relative; config.format = "properties"; config.baseLanguageFile = baseFile; config.confirmed = true
+    let sameDirectory = config.directory == relative && isBound
+    config.directory = relative; config.format = "properties"; config.confirmed = true
+    if !sameDirectory { config.baseLanguageFile = baseFile }
     do {
       let data = try JSONEncoder().encode(config)
       try await store.setSetting("i18n.project.\(projectID)", String(decoding: data, as: UTF8.self))
       status = "已绑定国际化目录。"
-      await loadBaseIfAvailable()
+      await loadBaseIfAvailable(preserveSelection: sameDirectory)
     } catch { status = "保存目录绑定失败：" + error.localizedDescription }
   }
 
@@ -524,17 +527,18 @@ import PMCore
     return I18nProperties.decodeUnicodeEscapes(from: decoded)
   }
 
-  private func loadBaseIfAvailable() async {
-    baseFiles = []
+  private func loadBaseIfAvailable(preserveSelection: Bool = false) async {
+    let previousFile = config.baseLanguageFile
     do {
       baseFiles = try FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
         .filter { $0.pathExtension.lowercased() == "properties" && I18nResourceDiscovery.isInside($0, root: projectRoot) && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
         .map(\.lastPathComponent).sorted()
-      config.baseLanguageFile = baseFiles.first(where: {
+      config.baseLanguageFile = (preserveSelection && baseFiles.contains(previousFile) ? previousFile : nil) ?? baseFiles.first(where: {
         $0.lowercased().replacingOccurrences(of: "-", with: "_").hasSuffix("zh_cn.properties")
       }) ?? (baseFiles.contains(config.baseLanguageFile) ? config.baseLanguageFile : baseFiles.first ?? "")
-      loadBaseFile()
+      if !preserveSelection || previousFile != config.baseLanguageFile || base.isEmpty { loadBaseFile() }
     } catch {
+      baseFiles = []
       config.baseLanguageFile = ""
       base = ""; extracted = ""; translated = ""; assembled = ""
       logs.append("读取语言文件列表失败：" + error.localizedDescription)
