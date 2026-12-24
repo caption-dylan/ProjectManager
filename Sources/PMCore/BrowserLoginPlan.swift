@@ -33,9 +33,9 @@ public struct BrowserLoginPlan: Sendable {
     switch type {
     case "RUOYI_ADMIN":
       selectors = (
-        "input[name='username'],input[autocomplete='username'],input[placeholder='账号'],input[placeholder='用户名']",
+        "input[name='username'],input[autocomplete='username'],input[placeholder='账号'],input[placeholder='用户名'],input[placeholder='请输入账号'],input[placeholder='请输入用户名'],input[placeholder='账户'],input[placeholder='请输入账户'],.login-form input[type='text']:not([name='code']):not([placeholder*='验证码'])",
         "input[type='password']",
-        "button[type='submit'],button.login-code-btn,.login-form button.el-button--primary"
+        "button[type='submit'],.login-form button.el-button--primary,.login-form button[type='button'].el-button--primary"
       )
     case "THINKPHP_ADMIN":
       selectors = (
@@ -129,7 +129,7 @@ public struct BrowserLoginPlan: Sendable {
       });
       if(window.__pmLoginSubmitted)return 'SUBMITTED';
       if(p.kind==='JENKINS'&&/\/loginError\/?$/i.test(location.pathname))return 'LOGIN_REJECTED';
-      if(!u||!w||!b){
+      if(!u||!w||(!b&&p.kind!=='RUOYI_ADMIN')){
         if(p.kind==='JENKINS'){
           if(loggedIn()||jenkinsAuthenticated(p))return 'ALREADY';
           if(p.fallback&&Array.from(document.querySelectorAll('a[href]')).some(e=>{try{const x=new URL(e.href,location.href);return x.origin===p.origin&&/\/login\/?$/i.test(x.pathname);}catch(_){return false;}}))return 'LOGIN_REQUIRED';
@@ -140,8 +140,9 @@ public struct BrowserLoginPlan: Sendable {
       const set=(e,v)=>{const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;if(setter)setter.call(e,v);else e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));};
       if(!(u instanceof HTMLInputElement)||!(w instanceof HTMLInputElement)||w.type!=='password')return 'INVALID_FORM';
       const form=w.form||u.form;
-      if(form){let action=new URL(b.getAttribute('formaction')||form.action||location.href,location.href);if(action.origin!==p.origin)return 'WRONG_ORIGIN';}
-      set(u,p.user);set(w,p.password);if(verify)return 'VERIFICATION';
+      if(form){let action=new URL(b?.getAttribute('formaction')||form.action||location.href,location.href);if(action.origin!==p.origin)return 'WRONG_ORIGIN';}
+      if(u.value!==p.user)set(u,p.user);if(w.value!==p.password)set(w,p.password);if(verify)return 'VERIFICATION';
+      if(!b||b.disabled)return 'WAIT';
       if(location.origin!==p.origin)return 'WRONG_ORIGIN';
       // Let the Apple Event return before any login form navigates away.
       // Never submit twice in one document, even if the reply was interrupted.
