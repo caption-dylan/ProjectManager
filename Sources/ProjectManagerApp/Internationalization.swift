@@ -22,6 +22,8 @@ import PMCore
   @State private var translated = ""
   @State private var assembled = ""
   @State private var logs: [String] = []
+  @State private var showExecutionLog = false
+  @State private var pendingKeyFiles: [String: Set<String>] = [:]
   @State private var choosingCandidate = false
   @State private var pendingWrites: [String: String] = [:]
   @State private var previewSummary: [String] = []
@@ -36,7 +38,44 @@ import PMCore
   private var languageFileCount: Int { (try? FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil).filter { $0.pathExtension.lowercased() == "properties" }.count) ?? 0 }
 
   var body: some View {
-    VStack(spacing: 0) {
+    GeometryReader { geometry in
+      if geometry.size.width >= 760 {
+        HSplitView {
+          operationPane.frame(minWidth: 440, maxWidth: .infinity)
+          executionLog.frame(minWidth: 220, idealWidth: 280, maxWidth: 440, maxHeight: .infinity)
+        }
+      } else {
+        VStack(spacing: 0) {
+          HStack {
+            Spacer()
+            WorkspaceIconButton(symbol: "list.bullet.rectangle", title: "执行记录") { showExecutionLog = true }
+            Text("\(logs.count)").font(.caption).foregroundStyle(.secondary)
+          }.padding(.horizontal, 12).padding(.vertical, 4)
+          operationPane
+        }
+      }
+    }
+    .sheet(isPresented: $showExecutionLog) {
+      VStack(spacing: 0) {
+        HStack {
+          Spacer()
+          Button("关闭") { showExecutionLog = false }.workspaceSecondaryAction()
+        }.padding(12)
+        executionLog
+      }.frame(minWidth: 340, idealWidth: 460, minHeight: 360, idealHeight: 560)
+    }
+    .task(id: projectID) { await identify(force: false) }
+    .confirmationDialog("选择国际化目录", isPresented: $choosingCandidate, titleVisibility: .visible) {
+      ForEach(candidates) { candidate in
+        Button("\(candidate.relativePath) · \(candidate.localeCount) 个语言文件") {
+          Task { await bind(candidate.relativePath, baseFile: candidate.baseLanguageFile ?? "") }
+        }
+      }
+      Button("取消", role: .cancel) {}
+    } message: { Text("发现多个候选目录，请选择当前项目实际使用的目录。") }
+  }
+
+  private var operationPane: some View {
       ScrollView {
         VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
           if loading {
@@ -55,25 +94,12 @@ import PMCore
             }
             if page == "translation" { translationPage } else { assemblyPage }
           }
-          if !logs.isEmpty {
-            executionLog
-          }
         }
         .padding(WorkspaceDesign.page)
         .frame(maxWidth: 980, alignment: .leading)
         .frame(maxWidth: .infinity)
       }
       .background(Color(nsColor: .windowBackgroundColor))
-    }
-    .task(id: projectID) { await identify(force: false) }
-    .confirmationDialog("选择国际化目录", isPresented: $choosingCandidate, titleVisibility: .visible) {
-      ForEach(candidates) { candidate in
-        Button("\(candidate.relativePath) · \(candidate.localeCount) 个语言文件") {
-          Task { await bind(candidate.relativePath, baseFile: candidate.baseLanguageFile ?? "") }
-        }
-      }
-      Button("取消", role: .cancel) {}
-    } message: { Text("发现多个候选目录，请选择当前项目实际使用的目录。") }
   }
 
   private var discoveryEmptyState: some View {
@@ -153,20 +179,40 @@ import PMCore
   }
 
   private var executionLog: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Label("执行记录", systemImage: "text.alignleft").font(.headline)
-        Spacer()
-        Text("\(logs.count) 条").font(.caption).foregroundStyle(.secondary)
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 6) {
+        Label("执行记录", systemImage: "text.alignleft").font(.callout.weight(.semibold))
+        Text("\(logs.count)").font(.caption).foregroundStyle(.secondary)
+        Spacer(minLength: 0)
+        WorkspaceIconButton(symbol: "doc.on.doc", title: "复制全部记录") { copy(logs.joined(separator: "\n"), target: "executionLog") }.disabled(logs.isEmpty)
+        WorkspaceIconButton(symbol: "trash", title: "清空记录") { logs.removeAll() }.disabled(logs.isEmpty)
       }
-      ForEach(Array(logs.enumerated()), id: \.offset) { _, line in
-        HStack(alignment: .top, spacing: 8) {
-          Circle().fill(Color.secondary.opacity(0.55)).frame(width: 5, height: 5).padding(.top, 6)
-          Text(line).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+      Divider()
+      if logs.isEmpty {
+        Text("暂无执行记录").font(.caption).foregroundStyle(.secondary)
+        Spacer()
+      } else {
+        ScrollViewReader { proxy in
+          ScrollView {
+            LazyVStack(alignment: .leading, spacing: 8) {
+              ForEach(Array(logs.enumerated()), id: \.offset) { index, line in
+                HStack(alignment: .top, spacing: 6) {
+                  Image(systemName: line.hasPrefix("已写入") ? "checkmark.circle" : line.hasPrefix("跳过") ? "minus.circle" : line.contains("失败") ? "exclamationmark.circle" : "circle.fill")
+                    .font(.caption2).foregroundStyle(line.hasPrefix("已写入") ? Color.green : line.contains("失败") ? Color.red : Color.secondary)
+                  Text(line).font(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }.frame(maxWidth: .infinity, alignment: .leading).id(index)
+              }
+            }
+          }
+          .onChange(of: logs.count, initial: true) { _, count in
+            if count > 0 { proxy.scrollTo(count - 1, anchor: .bottom) }
+          }
         }
       }
     }
-    .workspaceContentSurface()
+    .padding(12)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .background(Color(nsColor: .windowBackgroundColor))
   }
 
   private func segment(_ title: String, _ id: String, symbol: String) -> some View {
@@ -482,7 +528,7 @@ import PMCore
   private func prepareTranslation() {
     applying = true
     defer { applying = false }
-    pendingWrites = [:]; previewSummary = []
+    pendingWrites = [:]; previewSummary = []; pendingKeyFiles = [:]
     struct Entry: Decodable { let key: String; let value: [String: String] }
     do {
       let decoder = JSONDecoder()
@@ -543,25 +589,45 @@ import PMCore
       let files = try FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil).filter { $0.pathExtension == "properties" }
       var writes: [String: String] = [:]
       var skipped = 0
+      var keyFiles: [String: Set<String>] = [:]
+      var skippedFiles: [String: Set<String>] = [:]
+      var missingLanguages: [String: Set<String>] = [:]
       for entry in entries {
         for (language, message) in entry.value {
           let aliases = ["印尼语": "印度尼西亚语", "印度尼西亚语": "印尼语", "简体中文": "中文简体", "繁体中文": "中文繁体"]
           let codes = languageMap[language] ?? aliases[language].flatMap { languageMap[$0] } ?? []
+          if codes.isEmpty { missingLanguages[entry.key, default: []].insert(language + "（无语言映射）") }
+          var matched = false
           for code in codes {
             let normalizedCode = code.replacingOccurrences(of: "-", with: "_").lowercased()
             guard let file = files.first(where: { $0.lastPathComponent.lowercased().replacingOccurrences(of: "-", with: "_").contains(normalizedCode) }) else { continue }
             let name = file.lastPathComponent
             guard I18nResourceDiscovery.isInside(file, root: projectRoot) else { continue }
-            var existing = writes[name] ?? ((try? String(contentsOf: file, encoding: .utf8)) ?? "")
-            if existing.components(separatedBy: .newlines).contains(where: { $0.hasPrefix(entry.key + "=") || $0.hasPrefix(entry.key + ":") }) { skipped += 1; continue }
+            matched = true
+            var existing: String
+            if let staged = writes[name] { existing = staged } else { existing = try String(contentsOf: file, encoding: .utf8) }
+            if existing.components(separatedBy: .newlines).contains(where: { $0.hasPrefix(entry.key + "=") || $0.hasPrefix(entry.key + ":") }) { skipped += 1; skippedFiles[entry.key, default: []].insert(name); continue }
             existing += (existing.isEmpty || existing.hasSuffix("\n") ? "" : "\n") + entry.key + "=" + message
             writes[name] = existing
+            keyFiles[entry.key, default: []].insert(name)
           }
+          if !matched && !codes.isEmpty { missingLanguages[entry.key, default: []].insert(language + "（无匹配文件）") }
         }
       }
       validatedJSON = translationJSON; validatedContent = content
       pendingWrites = writes
+      pendingKeyFiles = keyFiles
       previewSummary = writes.keys.sorted().map { "\($0)：准备更新" } + ["已存在 Key 跳过：\(skipped)"]
+      logs.append("校验完成：\(keyFiles.count) 个 Key 待写入，\(writes.count) 个文件，\(skipped) 项已存在。")
+      for key in keyFiles.keys.sorted() {
+        logs.append("待写入 \(key)\n" + keyFiles[key, default: []].sorted().joined(separator: "\n"))
+      }
+      for key in skippedFiles.keys.sorted() {
+        logs.append("跳过 \(key)（已存在）\n" + skippedFiles[key, default: []].sorted().joined(separator: "\n"))
+      }
+      for key in missingLanguages.keys.sorted() {
+        logs.append("跳过 \(key)\n" + missingLanguages[key, default: []].sorted().joined(separator: "\n"))
+      }
       if writes.isEmpty { logs.append("没有可写入的文件，请检查语言名称与文件名配置。") }
     } catch { logs.append("校验失败：" + error.localizedDescription) }
   }
@@ -579,7 +645,10 @@ import PMCore
         let target = directoryURL.appendingPathComponent(name)
         try pendingWrites[name]!.write(to: target, atomically: true, encoding: .utf8)
       }
-      logs.append("翻译写入成功：\(pendingWrites.count) 个文件。")
+      for key in pendingKeyFiles.keys.sorted() {
+        logs.append("已写入 \(key)\n" + pendingKeyFiles[key, default: []].sorted().joined(separator: "\n"))
+      }
+      logs.append("翻译写入成功：\(pendingKeyFiles.count) 个 Key，\(pendingWrites.count) 个文件。")
       pendingWrites = [:]; previewSummary = []
     } catch {
       for (url, data) in backups { try? data.write(to: url, options: .atomic) }
