@@ -76,30 +76,43 @@ import PMCore
   }
 
   private var operationPane: some View {
-      ScrollView {
+    VStack(alignment: .leading, spacing: 0) {
+      if loading {
+        VStack(spacing: 12) {
+          ProgressView()
+          Text(status).font(.callout).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if !isBound {
+        ScrollView {
+          discoveryEmptyState.padding(WorkspaceDesign.page)
+        }
+      } else {
         VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
-          if loading {
-            VStack(spacing: 12) {
-              ProgressView()
-              Text(status).font(.callout).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, minHeight: 260)
-          } else if !isBound {
-            discoveryEmptyState
-          } else {
-            directoryOverview
-            HStack(spacing: 8) {
-              segment("项目翻译", "translation", symbol: "character.book.closed")
-              segment("提取合成", "assembly", symbol: "arrow.triangle.merge")
-            }
-            if page == "translation" { translationPage } else { assemblyPage }
+          directoryOverview
+          HStack(spacing: 8) {
+            segment("项目翻译", "translation", symbol: "character.book.closed")
+            segment("提取合成", "assembly", symbol: "arrow.triangle.merge")
           }
         }
         .padding(WorkspaceDesign.page)
         .frame(maxWidth: 980, alignment: .leading)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .top)
+        ScrollView {
+          VStack(alignment: .leading, spacing: WorkspaceDesign.group) {
+            if page == "translation" { translationPage } else { assemblyPage }
+          }
+          .padding(.horizontal, WorkspaceDesign.page)
+          .padding(.bottom, WorkspaceDesign.page)
+          .frame(maxWidth: 980, alignment: .leading)
+          .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .id(page)
+        .frame(maxHeight: .infinity, alignment: .top)
       }
-      .background(Color(nsColor: .windowBackgroundColor))
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .background(Color(nsColor: .windowBackgroundColor))
   }
 
   private var discoveryEmptyState: some View {
@@ -216,9 +229,14 @@ import PMCore
   }
 
   private func segment(_ title: String, _ id: String, symbol: String) -> some View {
-    Button { page = id } label: {
+    Button {
+      guard page != id else { return }
+      var transaction = Transaction(animation: nil)
+      transaction.disablesAnimations = true
+      withTransaction(transaction) { page = id }
+    } label: {
       Label(title, systemImage: symbol)
-        .font(.callout.weight(page == id ? .semibold : .medium))
+        .font(.callout.weight(.medium))
         .frame(maxWidth: .infinity).frame(height: 38)
         .foregroundStyle(page == id ? Color.accentColor : Color.secondary)
         .background(page == id ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
