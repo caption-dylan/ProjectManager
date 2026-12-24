@@ -43,6 +43,8 @@ version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/
 sign() { codesign --force --sign "$identity" --options runtime --timestamp "$1"; }
 # Sign Mach-O files first, then nested bundles from deepest to shallowest.
 while IFS= read -r -d '' file; do
+  # The outer bundle signs its main executable after all nested code is signed.
+  [[ "$file" != "$app/Contents/MacOS/ProjectManager" ]] || continue
   if /usr/bin/file -b "$file" | grep -q 'Mach-O'; then sign "$file"; fi
 done < <(find "$app/Contents" -type f -print0)
 while IFS= read -r -d '' bundle; do
