@@ -29,6 +29,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var isBusy = false
   @Published var busyTitle = ""
   @Published var discardProgress: (completed: Int, total: Int)?
+  @Published var bulkStageProgress: (staged: Bool, total: Int, refreshing: Bool)?
   @Published var toolbarLoadingOperation: String?
   @Published var errorMessage: String?
   @Published var commitMessage: String = ""
@@ -2779,11 +2780,13 @@ private struct GitReferenceTreeNode: Identifiable {
       HStack(spacing: 7) {
         Button {
           run(staged ? "取消全部暂存" : "暂存全部") {
+            model.bulkStageProgress = (staged, changes.count, false)
             if staged {
               try await GitManager.unstageAll(directory: directory, executable: gitExecutable)
             } else {
               try await GitManager.stageAll(directory: directory, executable: gitExecutable)
             }
+            model.bulkStageProgress = (staged, changes.count, true)
           }
         } label: {
           Image(systemName: staged ? "checkmark.square.fill" : "square")
@@ -2807,11 +2810,13 @@ private struct GitReferenceTreeNode: Identifiable {
         }
         Button(staged ? "全部取消" : "全部暂存") {
           run(staged ? "取消全部暂存" : "暂存全部") {
+            model.bulkStageProgress = (staged, changes.count, false)
             if staged {
               try await GitManager.unstageAll(directory: directory, executable: gitExecutable)
             } else {
               try await GitManager.stageAll(directory: directory, executable: gitExecutable)
             }
+            model.bulkStageProgress = (staged, changes.count, true)
           }
         }
         .font(.caption2)
@@ -3005,32 +3010,47 @@ private struct GitReferenceTreeNode: Identifiable {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .overlay(alignment: .bottom) {
-      if !staged, let progress = model.discardProgress, model.isBusy {
-        VStack(alignment: .leading, spacing: 7) {
-          HStack(spacing: 8) {
-            Text(progress.completed == progress.total ? "正在刷新文件状态…" : "正在丢弃文件…")
-              .font(.caption.weight(.medium))
-              .lineLimit(1)
-            Spacer(minLength: 4)
-            Text("\(progress.completed) / \(progress.total)")
-              .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
-              .fixedSize()
-          }
-          ProgressView(value: Double(progress.completed), total: Double(progress.total))
-            .progressViewStyle(.linear)
-            .controlSize(.small)
+      if model.isBusy {
+        if !staged, let progress = model.discardProgress {
+          bulkFileProgress(
+            title: progress.completed == progress.total ? "正在刷新文件状态…" : "正在丢弃文件…",
+            detail: "\(progress.completed) / \(progress.total)",
+            fraction: Double(progress.completed) / Double(max(1, progress.total))
+          )
+        } else if let progress = model.bulkStageProgress, progress.staged == staged {
+          bulkFileProgress(
+            title: progress.refreshing ? "正在刷新文件状态…" : staged ? "正在取消全部暂存…" : "正在暂存全部文件…",
+            detail: "\(progress.total) 个文件",
+            fraction: nil
+          )
         }
-        .padding(12)
-        .frame(maxWidth: 320)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.12)))
-        .shadow(radius: 5, y: 2)
-        .padding(8)
-        .allowsHitTesting(false)
-        .accessibilityLabel("正在处理所选文件")
-        .accessibilityValue("\(progress.completed) / \(progress.total)")
       }
     }
+  }
+
+  private func bulkFileProgress(title: String, detail: String, fraction: Double?) -> some View {
+    VStack(alignment: .leading, spacing: 7) {
+      HStack(spacing: 8) {
+        if fraction == nil {
+          ProgressView().controlSize(.small)
+        }
+        Text(title).font(.caption.weight(.medium)).lineLimit(1)
+        Spacer(minLength: 4)
+        Text(detail).font(.caption2).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+      }
+      if let fraction {
+        ProgressView(value: fraction).progressViewStyle(.linear).controlSize(.small)
+      }
+    }
+    .padding(12)
+    .frame(maxWidth: 320)
+    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.12)))
+    .shadow(radius: 5, y: 2)
+    .padding(8)
+    .allowsHitTesting(false)
+    .accessibilityLabel(title)
+    .accessibilityValue(detail)
   }
 
   private var diffPanel: some View {
@@ -3873,6 +3893,7 @@ private struct GitReferenceTreeNode: Identifiable {
         model.cherryPickInProgress = operation.cherryPick
         if !model.showingWorkingCopy && !preserveHistory { loadHistory(ref: model.historySelectedRef, preservingExisting: true) }
         model.discardProgress = nil
+        model.bulkStageProgress = nil
         model.isBusy = false
         model.busyTitle = ""
         model.toolbarLoadingOperation = nil
@@ -3901,6 +3922,7 @@ private struct GitReferenceTreeNode: Identifiable {
       } catch {
         guard !model.isClosed, model.refreshRequestID == requestID else { return }
         model.discardProgress = nil
+        model.bulkStageProgress = nil
         model.isBusy = false
         model.busyTitle = ""
         model.toolbarLoadingOperation = nil
@@ -3933,6 +3955,7 @@ private struct GitReferenceTreeNode: Identifiable {
         }
       } catch {
         model.discardProgress = nil
+        model.bulkStageProgress = nil
         model.isBusy = false
         model.busyTitle = ""
         if let onFailure { onFailure(error.localizedDescription) }
