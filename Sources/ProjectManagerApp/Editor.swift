@@ -1111,7 +1111,33 @@
       if !didSetInitialPosition || abs(arrangedSubviews[0].frame.width - target) > 0.5 {
         didSetInitialPosition = true
         setPosition(target, ofDividerAt: 0)
+        needsDisplay = true
+        window?.invalidateCursorRects(for: self)
       }
+    }
+
+    override func viewDidChangeBackingProperties() {
+      super.viewDidChangeBackingProperties()
+      // Moving between Retina and non-Retina displays changes pixel alignment
+      // even when the window's logical size remains unchanged.
+      needsLayout = true
+      needsDisplay = true
+      for pane in arrangedSubviews {
+        pane.needsLayout = true
+        pane.needsDisplay = true
+      }
+      window?.invalidateCursorRects(for: self)
+    }
+
+    override func drawDivider(in rect: NSRect) {
+      guard let leading = arrangedSubviews.first else {
+        super.drawDivider(in: rect)
+        return
+      }
+      // Use the actual hosted pane boundary, not a cached divider rectangle.
+      let boundary = NSRect(x: leading.frame.maxX, y: bounds.minY,
+                            width: dividerThickness, height: bounds.height)
+      super.drawDivider(in: backingAlignedRect(boundary, options: [.alignAllEdgesNearest]))
     }
 
     func constrainedResourceWidth(_ proposed: CGFloat) -> CGFloat {
