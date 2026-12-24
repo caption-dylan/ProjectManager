@@ -18,6 +18,7 @@ import PMCore
   @State private var prompt = ""
   @State private var translationJSON = ""
   @State private var base = ""
+  @State private var baseFiles: [String] = []
   @State private var extracted = ""
   @State private var translated = ""
   @State private var assembled = ""
@@ -363,17 +364,25 @@ import PMCore
       }
       VStack(alignment: .leading, spacing: 10) {
         Label("基础语言文件", systemImage: "doc.text").font(.callout.weight(.semibold))
-        HStack {
-          VStack(alignment: .leading, spacing: 3) {
-            Text(config.baseLanguageFile.isEmpty ? "尚未识别基础文件" : config.baseLanguageFile)
-              .font(.callout).lineLimit(1)
-            Text(config.baseLanguageFile.isEmpty ? "请检查目录绑定或重新扫描。" : "已自动读取并解码 Unicode 转义。")
-              .font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+          Picker("基础语言文件", selection: Binding(
+            get: { config.baseLanguageFile },
+            set: { selectBaseFile($0) }
+          )) {
+            if config.baseLanguageFile.isEmpty { Text("尚未识别基础文件").tag("") }
+            ForEach(baseFiles, id: \.self) { name in
+              Text(name).tag(name)
+            }
           }
-          Spacer()
+          .labelsHidden()
+          .pickerStyle(.menu)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .disabled(baseFiles.isEmpty)
           Button("重新读取") { loadBaseFile() }.workspaceSecondaryAction()
             .disabled(config.baseLanguageFile.isEmpty)
         }
+        Text("选择基准文件后自动读取并解码 Unicode 转义。")
+          .font(.caption).foregroundStyle(.secondary)
       }.workspaceContentSurface()
       editorCard(
         title: "基础文件内容",
@@ -516,16 +525,37 @@ import PMCore
   }
 
   private func loadBaseIfAvailable() async {
-    guard !config.baseLanguageFile.isEmpty else { return }
-    do { base = try readBaseFileContents() }
-    catch { logs.append("读取基础文件失败：" + error.localizedDescription) }
+    baseFiles = []
+    do {
+      baseFiles = try FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
+        .filter { $0.pathExtension.lowercased() == "properties" && I18nResourceDiscovery.isInside($0, root: projectRoot) && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+        .map(\.lastPathComponent).sorted()
+      config.baseLanguageFile = baseFiles.first(where: {
+        $0.lowercased().replacingOccurrences(of: "-", with: "_").hasSuffix("zh_cn.properties")
+      }) ?? (baseFiles.contains(config.baseLanguageFile) ? config.baseLanguageFile : baseFiles.first ?? "")
+      loadBaseFile()
+    } catch {
+      config.baseLanguageFile = ""
+      base = ""; extracted = ""; translated = ""; assembled = ""
+      logs.append("读取语言文件列表失败：" + error.localizedDescription)
+    }
+  }
+
+  private func selectBaseFile(_ name: String) {
+    guard baseFiles.contains(name), name != config.baseLanguageFile else { return }
+    config.baseLanguageFile = name
+    loadBaseFile()
   }
 
   private func loadBaseFile() {
+    base = ""; extracted = ""; translated = ""; assembled = ""
     guard !config.baseLanguageFile.isEmpty else { logs.append("尚未识别基础语言文件。"); return }
-    do { base = try readBaseFileContents() }
-    catch { logs.append("读取失败：" + error.localizedDescription) }
+    do {
+      base = try readBaseFileContents()
+      logs.append("已读取基础语言文件：" + config.baseLanguageFile)
+    } catch { logs.append("读取失败：" + error.localizedDescription) }
   }
+
   private func generatePrompt() {
     prompt = ""
     do {
