@@ -3947,9 +3947,31 @@ private struct GitReferenceTreeNode: Identifiable {
               let path = selectedPathAtStart else { return }
         let existsInStaged = fresh.staged.contains { $0.path == path }
         let existsInUnstaged = fresh.unstaged.contains { $0.path == path }
-        if existsInStaged || existsInUnstaged {
-          // Refresh may move a file between staged/unstaged buckets. Reconcile
-          // the selection against the new porcelain status before requesting diff.
+        if selectedStageAtStart && !existsInStaged {
+          // When the selected staged file is unstaged, select the file now
+          // occupying its old position in the staged list.
+          let previousIndex = existingSnapshot?.staged.firstIndex { $0.path == path } ?? 0
+          if !fresh.staged.isEmpty {
+            let next = fresh.staged[min(previousIndex, fresh.staged.count - 1)]
+            model.selectionRevision += 1
+            model.selectedPath = next.path
+            model.selectedDiffIsStaged = true
+            model.selectedDiffRowIDs.removeAll()
+            model.diffSelectionAnchorRowID = nil
+            loadDiff()
+          } else {
+            model.selectionRevision += 1
+            model.selectedPath = nil
+            model.diffRequestID += 1
+            model.selectedDiffRowIDs.removeAll()
+            model.diffSelectionAnchorRowID = nil
+            model.diff = ""
+            model.diffRowsCache = []
+            model.isLoadingDiff = false
+          }
+        } else if existsInStaged || existsInUnstaged {
+          // Refresh may update a file's bucket. Reconcile selection against the
+          // new porcelain status before requesting its diff.
           let resolvedStage = existsInStaged && existsInUnstaged
             ? selectedStageAtStart
             : existsInStaged
