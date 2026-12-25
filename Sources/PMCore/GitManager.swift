@@ -893,10 +893,10 @@ public enum GitManager {
   }
 
   public static func pull(directory: URL, executable: String) async throws {
-    // Match SourceTree’s default Pull behavior: fast-forward when possible,
-    // otherwise merge the upstream branch into the current branch.
-    // --no-rebase avoids rewriting local commits and overrides pull.rebase config.
-    try await perform(directory, executable, ["pull", "--no-rebase"])
+    // SourceTree-style Pull: fetch the upstream refs, then merge without
+    // rebasing or squashing. --no-ff keeps the merge topology explicit and
+    // preserves both sides' original commits in the history graph.
+    try await perform(directory, executable, ["pull", "--no-rebase", "--no-ff"])
   }
 
   public static func push(directory: URL, executable: String) async throws {
