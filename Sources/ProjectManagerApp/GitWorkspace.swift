@@ -3024,7 +3024,13 @@ private struct GitReferenceTreeNode: Identifiable {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .overlay(alignment: .bottom) {
       if model.isBusy {
-        if !staged, let progress = model.discardProgress, progress.total >= 10 {
+        if staged, let phase = model.commitOperationPhase {
+          bulkFileProgress(
+            title: phase,
+            detail: "请稍候",
+            fraction: nil
+          )
+        } else if !staged, let progress = model.discardProgress, progress.total >= 10 {
           bulkFileProgress(
             title: progress.completed == progress.total ? "正在刷新文件状态…" : "正在丢弃文件…",
             detail: "\(progress.completed) / \(progress.total)",
