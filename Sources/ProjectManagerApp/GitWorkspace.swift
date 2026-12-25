@@ -1086,6 +1086,9 @@ private struct GitReferenceTreeNode: Identifiable {
         saveStash()
       }
       gitToolbarButton("管理", symbol: "tray.full", help: "管理储藏", disabled: model.isBusy || model.rebaseInProgress || model.cherryPickInProgress) {
+        // Entering the management view must reset the composer state left by
+        // the quick-save entry point.
+        model.stashBrowser.showComposer = false
         loadStashes()
         model.showStashPanel = true
       }
