@@ -896,7 +896,7 @@ public enum GitManager {
     // SourceTree-style Pull: fetch the upstream refs, then merge without
     // rebasing or squashing. --no-ff keeps the merge topology explicit and
     // preserves both sides' original commits in the history graph.
-    try await perform(directory, executable, ["pull", "--no-rebase", "--no-ff"])
+    try await perform(directory, executable, ["pull", "--no-rebase"])
   }
 
   public static func push(directory: URL, executable: String) async throws {
