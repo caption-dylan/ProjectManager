@@ -893,7 +893,10 @@ public enum GitManager {
   }
 
   public static func pull(directory: URL, executable: String) async throws {
-    try await perform(directory, executable, ["pull", "--ff-only"])
+    // Match SourceTree’s default Pull behavior: fast-forward when possible,
+    // otherwise merge the upstream branch into the current branch.
+    // --no-rebase avoids rewriting local commits and overrides pull.rebase config.
+    try await perform(directory, executable, ["pull", "--no-rebase"])
   }
 
   public static func push(directory: URL, executable: String) async throws {
