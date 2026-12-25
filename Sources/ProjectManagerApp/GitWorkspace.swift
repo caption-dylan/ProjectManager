@@ -52,6 +52,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var historyShowsAllBranches: Bool = true
   @Published var historyScopeInitialized: Bool = false
   @Published var pendingHistoryScrollHash: String?
+  @Published var scrollToLatestAfterHistoryLoad = false
   @Published var pendingLocalBranchNavigation: String?
   @Published var pendingRemoteBranchNavigation: String?
   @Published var loadingRemoteBranchNavigation: String?
@@ -2576,7 +2577,13 @@ private struct GitReferenceTreeNode: Identifiable {
         model.historyCanLoadMore = canLoadMore
         let targetCommit = commits.first(where: { $0.hash == targetHash })
         rebuildCommitGraphCache()
-        if let pendingBranch {
+        if model.scrollToLatestAfterHistoryLoad, let latest = commits.first {
+          model.scrollToLatestAfterHistoryLoad = false
+          model.selectedCommitHash = latest.hash
+          model.selectedCommitHashes = [latest.hash]
+          model.commitSelectionAnchorHash = latest.hash
+          model.pendingHistoryScrollHash = latest.hash
+        } else if let pendingBranch {
           model.pendingRemoteBranchNavigation = nil
           model.loadingRemoteBranchNavigation = nil
           if let targetCommit {
@@ -4033,6 +4040,7 @@ private struct GitReferenceTreeNode: Identifiable {
         // Push changes refs shown in the commit graph. Refresh history even
         // while the user remains on Working Copy, so History is current on return.
         if title == "Push" || title == "提交并推送" {
+          model.scrollToLatestAfterHistoryLoad = true
           loadHistory(ref: model.historySelectedRef, preservingExisting: true)
         }
         if toolbarOperation == nil {
