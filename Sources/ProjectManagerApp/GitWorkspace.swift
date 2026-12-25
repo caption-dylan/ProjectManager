@@ -3811,6 +3811,12 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private func clearWorkingCopyFileSelection() {
+    // A secondary click opens the row's context menu; it must not be treated
+    // as a blank-area click that clears the current staged/unstaged selection.
+    if let event = NSApp.currentEvent,
+       event.type == .rightMouseDown || event.type == .rightMouseUp {
+      return
+    }
     clearUnstagedSelection()
     guard model.selectedPath != nil else { return }
     model.selectionRevision += 1
