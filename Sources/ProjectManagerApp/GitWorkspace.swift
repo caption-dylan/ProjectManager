@@ -4015,6 +4015,11 @@ private struct GitReferenceTreeNode: Identifiable {
         model.busyTitle = ""
         if invalidatesMetadata { model.invalidateMetadata() }
         refresh(forceFull: invalidatesMetadata, preserveHistory: preserveHistory)
+        // Push changes refs shown in the commit graph. Refresh history even
+        // while the user remains on Working Copy, so History is current on return.
+        if title == "Push" || title == "提交并推送" {
+          loadHistory(ref: model.historySelectedRef, preservingExisting: true)
+        }
         if toolbarOperation == nil {
           model.toolbarLoadingOperation = nil
         }
