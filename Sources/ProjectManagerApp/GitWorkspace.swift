@@ -4040,7 +4040,11 @@ private struct GitReferenceTreeNode: Identifiable {
         // Push changes refs shown in the commit graph. Refresh history even
         // while the user remains on Working Copy, so History is current on return.
         if title == "Push" || title == "提交并推送" {
-          model.scrollToLatestAfterHistoryLoad = true
+          // Only an explicit toolbar Push follows the user's request to jump
+          // to the newest commit. Commit-and-push refreshes history quietly.
+          if title == "Push" {
+            model.scrollToLatestAfterHistoryLoad = true
+          }
           loadHistory(ref: model.historySelectedRef, preservingExisting: true)
         }
         if toolbarOperation == nil {
