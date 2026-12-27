@@ -3009,6 +3009,7 @@ private struct GitReferenceTreeNode: Identifiable {
                     }
                     .disabled(model.isBusy || change.isConflict)
                   }
+                  Button("在 Finder 中显示", systemImage: "folder") { revealInFinder(change.path) }
                   Button("复制相对路径", systemImage: "doc.on.doc") { copyToPasteboard(change.path) }
                 }
                 Text(parentPath.isEmpty ? "—" : parentPath)
