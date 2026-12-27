@@ -913,13 +913,42 @@ private struct GitReferenceTreeNode: Identifiable {
       if !showing { clearUnstagedSelection() }
     }
     .onChange(of: model.historySearchText) { _, _ in rebuildCommitGraphCache() }
-    .alert("Git 操作失败", isPresented: Binding(
+    .sheet(isPresented: Binding(
       get: { model.errorMessage != nil },
       set: { if !$0 { model.errorMessage = nil } }
     )) {
-      Button("确定", role: .cancel) { model.errorMessage = nil }
-    } message: {
-      Text(model.errorMessage ?? "")
+      WorkspaceSheet(width: 560, height: 420) {
+        VStack(alignment: .leading, spacing: 0) {
+          HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+              .foregroundStyle(.red)
+            Text("Git 操作失败")
+              .font(.headline)
+            Spacer()
+            Button("关闭") { model.errorMessage = nil }
+              .keyboardShortcut(.cancelAction)
+          }
+          .padding(16)
+          Divider()
+          ScrollView {
+            Text(model.errorMessage ?? "")
+              .font(.system(.callout, design: .monospaced))
+              .textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(16)
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          Divider()
+          HStack {
+            Spacer()
+            Button("确定") { model.errorMessage = nil }
+              .keyboardShortcut(.defaultAction)
+              .workspacePrimaryAction()
+          }
+          .padding(12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
     }
     .confirmationDialog(
       !model.pendingDiscardChanges.isEmpty ? (model.pendingDiscardChanges.allSatisfy { $0.isUntracked } ? "移除所选的 \(model.pendingDiscardChanges.count) 个文件？" : "丢弃所选的 \(model.pendingDiscardChanges.count) 个文件？") : (model.pendingDiscardChange != nil ? "丢弃未暂存的文件更改？" : "删除本地分支？"),
