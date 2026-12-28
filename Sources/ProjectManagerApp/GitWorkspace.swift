@@ -1039,7 +1039,43 @@ private struct GitReferenceTreeNode: Identifiable {
         model.pendingDeleteBranch = nil
       }
     } message: {
-      Text(!model.pendingDiscardChanges.isEmpty ? "新增的未跟踪文件将被删除，其他选中文件的未暂存修改将被丢弃。此操作无法撤销。\n" + model.pendingDiscardChanges.prefix(10).map(\.path).joined(separator: "\n") : (model.pendingDiscardChange?.path ?? model.pendingDeleteBranch ?? "此操作无法撤销。"))
+      VStack(alignment: .leading, spacing: 8) {
+        if !model.pendingDiscardChanges.isEmpty {
+          Text("新增的未跟踪文件将被删除，其他选中文件的未暂存修改将被丢弃。此操作无法撤销。")
+          ScrollView([.horizontal, .vertical]) {
+            VStack(alignment: .leading, spacing: 5) {
+              ForEach(Array(model.pendingDiscardChanges.enumerated()), id: \.offset) { _, change in
+                HStack(spacing: 10) {
+                  Text(URL(fileURLWithPath: change.path).lastPathComponent)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+                  Text(change.path)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+              }
+            }
+            .padding(.vertical, 3)
+          }
+          .frame(width: 420, height: min(180, max(54, CGFloat(model.pendingDiscardChanges.count) * 22)))
+          .scrollIndicators(.visible)
+        } else if let change = model.pendingDiscardChange {
+          VStack(alignment: .leading, spacing: 5) {
+            Text(URL(fileURLWithPath: change.path).lastPathComponent)
+              .font(.system(size: 12, weight: .semibold))
+            ScrollView(.horizontal) {
+              Text(change.path)
+                .font(.system(size: 11, design: .monospaced))
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            .scrollIndicators(.visible)
+          }
+          .frame(width: 420, alignment: .leading)
+        } else {
+          Text(model.pendingDeleteBranch ?? "此操作无法撤销。")
+        }
+      }
     }
     .sheet(isPresented: $model.showConflictResolver) {
       conflictResolverSheet
