@@ -2238,6 +2238,7 @@ private struct GitReferenceTreeNode: Identifiable {
             Text(selectedCommit?.message ?? "选择一条提交记录")
               .font(.callout.weight(.semibold))
               .lineLimit(1)
+              .textSelection(.enabled)
             if let commit = selectedCommit {
               Button {
                 copyWithFeedback(commit.message, key: "message")
