@@ -865,27 +865,17 @@
       private var host: NSHostingView<Content>?
       private var revision: Revision?
       private var active = false
-      private var animatingZoom = false
-      private var scaled = false
-      private var pendingFit: Task<Void, Never>?
 
       override var isFlipped: Bool { true }
+
       override func hitTest(_ point: NSPoint) -> NSView? {
         guard active else { return nil }
-        // A click immediately after a zoom must target the final coordinates.
-        if pendingFit != nil {
-          switch NSApp.currentEvent?.type {
-          case .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel: finishZoom()
-          default: break
-          }
-        }
         return super.hitTest(point)
       }
 
       func update(_ page: WorkspacePage) {
         let changed = active != page.active
         active = page.active
-        if changed || (pendingFit != nil && revision != page.revision) { resetZoom() }
         guard active || changed else { return }
         if let host {
           if changed || revision != page.revision { host.rootView = page.content() }
@@ -915,61 +905,12 @@
         fitVisiblePage()
       }
 
-      // AppKit animates a title-bar zoom as a sequence of live resizes.
-      // Reuse the current layer tree for the intermediate frames. A mouse
-      // drag still gets interactive layout and accurate hit testing.
-      override func viewWillStartLiveResize() {
-        super.viewWillStartLiveResize()
-        if pendingFit != nil { finishZoom() }
-        animatingZoom = active && NSEvent.pressedMouseButtons & 1 == 0
-      }
-
-      override func viewDidEndLiveResize() {
-        super.viewDidEndLiveResize()
-        guard animatingZoom else { return }
-        guard scaled, host?.frame != bounds else { finishZoom(); return }
-        // Let the settled viewport and native frame reach SwiftUI together.
-        // Fall back if the window returns to an already published size.
-        pendingFit = Task { [weak self] in
-          do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
-          guard !Task.isCancelled else { return }
-          self?.finishZoom()
-        }
-      }
-
-      private func finishZoom() {
-        resetZoom()
-        fitVisiblePage()
-      }
-
-      private func resetZoom() {
-        pendingFit?.cancel()
-        pendingFit = nil
-        animatingZoom = false
-        guard scaled else { return }
-        setContentTransform(CATransform3DIdentity)
-        scaled = false
-      }
-
-      private func setContentTransform(_ transform: CATransform3D) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer?.sublayerTransform = transform
-        CATransaction.commit()
-      }
-
+      // Keep the hosting view at the live native bounds. Scaling a cached
+      // layer tree during title-bar zoom postpones SwiftUI layout until the
+      // animation ends, causing a visible jump when the final layout arrives.
       private func fitVisiblePage() {
         guard active, let host, !bounds.isEmpty else { return }
-        if animatingZoom, !host.frame.isEmpty, layer != nil {
-          let sx = bounds.width / host.frame.width
-          let sy = bounds.height / host.frame.height
-          if scaled || sx != 1 || sy != 1 {
-            setContentTransform(CATransform3DMakeScale(sx, sy, 1))
-            scaled = true
-          }
-        } else if host.frame != bounds {
-          host.frame = bounds
-        }
+        if host.frame != bounds { host.frame = bounds }
       }
     }
 
@@ -1310,28 +1251,16 @@
     static let defaultValue = CGSize(width: 1050, height: 760)
   }
 
-  /// Native frames track the window continuously. Coalesce the much more
-  /// expensive toolbar, grid column and compact/split decisions separately.
+  /// Publish viewport changes in the same layout pass. Expensive data work
+  /// remains independently scheduled; delaying geometry itself makes the
+  /// workspace jump to its final layout after a resize or title-bar zoom.
   @MainActor private final class WorkspaceViewport: ObservableObject {
     @Published private(set) var size = WorkspaceSizeKey.defaultValue
-    private var pending: Task<Void, Never>?
-    private var measured = false
 
     func measure(_ value: CGSize) {
-      guard value.width > 0, value.height > 0 else { return }
+      guard value.width > 0, value.height > 0, value != size else { return }
       PerformanceDiagnostics.shared.recordGeometryUpdate(value)
-      pending?.cancel()
-      guard measured else {
-        measured = true
-        size = value
-        return
-      }
-      guard value != size else { return }
-      pending = Task { [weak self] in
-        do { try await Task.sleep(for: .milliseconds(75)) } catch { return }
-        guard !Task.isCancelled else { return }
-        self?.size = value
-      }
+      size = value
     }
   }
 
