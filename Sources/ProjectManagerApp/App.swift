@@ -1049,14 +1049,22 @@
         Group {
           HStack(spacing: 4) {
             Button { tabs.selectedID = nil } label: {
-              Label("全部项目", systemImage: "square.grid.2x2")
-                .font(.callout.weight(tabs.selectedID == nil ? .semibold : .regular))
-                .padding(.horizontal, 10).frame(width: homeWidth, height: 28)
-                .background(tabs.selectedID == nil ? Color.accentColor.opacity(0.15) : Color.clear,
-                            in: tabShape(first: true, last: tabs.items.isEmpty))
-                .workspaceTabHover(selected: tabs.selectedID == nil, in: tabShape(first: true, last: tabs.items.isEmpty))
-                .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityAddTraits(tabs.selectedID == nil ? .isSelected : [])
+              ZStack {
+                tabShape(first: true, last: tabs.items.isEmpty)
+                  .fill(tabs.selectedID == nil ? Color.accentColor.opacity(0.15) : Color.clear)
+                Label("全部项目", systemImage: "square.grid.2x2")
+                  .font(.callout.weight(tabs.selectedID == nil ? .semibold : .regular))
+                  .lineLimit(1)
+                  .padding(.horizontal, 10)
+              }
+              .frame(width: homeWidth, height: 28)
+              .contentShape(Rectangle())
+              .workspaceTabHover(selected: tabs.selectedID == nil, in: tabShape(first: true, last: tabs.items.isEmpty))
+            }
+            .buttonStyle(.plain)
+            .frame(width: homeWidth, height: 28)
+            .contentShape(Rectangle())
+            .accessibilityAddTraits(tabs.selectedID == nil ? .isSelected : [])
               .contextMenu {
                 Button("关闭全部") { tabs.closeAll() }.disabled(tabs.items.isEmpty)
               }
