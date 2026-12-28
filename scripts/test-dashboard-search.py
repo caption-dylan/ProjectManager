@@ -3,8 +3,8 @@
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 s = (root / 'Sources/ProjectManagerApp/App.swift').read_text()
-field = s.split('private struct DashboardSearchField: View {', 1)[1].split('@MainActor struct Dashboard: View {', 1)[0]
-dashboard = s.split('@MainActor struct Dashboard: View {', 1)[1]
+field = s.split('private struct DashboardSearchField: View {', 1)[1].split('@MainActor private struct DashboardHome: View {', 1)[0]
+dashboard = s.split('@MainActor private struct DashboardHome: View {', 1)[1]
 header = dashboard.split('var body: some View {', 1)[1].split('        Divider()', 1)[0]
 design = (root / 'Sources/ProjectManagerApp/WorkspaceDesign.swift').read_text()
 layout = (root / 'Sources/PMCore/Models.swift').read_text()

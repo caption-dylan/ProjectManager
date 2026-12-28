@@ -10,6 +10,10 @@ private struct GitDiffCopyFrames: PreferenceKey {
   }
 }
 
+private final class DiffHitMap {
+  var frames: [Int: CGRect] = [:]
+}
+
 private struct GitReferenceTreeNode: Identifiable {
   let name: String
   let fullPath: String
@@ -18,13 +22,58 @@ private struct GitReferenceTreeNode: Identifiable {
 }
 
 @MainActor final class GitWorkspaceModel: ObservableObject {
-  @Published var snapshot: GitRepositorySnapshot?
+  @Published var snapshot: GitRepositorySnapshot? {
+    didSet {
+      if oldValue?.branches != snapshot?.branches { localTree = nil }
+      if oldValue?.remoteBranches != snapshot?.remoteBranches { remoteTree = nil }
+    }
+  }
+  private var localTree: [GitReferenceTreeNode]?
+  private var remoteTree: [GitReferenceTreeNode]?
+
+  fileprivate func branchTree(remote: Bool) -> [GitReferenceTreeNode] {
+    if let tree = remote ? remoteTree : localTree { return tree }
+    let tree = Self.makeReferenceTree((remote ? snapshot?.remoteBranches : snapshot?.branches) ?? [])
+    if remote { remoteTree = tree } else { localTree = tree }
+    return tree
+  }
+
+  private static func makeReferenceTree(_ paths: [String]) -> [GitReferenceTreeNode] {
+    final class BuilderNode {
+      let name: String
+      let fullPath: String
+      var children: [String: BuilderNode] = [:]
+      init(name: String, fullPath: String) { self.name = name; self.fullPath = fullPath }
+    }
+    let root = BuilderNode(name: "", fullPath: "")
+    for path in paths {
+      let parts = path.split(separator: "/").map(String.init)
+      var parent = root
+      var prefix = ""
+      for part in parts {
+        prefix = prefix.isEmpty ? part : "\(prefix)/\(part)"
+        if parent.children[part] == nil {
+          parent.children[part] = BuilderNode(name: part, fullPath: prefix)
+        }
+        parent = parent.children[part]!
+      }
+    }
+    func convert(_ node: BuilderNode) -> GitReferenceTreeNode {
+      GitReferenceTreeNode(
+        name: node.name,
+        fullPath: node.fullPath,
+        children: node.children.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(convert)
+      )
+    }
+    return root.children.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(convert)
+  }
+
   @Published var selectedPath: String?
   @Published var selectedDiffIsStaged = false
   @Published var selectedDiffRowIDs: Set<Int> = []
   @Published var diffSelectionAnchorRowID: Int?
   @Published var diff = ""
-  @Published var diffRowsCache: [GitDiffRow] = []
+  @Published var workingDiff = GitDiffPresentation()
   @Published var isLoadingDiff = false
   @Published var isBusy = false
   @Published var busyTitle = ""
@@ -40,14 +89,23 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var selectedCommitHash: String?
   @Published var selectedCommitHashes: Set<String> = []
   @Published var commitSelectionAnchorHash: String?
-  @Published var historyCommits: [GitCommit] = []
+  @Published var historyCommits: [GitCommit] = [] {
+    didSet {
+      graphRequestID &+= 1
+      graph?.cancel()
+      graph = nil
+      searchTask?.cancel()
+    }
+  }
+  var graph: Task<[GitCommitGraphRow], Never>?
+  var searchTask: Task<[GitCommitGraphRow], Never>?
   @Published var filteredCommitGraphRows: [GitCommitGraphRow] = []
-  @Published var graphRequestID: Int = 0
+  var graphRequestID: Int = 0
   @Published var historyHasLoaded: Bool = false
   @Published var historyOffset: Int = 0
   @Published var historyCanLoadMore: Bool = true
   @Published var isLoadingMoreHistory: Bool = false
-  @Published var historyRequestID: Int = 0
+  var historyRequestID: Int = 0
   @Published var historySelectedRef: String?
   @Published var historyShowsAllBranches: Bool = true
   @Published var historyScopeInitialized: Bool = false
@@ -74,7 +132,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @Published var selectedCommitFiles: [GitCommitFile] = []
   @Published var selectedCommitFilePath: String?
   @Published var selectedCommitFileDiff: String = ""
-  @Published var selectedCommitFileDiffRowsCache: [GitDiffRow] = []
+  @Published var historicalDiff = GitDiffPresentation()
   @Published var isLoadingCommitDiff: Bool = false
   @Published var isLoadingSelectedCommitFileDiff: Bool = false
   @Published var historySearchText: String = ""
@@ -109,7 +167,7 @@ private struct GitReferenceTreeNode: Identifiable {
     selectedPath = nil
     selectedDiffRowIDs.removeAll()
     diff = ""
-    diffRowsCache.removeAll()
+    workingDiff = GitDiffPresentation()
     isLoadingDiff = false
     isLoadingCommitDiff = false
     isLoadingSelectedCommitFileDiff = false
@@ -119,7 +177,7 @@ private struct GitReferenceTreeNode: Identifiable {
     selectedCommitHashes.removeAll()
     commitSelectionAnchorHash = nil
     selectedCommitFileDiff = ""
-    selectedCommitFileDiffRowsCache.removeAll()
+    historicalDiff = GitDiffPresentation()
     showStashPanel = false
     stashBrowser.close()
   }
@@ -618,7 +676,7 @@ private struct GitReferenceTreeNode: Identifiable {
   @FocusState private var historySearchFocused: Bool
   @Environment(\.colorSchemeContrast) private var inputContrast
   @State private var commitDetailHeight: CGFloat = 260
-  @State private var diffCopyFrames: [Int: CGRect] = [:]
+  @State private var diffHitMap = DiffHitMap()
   @State private var diffCopyAnchor: Int?
   @State private var diffCopyEnd: Int?
   @State private var diffCopyDragging = false
@@ -642,10 +700,6 @@ private struct GitReferenceTreeNode: Identifiable {
     get { model.diff }
     set { model.diff = newValue }
   }
-  private var diffRowsCache: [GitDiffRow] {
-    get { model.diffRowsCache }
-    set { model.diffRowsCache = newValue }
-  }
   private var isLoadingDiff: Bool {
     get { model.isLoadingDiff }
     set { model.isLoadingDiff = newValue }
@@ -666,17 +720,9 @@ private struct GitReferenceTreeNode: Identifiable {
     get { model.selectedCommitHash }
     set { model.selectedCommitHash = newValue }
   }
-  private var historyCommits: [GitCommit] {
-    get { model.historyCommits }
-    set { model.historyCommits = newValue }
-  }
   private var filteredCommitGraphRows: [GitCommitGraphRow] {
     get { model.filteredCommitGraphRows }
     set { model.filteredCommitGraphRows = newValue }
-  }
-  private var graphRequestID: Int {
-    get { model.graphRequestID }
-    set { model.graphRequestID = newValue }
   }
   private var historyHasLoaded: Bool {
     get { model.historyHasLoaded }
@@ -693,10 +739,6 @@ private struct GitReferenceTreeNode: Identifiable {
   private var isLoadingMoreHistory: Bool {
     get { model.isLoadingMoreHistory }
     set { model.isLoadingMoreHistory = newValue }
-  }
-  private var historyRequestID: Int {
-    get { model.historyRequestID }
-    set { model.historyRequestID = newValue }
   }
   private var historySelectedRef: String? {
     get { model.historySelectedRef }
@@ -733,10 +775,6 @@ private struct GitReferenceTreeNode: Identifiable {
   private var selectedCommitFileDiff: String {
     get { model.selectedCommitFileDiff }
     set { model.selectedCommitFileDiff = newValue }
-  }
-  private var selectedCommitFileDiffRowsCache: [GitDiffRow] {
-    get { model.selectedCommitFileDiffRowsCache }
-    set { model.selectedCommitFileDiffRowsCache = newValue }
   }
   private var isLoadingCommitDiff: Bool {
     get { model.isLoadingCommitDiff }
@@ -787,7 +825,7 @@ private struct GitReferenceTreeNode: Identifiable {
     set { model.cherryPickInProgress = newValue }
   }
 
-  private var diffRows: [GitDiffRow] { model.diffRowsCache }
+  private var diffRows: [GitDiffRow] { model.workingDiff.rows }
   private var selectedCommit: GitCommit? {
     (!model.historyHasLoaded && model.historySelectedRef == nil ? model.snapshot?.commits : model.historyCommits)?
       .first { $0.hash == model.selectedCommitHash }
@@ -827,7 +865,7 @@ private struct GitReferenceTreeNode: Identifiable {
     guard model.snapshot?.branches.contains(branch) == true else { return nil }
     return model.snapshot?.branchTracking[branch]?.description
   }
-  private var selectedCommitFileDiffRows: [GitDiffRow] { model.selectedCommitFileDiffRowsCache }
+  private var selectedCommitFileDiffRows: [GitDiffRow] { model.historicalDiff.rows }
   private var rebaseTargets: [String] {
     Array(Set((model.snapshot?.branches ?? []) + (model.snapshot?.remoteBranches ?? [])))
       .sorted().filter { $0 != model.snapshot?.branch }
@@ -912,7 +950,7 @@ private struct GitReferenceTreeNode: Identifiable {
       clearAllDiffSelections()
       if !showing { clearUnstagedSelection() }
     }
-    .onChange(of: model.historySearchText) { _, _ in rebuildCommitGraphCache() }
+    .onChange(of: model.historySearchText) { _, _ in rebuildCommitGraphCache(debounce: true) }
     .sheet(isPresented: Binding(
       get: { model.errorMessage != nil },
       set: { if !$0 { model.errorMessage = nil } }
@@ -964,11 +1002,15 @@ private struct GitReferenceTreeNode: Identifiable {
           model.pendingDiscardChanges = []
           run("批量丢弃文件更改") {
             model.discardProgress = (0, changes.count)
+            var lastUpdate = ContinuousClock.now
             for (index, change) in changes.enumerated() {
               try await GitManager.discardWorktreeChanges(
                 directory: directory, executable: gitExecutable, path: change.path, untracked: change.isUntracked
               )
-              model.discardProgress = (index + 1, changes.count)
+              if index + 1 == changes.count || lastUpdate.duration(to: .now) >= .milliseconds(50) {
+                model.discardProgress = (index + 1, changes.count)
+                lastUpdate = .now
+              }
             }
             model.selectedDiscardPaths.subtract(changes.map(\.path))
           }
@@ -1158,7 +1200,7 @@ private struct GitReferenceTreeNode: Identifiable {
               model.discardSelectionAnchor = nil
               model.selectedDiffRowIDs.removeAll()
               model.diff = ""
-              model.diffRowsCache = []
+              model.workingDiff = GitDiffPresentation()
               model.isLoadingDiff = false
               model.cherryPickInProgress = false
               model.showingWorkingCopy = true
@@ -1417,42 +1459,12 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func localBranchReferenceSection(_ value: GitRepositorySnapshot) -> some View {
     referenceSection("本地分支", symbol: "arrow.triangle.branch") {
-      ForEach(makeReferenceTree(value.branches), id: \.id) { node in
+      ForEach(model.branchTree(remote: false), id: \.id) { node in
         referenceTreeNode(node, depth: 1) { branch in
           AnyView(localBranchReferenceItem(branch, snapshot: value))
         }
       }
     }
-  }
-
-  private func makeReferenceTree(_ paths: [String]) -> [GitReferenceTreeNode] {
-    final class BuilderNode {
-      let name: String
-      let fullPath: String
-      var children: [String: BuilderNode] = [:]
-      init(name: String, fullPath: String) { self.name = name; self.fullPath = fullPath }
-    }
-    let root = BuilderNode(name: "", fullPath: "")
-    for path in paths.sorted() {
-      let parts = path.split(separator: "/").map(String.init)
-      var parent = root
-      var prefix = ""
-      for part in parts {
-        prefix = prefix.isEmpty ? part : "\(prefix)/\(part)"
-        if parent.children[part] == nil {
-          parent.children[part] = BuilderNode(name: part, fullPath: prefix)
-        }
-        parent = parent.children[part]!
-      }
-    }
-    func convert(_ node: BuilderNode) -> GitReferenceTreeNode {
-      GitReferenceTreeNode(
-        name: node.name,
-        fullPath: node.fullPath,
-        children: node.children.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(convert)
-      )
-    }
-    return root.children.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(convert)
   }
 
   private func referenceTreeNode(
@@ -1578,7 +1590,7 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private var remoteBranchReferenceSections: some View {
-    ForEach(makeReferenceTree(model.snapshot?.remoteBranches ?? []), id: \.id) { remoteNode in
+    ForEach(model.branchTree(remote: true), id: \.id) { remoteNode in
       referenceTreeNode(remoteNode, depth: 0, displaysRemoteNames: true) { branch in
         let remote = String(branch.split(separator: "/", maxSplits: 1).first ?? Substring(branch))
         return AnyView(remoteBranchReferenceItem(branch, remote: remote))
@@ -2013,7 +2025,7 @@ private struct GitReferenceTreeNode: Identifiable {
     model.selectionRevision += 1
     model.selectedPath = nil
     model.diff = ""
-    model.diffRowsCache = []
+    model.workingDiff = GitDiffPresentation()
     model.isLoadingDiff = false
     model.selectedCommitHash = commit.hash
     loadSelectedCommitDiff()
@@ -2386,7 +2398,7 @@ private struct GitReferenceTreeNode: Identifiable {
               GeometryReader { geometry in
                 ScrollView(.vertical) {
                   LazyVStack(alignment: .leading, spacing: 1) {
-                    ForEach(selectedCommitFileDiffRows.filter { $0.kind != .header || $0.leftText.hasPrefix("@@") }) { row in
+                    ForEach(selectedCommitFileDiffRows) { row in
                       historicalDiffLine(row)
                         .overlay {
                           if row.kind != .header && isDiffCopySelected(row.id) {
@@ -2410,14 +2422,14 @@ private struct GitReferenceTreeNode: Identifiable {
                     clearDiffCopySelection()
                   })
                   .coordinateSpace(name: "gitHistoricalDiffCopy")
-                  .onPreferenceChange(GitDiffCopyFrames.self) { diffCopyFrames = $0 }
+                  .onPreferenceChange(GitDiffCopyFrames.self) { diffHitMap.frames = $0 }
                   .simultaneousGesture(DragGesture(minimumDistance: 5, coordinateSpace: .named("gitHistoricalDiffCopy"))
                     .onChanged { value in updateDiffCopyDrag(start: value.startLocation, end: value.location, historical: true) }
                     .onEnded { _ in diffCopyDragging = false })
                   .onChange(of: model.selectedCommitFilePath) { _, _ in clearDiffCopySelection() }
                   .onChange(of: model.selectedCommitFileDiff) { _, _ in clearDiffCopySelection() }
                   .onChange(of: model.selectedCommitHash) { _, _ in clearDiffCopySelection() }
-                  .onDisappear { clearDiffCopySelection(); diffCopyFrames = [:] }
+                  .onDisappear { clearDiffCopySelection(); diffHitMap.frames = [:] }
                 }
               }
             } else if !model.selectedCommitFileDiff.isEmpty {
@@ -2444,12 +2456,13 @@ private struct GitReferenceTreeNode: Identifiable {
   }
 
   private func selectHistoricalRow(_ row: GitDiffRow) {
-    let rows = selectedCommitFileDiffRows.filter { $0.kind == .addition || $0.kind == .deletion }
-    guard let target = rows.firstIndex(of: row) else { clearHistoricalSelection(); return }
+    guard row.kind == .addition || row.kind == .deletion else { clearHistoricalSelection(); return }
     let flags = NSEvent.modifierFlags
-    if flags.contains(.shift), let anchor = model.historicalAnchor,
-       let start = rows.firstIndex(where: { $0.id == anchor }) {
-      model.historicalSelectedRows = Set(rows[min(start, target)...max(start, target)].map(\.id))
+    if flags.contains(.shift), let anchor = model.historicalAnchor {
+      let range = min(anchor, row.id)...max(anchor, row.id)
+      model.historicalSelectedRows = Set(selectedCommitFileDiffRows.lazy.filter {
+        range.contains($0.id) && ($0.kind == .addition || $0.kind == .deletion)
+      }.map(\.id))
     } else if flags.contains(.command) {
       if model.historicalSelectedRows.contains(row.id) { model.historicalSelectedRows.remove(row.id) }
       else { model.historicalSelectedRows.insert(row.id) }
@@ -2462,19 +2475,22 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func historicalDiffLine(_ row: GitDiffRow) -> some View {
     if row.kind == .header {
-      let selected = selectedCommitFileDiffRows.filter { model.historicalSelectedRows.contains($0.id) }
-      let block = Array(selectedCommitFileDiffRows.drop(while: { $0.id != row.id }).dropFirst().prefix(while: { $0.kind != .header })).filter { $0.kind == .addition || $0.kind == .deletion }
-      let actionRows = selected.isEmpty ? block : selected
+      let selected = model.historicalSelectedRows
+      let presentation = model.historicalDiff
+      let path = model.selectedCommitFilePath
+      let hash = model.selectedCommitHash
       return AnyView(HStack {
         Text("代码块").font(.caption).foregroundStyle(.secondary)
         Spacer()
         Button(selected.isEmpty ? "回滚区块" : (selected.count == 1 ? "回滚行" : "回滚所选行")) {
-          guard let path = model.selectedCommitFilePath,
-                Set(selected.map(\.id)) == model.historicalSelectedRows else { return }
+          guard let path, model.selectedCommitFilePath == path, model.selectedCommitHash == hash,
+                selected == model.historicalSelectedRows else { return }
+          let actionRows = presentation.changes(inHunk: row.id, selection: selected)
+          guard !actionRows.isEmpty else { return }
           rollbackHistoricalFile(path, rows: actionRows)
         }
         .buttonStyle(.borderless)
-        .disabled(model.isBusy || actionRows.isEmpty)
+        .disabled(model.isBusy || (selected.isEmpty && !presentation.hasChanges(inHunk: row.id)))
       }.padding(8).frame(maxWidth: .infinity, alignment: .leading).background(Color.secondary.opacity(0.08)))
     }
     return AnyView(diffLine(row)
@@ -2588,14 +2604,14 @@ private struct GitReferenceTreeNode: Identifiable {
           guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
         }
         let includeRemote = model.historyShowRemoteBranches || pendingBranch != nil
+        var known = Set(commits.map(\.hash))
         while canLoadMore && (pageOffset < existingOffset ||
-          (ref == nil && targetHash != nil && !commits.contains(where: { $0.hash == targetHash }))) {
+          (ref == nil && targetHash.map { !known.contains($0) } == true)) {
           let page = try await GitManager.commitHistoryPage(
             directory: directory, executable: gitExecutable, ref: ref,
             offset: pageOffset, limit: 100, includeRemoteBranches: includeRemote
           )
           guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
-          var known = Set(commits.map(\.hash))
           commits.append(contentsOf: page.filter { known.insert($0.hash).inserted })
           pageOffset += page.count
           canLoadMore = page.count == 100
@@ -2641,7 +2657,6 @@ private struct GitReferenceTreeNode: Identifiable {
           model.selectedCommitHash = commits.first?.hash
         }
         model.isLoadingCommitDiff = false
-        rebuildCommitGraphCache()
         loadSelectedCommitDiff()
       } catch {
         guard model.historyRequestID == requestID, model.historySelectedRef == ref else { return }
@@ -2717,29 +2732,47 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func setSelectedCommitFileDiff(_ value: String) {
     model.selectedCommitFileDiff = value
-    model.selectedCommitFileDiffRowsCache = value.isEmpty ? [] : GitManager.diffRows(value)
+    model.historicalDiff = GitDiffPresentation()
   }
 
-  private func rebuildCommitGraphCache() {
-    model.graphRequestID += 1
+  private func rebuildCommitGraphCache(debounce: Bool = false) {
+    model.graphRequestID &+= 1
     let requestID = model.graphRequestID
-    let commits = model.historyCommits
     let query = model.historySearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    Task {
-      let rows = await Task.detached(priority: .utility) {
-        GitManager.commitGraphRows(commits)
-      }.value
-      guard model.graphRequestID == requestID,
-            model.historySearchText.trimmingCharacters(in: .whitespacesAndNewlines) == query else { return }
-      model.filteredCommitGraphRows = rows.filter { row in
+    let showRemote = model.historyShowRemoteBranches
+    let graph = model.graph ?? Task.detached(priority: .userInitiated) { [commits = model.historyCommits] in
+      GitManager.commitGraphRows(commits)
+    }
+    model.graph = graph
+    model.searchTask?.cancel()
+    let search = Task.detached(priority: .userInitiated) { () -> [GitCommitGraphRow] in
+      if debounce && !query.isEmpty {
+        do { try await Task.sleep(for: .milliseconds(120)) } catch { return [] }
+      }
+      let rows = await graph.value
+      guard !query.isEmpty else { return rows }
+      var matches: [GitCommitGraphRow] = []
+      for row in rows {
+        if Task.isCancelled { return [] }
         let commit = row.commit
-        let labels = visibleDecorations(for: commit)
-        return query.isEmpty ||
-          commit.message.localizedCaseInsensitiveContains(query) ||
+        if commit.message.localizedCaseInsensitiveContains(query) ||
           commit.author.localizedCaseInsensitiveContains(query) ||
           commit.hash.localizedCaseInsensitiveContains(query) ||
-          labels.contains { $0.localizedCaseInsensitiveContains(query) }
+          commit.decorations.contains(where: {
+            (showRemote || !$0.contains("origin/")) && $0.localizedCaseInsensitiveContains(query)
+          }) {
+          matches.append(row)
+        }
       }
+      return matches
+    }
+    model.searchTask = search
+    Task {
+      let rows = await search.value
+      guard !model.isClosed, model.graphRequestID == requestID, !search.isCancelled,
+            model.historySearchText.trimmingCharacters(in: .whitespacesAndNewlines) == query else { return }
+      model.searchTask = nil
+      model.filteredCommitGraphRows = rows
       if let selectedHash = model.selectedCommitHash,
          model.filteredCommitGraphRows.contains(where: { $0.commit.hash == selectedHash }) {
         if model.pendingHistoryScrollHash == selectedHash {
@@ -2795,10 +2828,10 @@ private struct GitReferenceTreeNode: Identifiable {
           directory: directory, executable: gitExecutable, commit: hash, path: path
         )
         guard model.selectedCommitHash == hash, model.selectedCommitFilePath == path else { return }
-        let rows = await GitManager.diffRowsAsync(value)
+        let rows = await GitDiffPresentation.parse(value)
         guard model.selectedCommitHash == hash, model.selectedCommitFilePath == path else { return }
         model.selectedCommitFileDiff = value
-        model.selectedCommitFileDiffRowsCache = rows
+        model.historicalDiff = rows
         model.isLoadingSelectedCommitFileDiff = false
       } catch {
         guard model.selectedCommitHash == hash, model.selectedCommitFilePath == path else { return }
@@ -3140,7 +3173,7 @@ private struct GitReferenceTreeNode: Identifiable {
           } else if !diffRows.isEmpty {
             ScrollView([.vertical, .horizontal]) {
               LazyVStack(alignment: .leading, spacing: 1) {
-                ForEach(diffRows.filter { !($0.kind == .header && !$0.leftText.hasPrefix("@@")) }) { row in
+                ForEach(diffRows) { row in
                   diffLine(row)
                     .background(model.selectedDiffRowIDs.contains(row.id) ? Color.accentColor.opacity(0.18) : .clear)
                     .overlay {
@@ -3221,13 +3254,13 @@ private struct GitReferenceTreeNode: Identifiable {
                 clearDiffCopySelection()
               })
               .coordinateSpace(name: "gitDiffCopy")
-              .onPreferenceChange(GitDiffCopyFrames.self) { diffCopyFrames = $0 }
+              .onPreferenceChange(GitDiffCopyFrames.self) { diffHitMap.frames = $0 }
               .simultaneousGesture(DragGesture(minimumDistance: 5, coordinateSpace: .named("gitDiffCopy"))
                 .onChanged { value in updateDiffCopyDrag(start: value.startLocation, end: value.location) }
                 .onEnded { _ in diffCopyDragging = false })
               .onChange(of: model.selectedPath) { _, _ in clearDiffCopySelection() }
               .onChange(of: model.diff) { _, _ in clearDiffCopySelection() }
-              .onDisappear { clearDiffCopySelection(); diffCopyFrames = [:] }
+              .onDisappear { clearDiffCopySelection(); diffHitMap.frames = [:] }
             }
             .frame(width: geometry.size.width,
                    height: geometry.size.height,
@@ -3380,37 +3413,35 @@ private struct GitReferenceTreeNode: Identifiable {
             .foregroundStyle(.secondary)
           Spacer()
           if allowActions && selectedChange != nil {
-            let selectedRows = diffRows.filter {
-              model.selectedDiffRowIDs.contains($0.id) &&
-              ($0.kind == .addition || $0.kind == .deletion || $0.kind == .change)
-            }
-            let hasLineSelection = !selectedRows.isEmpty
-            let actionRows = hasLineSelection ? selectedRows : rowsInHunk(startingAt: row.id)
+            let selected = model.selectedDiffRowIDs
+            let hasLineSelection = !selected.isEmpty
+            let presentation = model.workingDiff
+            let request = model.diffRequestID
+            let disabled = model.isBusy || model.isLoadingDiff ||
+              (!hasLineSelection && !presentation.hasChanges(inHunk: row.id))
             Button(
               hasLineSelection
                 ? (model.selectedDiffIsStaged ? "取消暂存所选行" : "暂存所选行")
                 : (model.selectedDiffIsStaged ? "取消暂存区块" : "暂存区块"),
               systemImage: model.selectedDiffIsStaged ? "minus.circle" : "plus.circle"
             ) {
-              guard hasLineSelection == !model.selectedDiffRowIDs.isEmpty else { return }
-              if hasLineSelection {
-                guard Set(actionRows.map(\.id)) == model.selectedDiffRowIDs else { return }
-              }
+              guard request == model.diffRequestID, selected == model.selectedDiffRowIDs else { return }
+              let actionRows = presentation.changes(inHunk: row.id, selection: selected)
+              guard !actionRows.isEmpty else { return }
               stageDiffRows(actionRows)
             }
             .buttonStyle(.borderless)
-            .disabled(model.isBusy || model.isLoadingDiff || actionRows.isEmpty)
+            .disabled(disabled)
             if !model.selectedDiffIsStaged {
               Button(hasLineSelection ? "放弃所选行" : "放弃区块", systemImage: "trash") {
-                guard hasLineSelection == !model.selectedDiffRowIDs.isEmpty else { return }
-                if hasLineSelection {
-                  guard Set(actionRows.map(\.id)) == model.selectedDiffRowIDs else { return }
-                }
+                guard request == model.diffRequestID, selected == model.selectedDiffRowIDs else { return }
+                let actionRows = presentation.changes(inHunk: row.id, selection: selected)
+                guard !actionRows.isEmpty else { return }
                 discardDiffRows(actionRows)
               }
               .buttonStyle(.borderless)
               .tint(.red)
-              .disabled(model.isBusy || model.isLoadingDiff || actionRows.isEmpty)
+              .disabled(disabled)
             }
           }
         }
@@ -3733,14 +3764,14 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func updateDiffCopyDrag(start: CGPoint, end: CGPoint, historical: Bool = false) {
     if !diffCopyDragging {
-      guard let anchor = diffCopyFrames.first(where: { $0.value.contains(start) })?.key else { return }
+      guard let anchor = diffHitMap.frames.first(where: { $0.value.contains(start) })?.key else { return }
       diffCopyDragging = true
       diffCopyAnchor = anchor
       diffCopyEnd = anchor
       if historical { clearHistoricalSelection() }
       else { clearDiffRowSelection() }
     }
-    guard let target = diffCopyFrames.min(by: {
+    guard let target = diffHitMap.frames.min(by: {
       abs($0.value.midY - end.y) < abs($1.value.midY - end.y)
     })?.key else { return }
     if diffCopyEnd != target { diffCopyEnd = target }
@@ -3774,20 +3805,13 @@ private struct GitReferenceTreeNode: Identifiable {
 
   private func selectDiffRow(_ row: GitDiffRow) {
     guard row.kind == .addition || row.kind == .deletion || row.kind == .change else { return }
-    let selectableRows = diffRows.filter {
-      $0.kind == .addition || $0.kind == .deletion || $0.kind == .change
-    }
     let modifiers = NSEvent.modifierFlags
-    let shiftPressed = modifiers.contains(.shift)
     let commandPressed = modifiers.contains(.command)
-
-    if shiftPressed,
-       let anchorID = model.diffSelectionAnchorRowID,
-       let anchorIndex = selectableRows.firstIndex(where: { $0.id == anchorID }),
-       let targetIndex = selectableRows.firstIndex(where: { $0.id == row.id }) {
-      let lower = min(anchorIndex, targetIndex)
-      let upper = max(anchorIndex, targetIndex)
-      model.selectedDiffRowIDs = Set(selectableRows[lower...upper].map(\.id))
+    if modifiers.contains(.shift), let anchorID = model.diffSelectionAnchorRowID {
+      let range = min(anchorID, row.id)...max(anchorID, row.id)
+      model.selectedDiffRowIDs = Set(diffRows.lazy.filter {
+        range.contains($0.id) && ($0.kind == .addition || $0.kind == .deletion || $0.kind == .change)
+      }.map(\.id))
     } else if commandPressed {
       if model.selectedDiffRowIDs.contains(row.id) {
         model.selectedDiffRowIDs.remove(row.id)
@@ -3799,16 +3823,6 @@ private struct GitReferenceTreeNode: Identifiable {
       model.selectedDiffRowIDs = [row.id]
       model.diffSelectionAnchorRowID = row.id
     }
-  }
-
-  private func rowsInHunk(startingAt headerID: Int) -> [GitDiffRow] {
-    guard let start = diffRows.firstIndex(where: { $0.id == headerID }) else { return [] }
-    var result: [GitDiffRow] = []
-    for row in diffRows.dropFirst(start + 1) {
-      if row.kind == .header { break }
-      if row.kind != .context { result.append(row) }
-    }
-    return result
   }
 
   private func stageDiffRows(_ rows: [GitDiffRow]) {
@@ -3861,7 +3875,7 @@ private struct GitReferenceTreeNode: Identifiable {
     model.selectedDiffRowIDs.removeAll()
     model.diffSelectionAnchorRowID = nil
     model.diff = ""
-    model.diffRowsCache = []
+    model.workingDiff = GitDiffPresentation()
     model.isLoadingDiff = false
   }
 
@@ -3884,7 +3898,7 @@ private struct GitReferenceTreeNode: Identifiable {
   private func loadDiff() {
     guard let path = model.selectedPath else {
       model.diff = ""
-      model.diffRowsCache = []
+      model.workingDiff = GitDiffPresentation()
       model.isLoadingDiff = false
       return
     }
@@ -3894,7 +3908,7 @@ private struct GitReferenceTreeNode: Identifiable {
     guard existsInStaged || existsInUnstaged else {
       model.diffRequestID += 1
       model.diff = "该文件已不在当前 Git 变更列表中，请刷新状态后重新选择。"
-      model.diffRowsCache = []
+      model.workingDiff = GitDiffPresentation()
       model.isLoadingDiff = false
       return
     }
@@ -3909,7 +3923,7 @@ private struct GitReferenceTreeNode: Identifiable {
     model.diffRequestID += 1
     let requestID = model.diffRequestID
     model.diff = ""
-    model.diffRowsCache = []
+    model.workingDiff = GitDiffPresentation()
     model.isLoadingDiff = true
     let diagnosticsStartedAt = DispatchTime.now().uptimeNanoseconds
     let signpostID = PerformanceDiagnostics.shared.beginSpan("Git Diff")
@@ -3926,17 +3940,17 @@ private struct GitReferenceTreeNode: Identifiable {
         )
         guard !model.isClosed, model.diffRequestID == requestID,
               self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
-        let rows = await GitManager.diffRowsAsync(value)
+        let rows = await GitDiffPresentation.parse(value)
         guard !model.isClosed, model.diffRequestID == requestID,
               self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
         model.diff = value
-        model.diffRowsCache = rows
+        model.workingDiff = rows
         model.isLoadingDiff = false
       } catch {
         guard !model.isClosed, model.diffRequestID == requestID,
               self.selectedPath == path, self.selectedDiffIsStaged == staged else { return }
         model.diff = error.localizedDescription
-        model.diffRowsCache = []
+        model.workingDiff = GitDiffPresentation()
         model.isLoadingDiff = false
       }
     }
@@ -4018,7 +4032,7 @@ private struct GitReferenceTreeNode: Identifiable {
             model.selectedDiffRowIDs.removeAll()
             model.diffSelectionAnchorRowID = nil
             model.diff = ""
-            model.diffRowsCache = []
+            model.workingDiff = GitDiffPresentation()
             model.isLoadingDiff = false
           }
         } else if existsInStaged || existsInUnstaged {
@@ -4032,7 +4046,7 @@ private struct GitReferenceTreeNode: Identifiable {
         } else {
           model.diffRequestID += 1
           model.diff = "此文件已不在 Git 变更列表中。请刷新后重新选择文件。"
-          model.diffRowsCache = []
+          model.workingDiff = GitDiffPresentation()
           model.isLoadingDiff = false
         }
       } catch {

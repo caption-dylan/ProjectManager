@@ -3,6 +3,7 @@
   import Foundation
   import Combine
   import AppKit
+  import QuartzCore
   import PMCore
   import UserNotifications
   import UniformTypeIdentifiers
@@ -138,14 +139,27 @@
     private(set) var directoryAvailabilityRevision = 0
     private var directoryGeneration = 0
 
+    private var directoryProbe: Task<[Int64: ProjectDirectoryAvailability], Never>?
     func refreshDirectoryAvailability() async {
       directoryGeneration += 1
       let generation = directoryGeneration
+      let revision = projectsRevision
       let snapshot = projects
-      let availability = await Task.detached(priority: .utility) {
-        Dictionary(uniqueKeysWithValues: snapshot.map { ($0.id, ProjectDirectoryAvailability.inspect($0)) })
-      }.value
-      guard generation == directoryGeneration, projects == snapshot, !Task.isCancelled else { return }
+      directoryProbe?.cancel()
+      let probe = Task.detached(priority: .utility) {
+        var result: [Int64: ProjectDirectoryAvailability] = [:]
+        result.reserveCapacity(snapshot.count)
+        for project in snapshot {
+          if Task.isCancelled { break }
+          result[project.id] = ProjectDirectoryAvailability.inspect(project)
+        }
+        return result
+      }
+      directoryProbe = probe
+      let availability = await probe.value
+      guard generation == directoryGeneration else { return }
+      directoryProbe = nil
+      guard revision == projectsRevision, !probe.isCancelled, !Task.isCancelled else { return }
       if directoryAvailability != availability { directoryAvailability = availability }
     }
     @Published var repositoryTools = RepositoryToolAvailability()
@@ -243,8 +257,10 @@
         launching: buildLaunch.launching, failed: buildLaunch.failedLaunchIDs,
         hiddenRepositoryTypes: projectsByID[projectID]?.hiddenRepositoryTypes ?? [])
       dashboardRowsCache[projectID] = rows
-      PerformanceDiagnostics.shared.recordDuration("dashboard_rows_build", startedAt: startedAt,
-        fields: ["project_id": projectID, "row_count": rows.count])
+      if DispatchTime.now().uptimeNanoseconds - startedAt >= 1_000_000 {
+        PerformanceDiagnostics.shared.recordDuration("dashboard_rows_build", startedAt: startedAt,
+          fields: ["project_id": projectID, "row_count": rows.count])
+      }
       return rows
     }
     var monitorTasks: [Int64: Task<Void, Never>] = [:]
@@ -288,8 +304,10 @@
         niceDBCLIPath = try await s.setting("nicedb_cli_path")
         gridMode = ProjectGridMode(rawValue: try await s.setting("project_grid_mode")) ?? .adaptive
         searchCounts = try await s.searchCounts()
-        try await reload()
-        if !root.isEmpty { await scan() }
+        // A successful scan already reloads projects, jobs and directories.
+        // Still show the saved data when the configured root is unavailable.
+        if root.isEmpty { try await reload() }
+        else { await scan() }
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [
           .alert, .sound,
         ])
@@ -317,7 +335,10 @@
         if candidates != found { candidates = found }
         if root != scannedRoot { root = scannedRoot }
         try await reload()
-      } catch { self.error = error.localizedDescription }
+      } catch {
+        if initializing { try? await reload() }
+        self.error = error.localizedDescription
+      }
     }
     func chooseRoot() {
       let p = NSOpenPanel()
@@ -771,8 +792,7 @@
     }
   }
 
-  // Sessions retain data and terminals; the workspace separately bounds its
-  // detached view cache and mounts only the visible page.
+  // Session lifetime is independent of the visible tab.
   @MainActor final class ProjectDetailSession: Identifiable, ObservableObject {
     let id = UUID()
     let projectID: Int64
@@ -832,84 +852,179 @@
     }
   }
 
-  @MainActor private struct ProjectDetailWorkspace<Home: View>: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.workspaceSize) private var size
-    @Environment(\.colorScheme) private var colorScheme
-    @ObservedObject var tabs: ProjectDetailTabs
-    let homeRevision: UUID
-    let home: Home
-    init(tabs: ProjectDetailTabs, homeRevision: UUID, @ViewBuilder home: () -> Home) {
-      self.tabs = tabs
-      self.homeRevision = homeRevision
-      self.home = home()
+  /// A transparent SwiftUI sibling still receives every layout proposal. Give
+  /// each tab its own layout root and keep its last frame while it is hidden.
+  /// Keep the native view in the window so scroll, tasks and first responder
+  /// lifecycle survive selection changes. SwiftUI owns eviction via ForEach.
+  @MainActor struct WorkspacePage<Content: View, Revision: Equatable>: NSViewRepresentable {
+    let active: Bool
+    let revision: Revision
+    @ViewBuilder let content: () -> Content
+
+    final class Container: NSView {
+      private var host: NSHostingView<Content>?
+      private var revision: Revision?
+      private var active = false
+      private var animatingZoom = false
+      private var scaled = false
+      private var pendingFit: Task<Void, Never>?
+
+      override var isFlipped: Bool { true }
+      override func hitTest(_ point: NSPoint) -> NSView? {
+        guard active else { return nil }
+        // A click immediately after a zoom must target the final coordinates.
+        if pendingFit != nil {
+          switch NSApp.currentEvent?.type {
+          case .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel: finishZoom()
+          default: break
+          }
+        }
+        return super.hitTest(point)
+      }
+
+      func update(_ page: WorkspacePage) {
+        let changed = active != page.active
+        active = page.active
+        if changed || (pendingFit != nil && revision != page.revision) { resetZoom() }
+        guard active || changed else { return }
+        if let host {
+          if changed || revision != page.revision { host.rootView = page.content() }
+          if changed { host.isHidden = !active }
+        } else {
+          let host = NSHostingView(rootView: page.content())
+          host.sizingOptions = []
+          host.autoresizingMask = []
+          autoresizesSubviews = false
+          clipsToBounds = true
+          wantsLayer = true
+          self.host = host
+          if !bounds.isEmpty { host.frame = bounds }
+          addSubview(host)
+        }
+        revision = page.revision
+        if active { fitVisiblePage() }
+      }
+
+      override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if active { needsLayout = true }
+      }
+
+      override func layout() {
+        super.layout()
+        fitVisiblePage()
+      }
+
+      // AppKit animates a title-bar zoom as a sequence of live resizes.
+      // Reuse the current layer tree for the intermediate frames. A mouse
+      // drag still gets interactive layout and accurate hit testing.
+      override func viewWillStartLiveResize() {
+        super.viewWillStartLiveResize()
+        if pendingFit != nil { finishZoom() }
+        animatingZoom = active && NSEvent.pressedMouseButtons & 1 == 0
+      }
+
+      override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        guard animatingZoom else { return }
+        guard scaled, host?.frame != bounds else { finishZoom(); return }
+        // Let the settled viewport and native frame reach SwiftUI together.
+        // Fall back if the window returns to an already published size.
+        pendingFit = Task { [weak self] in
+          do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
+          guard !Task.isCancelled else { return }
+          self?.finishZoom()
+        }
+      }
+
+      private func finishZoom() {
+        resetZoom()
+        fitVisiblePage()
+      }
+
+      private func resetZoom() {
+        pendingFit?.cancel()
+        pendingFit = nil
+        animatingZoom = false
+        guard scaled else { return }
+        setContentTransform(CATransform3DIdentity)
+        scaled = false
+      }
+
+      private func setContentTransform(_ transform: CATransform3D) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.sublayerTransform = transform
+        CATransaction.commit()
+      }
+
+      private func fitVisiblePage() {
+        guard active, let host, !bounds.isEmpty else { return }
+        if animatingZoom, !host.frame.isEmpty, layer != nil {
+          let sx = bounds.width / host.frame.width
+          let sy = bounds.height / host.frame.height
+          if scaled || sx != 1 || sy != 1 {
+            setContentTransform(CATransform3DMakeScale(sx, sy, 1))
+            scaled = true
+          }
+        } else if host.frame != bounds {
+          host.frame = bounds
+        }
+      }
     }
-    var body: some View {
-      CachedProjectPages(tabs: tabs, selectedSession: tabs.active, openSessionIDs: Set(tabs.items.map(\.id)),
-        model: model, size: size, colorScheme: colorScheme,
-        homeRevision: homeRevision, home: home)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .transaction { $0.animation = nil }
+
+    func makeNSView(context: Context) -> Container { Container() }
+    func updateNSView(_ view: Container, context: Context) { view.update(self) }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: Container, context: Context) -> CGSize? {
+      proposal.replacingUnspecifiedDimensions()
     }
   }
 
-  /// Independent hosting roots keep the large dashboard out of a detail's
-  /// layout/visibility transaction. Detached pages preserve scroll and form
-  /// state without participating in hit testing, accessibility or window layout.
-  /// Keep page selection in SwiftUI so appearance and async loading tasks
-  /// have a reliable lifecycle when switching between dashboard and project tabs.
-  /// Keep the dashboard mounted while project pages are selected. Rebuilding
-  /// the large project grid on every return to "All Projects" caused the tab lag.
-  @MainActor private struct CachedProjectPages<Home: View>: View {
-    // Stable environment value for cached, non-visible pages.
-    static var inactiveLayoutSize: CGSize { CGSize(width: 1050, height: 760) }
-
+  @MainActor private struct ProjectDetailWorkspace: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.workspaceSize) private var size
     @ObservedObject var tabs: ProjectDetailTabs
-    let selectedSession: ProjectDetailSession?
-    let openSessionIDs: Set<UUID>
-    let model: AppModel
-    let size: CGSize
-    let colorScheme: ColorScheme
-    let homeRevision: UUID
-    let home: Home
+    let home: DashboardHome
 
     var body: some View {
+      let selected = tabs.active?.id
       ZStack(alignment: .topLeading) {
-        home.id(homeRevision)
-          // The dashboard remains mounted to preserve its scroll position, but
-          // must not receive per-pixel window-size updates while a project tab
-          // is active. It gets the live size again as soon as the home tab opens.
-          .environment(\.workspaceSize, selectedSession == nil ? size : Self.inactiveLayoutSize)
-          .opacity(selectedSession == nil ? 1 : 0)
-          .allowsHitTesting(selectedSession == nil)
-          .accessibilityHidden(selectedSession != nil)
-
+        WorkspacePage(active: selected == nil, revision: size) {
+          home
+            .environmentObject(model).environmentObject(model.buildLaunch)
+            .environmentObject(model.buildActionsState)
+            .environmentObject(model.buildHistory).environmentObject(model.cloneHistory)
+            .environment(\.workspaceSize, size)
+        }
+        .allowsHitTesting(selected == nil)
+        .accessibilityHidden(selected != nil)
         ForEach(tabs.items) { session in
-          let isActive = selectedSession?.id == session.id
-          ProjectDetail(session: session, isActive: isActive,
-                        onClose: { tabs.close(session.projectID) })
-            .id(session.id)
-            // Only the visible project page participates in live window
-            // resizing. Hidden tabs retain their state without relayout churn.
-            .environment(\.workspaceSize, isActive ? size : Self.inactiveLayoutSize)
-            .opacity(isActive ? 1 : 0)
-            .allowsHitTesting(isActive)
-            .accessibilityHidden(!isActive)
-            .zIndex(isActive ? 1 : 0)
+          let active = selected == session.id
+          WorkspacePage(active: active, revision: size) {
+            ProjectDetail(session: session, isActive: active,
+                          onClose: { tabs.close(session.projectID) })
+              .environmentObject(model).environmentObject(model.buildLaunch)
+              .environmentObject(model.buildActionsState)
+              .environmentObject(model.buildHistory).environmentObject(model.cloneHistory)
+              .environment(\.workspaceSize, size)
+          }
+          .allowsHitTesting(active)
+          .accessibilityHidden(!active)
         }
       }
-      .environmentObject(model)
-      .environmentObject(model.buildHistory)
-      .environmentObject(model.cloneHistory)
-      .environment(\.workspaceSize, size)
-      .environment(\.colorScheme, colorScheme)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .transaction { $0.animation = nil }
+      .onChange(of: selected, initial: true) { _, id in
+        PerformanceDiagnostics.shared.updateContext([
+          "screen": id == nil ? "dashboard" : "project",
+          "tab": id == nil ? "all-projects" : "detail"
+        ])
+      }
     }
   }
 
   @MainActor private struct ProjectTabsBar: View {
     @ObservedObject var tabs: ProjectDetailTabs
-    // Use the existing quantized workspace width, not a per-pixel resize observer.
     // Reserve symmetric space for window controls and primary toolbar actions.
     let windowWidth: CGFloat
     private var maximumToolbarWidth: CGFloat {
@@ -1132,16 +1247,8 @@
     }
     private var mainWindow: some Scene {
       WindowGroup {
-        GeometryReader { geometry in
-          Dashboard()
-            .onChange(of: geometry.size) { _, size in
-              PerformanceDiagnostics.shared.recordGeometryUpdate(size)
-            }
-            // Native window/split frames remain pixel-accurate. Only the
-            // expensive SwiftUI layout environment is quantized to meaningful
-            // responsive steps, avoiding a full subtree update per resize pixel.
-            .environment(\.workspaceSize, WorkspaceResizeMetrics.layoutSize(for: geometry.size))
-        }.frame(minWidth: CGFloat(WorkspaceWindowLayout.minimumWidth), minHeight: 520)
+        WorkspaceWindowContent()
+          .frame(minWidth: CGFloat(WorkspaceWindowLayout.minimumWidth), minHeight: 520)
           .environmentObject(model).environmentObject(model.buildLaunch)
           .environmentObject(model.buildActionsState)
           .environmentObject(model.buildHistory).environmentObject(model.cloneHistory)
@@ -1203,23 +1310,40 @@
     static let defaultValue = CGSize(width: 1050, height: 760)
   }
 
-  /// Window resize can emit hundreds of pixel-level geometry updates per
-  /// gesture. Most workspace decisions are breakpoint-based, so publish a
-  /// quantized layout size to SwiftUI and let AppKit resize native view frames
-  /// continuously. This prevents every drag frame from invalidating the full
-  /// dashboard/detail environment while keeping responsive layout changes.
-  private enum WorkspaceResizeMetrics {
-    static func layoutSize(for size: CGSize) -> CGSize {
-      CGSize(
-        width: quantize(max(1, size.width), step: 24),
-        height: quantize(max(1, size.height), step: 32)
-      )
-    }
+  /// Native frames track the window continuously. Coalesce the much more
+  /// expensive toolbar, grid column and compact/split decisions separately.
+  @MainActor private final class WorkspaceViewport: ObservableObject {
+    @Published private(set) var size = WorkspaceSizeKey.defaultValue
+    private var pending: Task<Void, Never>?
+    private var measured = false
 
-    private static func quantize(_ value: CGFloat, step: CGFloat) -> CGFloat {
-      floor(value / step) * step
+    func measure(_ value: CGSize) {
+      guard value.width > 0, value.height > 0 else { return }
+      PerformanceDiagnostics.shared.recordGeometryUpdate(value)
+      pending?.cancel()
+      guard measured else {
+        measured = true
+        size = value
+        return
+      }
+      guard value != size else { return }
+      pending = Task { [weak self] in
+        do { try await Task.sleep(for: .milliseconds(75)) } catch { return }
+        guard !Task.isCancelled else { return }
+        self?.size = value
+      }
     }
   }
+
+  @MainActor private struct WorkspaceWindowContent: View {
+    @StateObject private var viewport = WorkspaceViewport()
+    var body: some View {
+      Dashboard()
+        .environment(\.workspaceSize, viewport.size)
+        .onGeometryChange(for: CGSize.self, of: { $0.size }) { viewport.measure($0) }
+    }
+  }
+
   extension EnvironmentValues {
     var workspaceSize: CGSize {
       get { self[WorkspaceSizeKey.self] }
@@ -1332,31 +1456,16 @@
     }
   }
 
-  @MainActor struct Dashboard: View {
-    @EnvironmentObject var m: AppModel
+  @MainActor private struct DashboardHome: View {
+    @EnvironmentObject private var m: AppModel
     @EnvironmentObject private var buildLaunch: BuildLaunchState
     @Environment(\.workspaceSize) private var workspaceSize
+    @Binding var remove: Project?
+    @Binding var configuringProject: Project?
+    @Binding var buildLog: DashboardLogSession?
+    @Binding var detailPopup: ProjectDetailSession?
     @State private var appliedQuery = ""
-    // Keep the cached dashboard hosting root stable across tab selection updates.
-    @State private var dashboardRevision = UUID()
     @State private var searchReset = 0
-    @State private var remove: Project?
-    @State private var configuringProject: Project?
-    @State private var buildLog: DashboardLogSession?
-    @State private var showSettings = false
-    @State private var detailPopup: ProjectDetailSession?
-    // The editor belongs to the presenting detail sheet when one is open.
-    private var dashboardEditor: Binding<EditorSession?> {
-      Binding(get: { detailPopup == nil ? m.editing : nil },
-              set: { if detailPopup == nil { m.editing = $0 } })
-    }
-    private var settingsPresentation: Binding<Bool> {
-      Binding(get: { showSettings }, set: { value in
-        if !value || (m.editing == nil && configuringProject == nil && buildLog == nil && detailPopup == nil) {
-          showSettings = value
-        }
-      })
-    }
     private func clearSearch() {
       appliedQuery = ""
       searchReset += 1
@@ -1395,8 +1504,6 @@
     }
     private func projectGrid(_ filtered: [Project]) -> some View {
       let _ = PerformanceDiagnostics.shared.updateContext([
-        "screen": "dashboard",
-        "tab": "all-projects",
         "project_count": m.projects.count,
         "visible_project_count": filtered.count
       ])
@@ -1419,7 +1526,7 @@
         onOpenLog: { projectID, route in buildLog = DashboardLogSession(projectID: projectID, route: route) })
         .equatable()
     }
-    private var dashboardHome: some View {
+    var body: some View {
       let filtered = m.filteredProjects(appliedQuery)
       let archivedCount = m.searchIndex.archivedCount
       let margin = CGFloat(WorkspaceWindowLayout.dashboardMargin)
@@ -1467,8 +1574,30 @@
           Text(m.buildNotice).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
         }
       }
+      .onChange(of: appliedQuery) { _, query in m.updateSearchSession(query) }
     }
+  }
 
+  @MainActor struct Dashboard: View {
+    @EnvironmentObject var m: AppModel
+    @Environment(\.workspaceSize) private var workspaceSize
+    @State private var remove: Project?
+    @State private var configuringProject: Project?
+    @State private var buildLog: DashboardLogSession?
+    @State private var showSettings = false
+    @State private var detailPopup: ProjectDetailSession?
+    // The editor belongs to the presenting detail sheet when one is open.
+    private var dashboardEditor: Binding<EditorSession?> {
+      Binding(get: { detailPopup == nil ? m.editing : nil },
+              set: { if detailPopup == nil { m.editing = $0 } })
+    }
+    private var settingsPresentation: Binding<Bool> {
+      Binding(get: { showSettings }, set: { value in
+        if !value || (m.editing == nil && configuringProject == nil && buildLog == nil && detailPopup == nil) {
+          showSettings = value
+        }
+      })
+    }
     @ToolbarContentBuilder private var dashboardToolbar: some ToolbarContent {
 
         ToolbarItem(placement: .principal) {
@@ -1549,11 +1678,10 @@
     }
 
     var body: some View {
-      ProjectDetailWorkspace(tabs: m.detailTabs, homeRevision: dashboardRevision) {
-        dashboardHome
-      }
+      ProjectDetailWorkspace(tabs: m.detailTabs, home: DashboardHome(
+        remove: $remove, configuringProject: $configuringProject,
+        buildLog: $buildLog, detailPopup: $detailPopup))
       .frame(minWidth: CGFloat(WorkspaceWindowLayout.minimumWidth), minHeight: 520)
-      .onChange(of: appliedQuery) { _, query in m.updateSearchSession(query) }
       .toolbar { dashboardToolbar }
       .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
         Task {

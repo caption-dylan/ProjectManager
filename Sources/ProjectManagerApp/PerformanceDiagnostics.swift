@@ -16,6 +16,9 @@ final class PerformanceDiagnostics {
   private var lastHeartbeat = DispatchTime.now().uptimeNanoseconds
   private var resizeStartedAt: UInt64?
   private var lastResizeLogAt: UInt64 = 0
+  private var resizeEvents = 0
+  private var previousResizeAt: UInt64?
+  private var maxResizeGap: UInt64 = 0
   private var geometryUpdateCount = 0
   private var lastGeometryLogAt: UInt64 = 0
   private var started = false
@@ -24,11 +27,11 @@ final class PerformanceDiagnostics {
   private let signpostLog = OSLog(subsystem: "com.captiondylan.ProjectManager", category: .pointsOfInterest)
   private var context: [String: Any] = [:]
 
-  private var logURL: URL {
+  private lazy var logURL: URL = {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("ProjectManager/Diagnostics", isDirectory: true)
     return base.appendingPathComponent("performance.jsonl")
-  }
+  }()
 
   private init() {}
 
@@ -39,6 +42,7 @@ final class PerformanceDiagnostics {
     let names: [Notification.Name] = [
       NSWindow.didBecomeKeyNotification,
       NSWindow.didResignKeyNotification,
+      NSWindow.willStartLiveResizeNotification,
       NSWindow.didResizeNotification,
       NSWindow.didEndLiveResizeNotification,
       NSWindow.didMiniaturizeNotification,
@@ -48,7 +52,9 @@ final class PerformanceDiagnostics {
     ]
     for name in names {
       observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-        Task { @MainActor in self?.recordWindowEvent(note) }
+        // Posting is synchronous on the main queue. A Task here would drain
+        // only after zoom and report every frame at its final dimensions.
+        MainActor.assumeIsolated { self?.recordWindowEvent(note) }
       })
     }
     installRunLoopObserver()
@@ -139,16 +145,26 @@ final class PerformanceDiagnostics {
       return
     }
     guard isMainWorkspaceWindow(window) else { return }
-    if note.name == NSWindow.didEndLiveResizeNotification {
-      let now = DispatchTime.now().uptimeNanoseconds
+    let now = DispatchTime.now().uptimeNanoseconds
+    if note.name == NSWindow.willStartLiveResizeNotification {
+      resizeStartedAt = now
+      previousResizeAt = nil
+      resizeEvents = 0
+      maxResizeGap = 0
+      record("window_resize_started", windowInfo(window))
+    } else if note.name == NSWindow.didEndLiveResizeNotification {
       let duration = resizeStartedAt.map { Double(now - $0) / 1_000_000 } ?? 0
       resizeStartedAt = nil
-      record("window_resize_ended", windowInfo(window).merging(["duration_ms": duration], uniquingKeysWith: { _, new in new }))
+      var fields = windowInfo(window)
+      fields["duration_ms"] = duration
+      fields["resize_events"] = resizeEvents
+      fields["max_event_gap_ms"] = Double(maxResizeGap) / 1_000_000
+      record("window_resize_ended", fields)
     } else if note.name == NSWindow.didResizeNotification {
-      let now = DispatchTime.now().uptimeNanoseconds
-      if resizeStartedAt == nil {
-        resizeStartedAt = now
-        record("window_resize_started", windowInfo(window))
+      if resizeStartedAt != nil {
+        if let previousResizeAt { maxResizeGap = max(maxResizeGap, now - previousResizeAt) }
+        previousResizeAt = now
+        resizeEvents += 1
       }
       // Coalesce high-frequency AppKit resize notifications so diagnostics
       // cannot become a source of disk pressure during a live resize.
@@ -157,10 +173,6 @@ final class PerformanceDiagnostics {
         record("window_resize_sample", windowInfo(window))
       }
     } else {
-      if note.name == NSWindow.didBecomeKeyNotification {
-        resizeStartedAt = nil
-      }
-      guard isMainWorkspaceWindow(window) else { return }
       record(note.name.rawValue, windowInfo(window))
     }
   }
@@ -172,23 +184,25 @@ final class PerformanceDiagnostics {
 
   private func windowInfo(_ window: NSWindow) -> [String: Any] {
     ["width": Int(window.frame.width), "height": Int(window.frame.height),
-     "zoomed": window.isZoomed, "visible": window.isVisible,
+     "visible": window.isVisible,
      "content_width": Int(window.contentView?.bounds.width ?? 0),
      "content_height": Int(window.contentView?.bounds.height ?? 0)]
   }
 
   private func record(_ event: String, _ fields: [String: Any] = [:]) {
-    var item: [String: Any] = [
-      "time": ISO8601DateFormatter().string(from: Date()),
-      "uptime": ProcessInfo.processInfo.systemUptime,
-      "event": event
-    ]
-    fields.forEach { item[$0.key] = $0.value }
-    if !context.isEmpty && event != "diagnostics_started" { item["context"] = context }
-    guard JSONSerialization.isValidJSONObject(item),
-          let data = try? JSONSerialization.data(withJSONObject: item, options: [.sortedKeys]),
-          let line = String(data: data, encoding: .utf8) else { return }
+    let time = Date()
+    let uptime = ProcessInfo.processInfo.systemUptime
+    let snapshot = context
     queue.async { [logURL] in
+      // Copy immutable event values at capture time. Formatting, JSON and
+      // file operations all belong to the same serial writer as export.
+      var item = fields
+      item["time"] = time.ISO8601Format()
+      item["uptime"] = uptime
+      item["event"] = event
+      if !snapshot.isEmpty && event != "diagnostics_started" { item["context"] = snapshot }
+      guard var data = try? JSONSerialization.data(withJSONObject: item) else { return }
+      data.append(0x0a)
       do {
         let directory = logURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -198,7 +212,6 @@ final class PerformanceDiagnostics {
           try? FileManager.default.removeItem(at: backup)
           try? FileManager.default.moveItem(at: logURL, to: backup)
         }
-        let data = Data((line + "\n").utf8)
         if FileManager.default.fileExists(atPath: logURL.path) {
           let handle = try FileHandle(forWritingTo: logURL)
           try handle.seekToEnd()

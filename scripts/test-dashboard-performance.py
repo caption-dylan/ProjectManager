@@ -20,7 +20,20 @@ loader = editor.split("struct ProjectEditorLoader:", 1)[1].split("struct Project
 project_reads = store.split("public func projects()", 1)[1].split("/// Reversible local status change", 1)[0]
 detail_reads = store.split("public func detailSnapshot(", 1)[1].split("private func makeDraft(", 1)[0]
 grid_branch = controls.split("No nested NSScrollView", 1)[1].split("private func inspectorBuildRow", 1)[0]
+pages = app.split("struct WorkspacePage<", 1)[1].split("struct ProjectTabsBar:", 1)[0]
+viewport = app.split("class WorkspaceViewport:", 1)[1].split("extension EnvironmentValues", 1)[0]
+diagnostics = (root / "Sources/ProjectManagerApp/PerformanceDiagnostics.swift").read_text()
+writer = diagnostics.split("private func record(_ event:", 1)[1].split("func exportLog()", 1)[0]
 checks = {
+    "hidden pages retain a fixed native frame": "autoresizesSubviews = false" in pages and "guard active, let host" in pages and "host.isHidden = !active" in pages and ".sizingOptions = []" in pages,
+    "dashboard and detail have independent hosting roots": pages.count("WorkspacePage(active:") == 2 and "inactiveLayoutSize" not in pages,
+    "reuse layers for zoom without intercepting mouse drags": all(s in pages for s in ["viewWillStartLiveResize()", "NSEvent.pressedMouseButtons", "CATransform3DMakeScale", "CATransaction.setDisableActions(true)"]),
+    "restore exact bounds even for interrupted zoom": all(s in pages for s in ["viewDidEndLiveResize()", "pendingFit?.cancel()", "finishZoom()", "CATransform3DIdentity", "host.frame = bounds"]),
+    "resize settles before responsive reflow": "pending?.cancel()" in viewport and "Task.sleep" in viewport and "guard !Task.isCancelled" in viewport and "onGeometryChange" in viewport,
+    "log encoding runs on the serial writer": writer.index("queue.async") < writer.index("ISO8601Format()") < writer.index("JSONSerialization.data"),
+    "resize times captured on notification": "NSWindow.willStartLiveResizeNotification" in diagnostics and "max_event_gap_ms" in diagnostics and "Task { @MainActor in self?.recordWindowEvent" not in diagnostics,
+    "cancel superseded directory scans": "directoryProbe?.cancel()" in app and "if Task.isCancelled { break }" in app,
+
     "equatable grid and card": "lhs.bindingsRevision == rhs.bindingsRevision" in grid and "lhs.rows == rhs.rows" in card and app.count(".equatable()") >= 2,
     "no global observation in grid cards": all("@EnvironmentObject" not in part for part in [grid, card, controls]),
     "fixed column sizing": "GridItem(.fixed(cardWidth)" in grid and "LazyVGrid" in grid,
@@ -29,7 +42,7 @@ checks = {
     "light icon surface for dashboard and inspector": ".workspaceFastControls()" in grid and "(fastControls || inspectorFlat) && kind == .icon" in design and ".animation(" not in fast and ".scaleEffect(" not in fast,
     "search result cache": "cachedQuery == query" in app and "searchIndex.matching(query)" in app,
     "targeted launch cache invalidation": "oldValue.symmetricDifference(launching)" in app and "failedLaunchIDs.symmetricDifference(next)" in app and "dashboardRowsCache.removeValue(forKey: projectID)" in app and "dashboardRowsCacheLaunching" not in app,
-    "cached failed IDs": "failed: m.failedLaunchIDs" in app and "failed: failedLaunchIDs" in app and "Set(buildLaunchErrors.keys)" not in app.split("func dashboardRows(projectID:", 1)[1].split("@Published var launching", 1)[0],
+    "cached failed IDs": app.count("failed: buildLaunch.failedLaunchIDs") == 2 and "Set(buildLaunchErrors.keys)" not in app.split("func dashboardRows(projectID:", 1)[1].split("@Published var launching", 1)[0],
     "indexed build all": "let jobs = bindingsByProject[projectID] ?? []" in build,
     "build logs isolated": "let buildHistory = BuildHistoryState()" in app and "@Published var builds" not in app,
     "clone logs isolated": "let cloneHistory = CloneLogState()" in app,

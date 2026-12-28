@@ -27,6 +27,21 @@ final class InternationalizationTests: XCTestCase {
     XCTAssertEqual(results.first?.baseLanguageFile, "message_zh_CN.properties")
   }
 
+  func testDiscoveryPrunesDeepDirectoriesAndHandlesRootFiles() throws {
+    let root = try temporaryDirectory()
+    let child = root.appendingPathComponent("translations", isDirectory: true)
+    let deep = child.appendingPathComponent("nested", isDirectory: true)
+    try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true)
+    for directory in [root, child, deep] {
+      for name in ["message_en_US.properties", "message_zh_CN.properties"] {
+        try "key=value".write(to: directory.appendingPathComponent(name), atomically: true, encoding: .utf8)
+      }
+    }
+    XCTAssertTrue(try I18nResourceDiscovery.discover(in: root, maxDepth: 0).isEmpty)
+    XCTAssertEqual(try I18nResourceDiscovery.discover(in: root, maxDepth: 1).map(\.relativePath), [""])
+    XCTAssertEqual(try I18nResourceDiscovery.discover(in: root, maxDepth: 2).map(\.relativePath), ["translations", ""])
+  }
+
   func testExtractsValuesAndAssemblesByOriginalLinePosition() throws {
     let base = "# header\nhello=你好\n\nbye=再见"
     XCTAssertEqual(I18nProperties.extractValues(from: base), ["# header", "你好", "", "再见"])

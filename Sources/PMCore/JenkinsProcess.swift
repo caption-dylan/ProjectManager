@@ -119,6 +119,17 @@ public enum JenkinsResources {
       candidates.append(root.appendingPathComponent("ProjectManager_PMCore.resources/jenkins-build.sh"))
       candidates.append(root.appendingPathComponent("Resources/jenkins-build.sh"))
     }
+    // Native SwiftPM on macOS emits a flat resource bundle beside the
+    // executable or test bundle, without a Contents/Resources directory.
+    #if SWIFT_PACKAGE && os(macOS)
+    final class ResourceLocator {}
+    let bundle = Bundle(for: ResourceLocator.self).bundleURL
+    if bundle.pathExtension == "xctest" {
+      candidates.append(bundle.deletingLastPathComponent().appendingPathComponent("ProjectManager_PMCore.bundle/jenkins-build.sh"))
+    } else if bundle.pathExtension != "app", let executableDirectory {
+      candidates.append(executableDirectory.appendingPathComponent("ProjectManager_PMCore.bundle/jenkins-build.sh"))
+    }
+    #endif
     return candidates.first { fm.isReadableFile(atPath: $0.path) }
   }
 }

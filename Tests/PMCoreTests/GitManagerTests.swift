@@ -266,27 +266,29 @@ final class GitManagerTests: XCTestCase {
     let originalDiff = try await GitManager.diff(
       directory: root, executable: "/usr/bin/git", path: "New File.txt", staged: false
     )
-    let changedRows = GitManager.diffRows(originalDiff).filter { $0.kind == .change }
+    let changedRows = GitManager.diffRows(originalDiff).filter { $0.kind == .addition }
     XCTAssertEqual(changedRows.count, 2, originalDiff)
 
     try await GitManager.stageDiffRows(
-      directory: root, executable: "/usr/bin/git", path: "New File.txt", rows: [changedRows[0]]
+      directory: root, executable: "/usr/bin/git", path: "New File.txt", rows: [try XCTUnwrap(changedRows.first)]
     )
     var stagedDiff = try await GitManager.diff(
       directory: root, executable: "/usr/bin/git", path: "New File.txt", staged: true
     )
-    var worktreeDiff = try await GitManager.diff(
+    let worktreeDiff = try await GitManager.diff(
       directory: root, executable: "/usr/bin/git", path: "New File.txt", staged: false
     )
     XCTAssertTrue(stagedDiff.contains("+FIRST"), stagedDiff)
+    XCTAssertFalse(stagedDiff.contains("-first"), stagedDiff)
+    XCTAssertTrue(worktreeDiff.contains("-first"), worktreeDiff)
     XCTAssertFalse(stagedDiff.contains("+THIRD"), stagedDiff)
     XCTAssertTrue(worktreeDiff.contains("+THIRD"), worktreeDiff)
 
-    let stagedRows = GitManager.diffRows(stagedDiff).filter { $0.kind == .change }
+    let stagedRows = GitManager.diffRows(stagedDiff).filter { $0.kind == .addition }
     XCTAssertEqual(stagedRows.count, 1, stagedDiff)
     try await GitManager.stageDiffRows(
       directory: root, executable: "/usr/bin/git", path: "New File.txt",
-      rows: [stagedRows[0]], reverse: true
+      rows: [try XCTUnwrap(stagedRows.first)], reverse: true
     )
     stagedDiff = try await GitManager.diff(
       directory: root, executable: "/usr/bin/git", path: "New File.txt", staged: true
@@ -416,7 +418,7 @@ final class GitManagerTests: XCTestCase {
     XCTAssertEqual(changes.first?.isConflict, true)
   }
 
-  func testParsesUnifiedDiffIntoSideBySideLineRows() {
+  func testParsesUnifiedDiffIntoIndependentLineRows() {
     let diff = """
     diff --git a/File.swift b/File.swift
     index 1111111..2222222 100644
@@ -429,7 +431,7 @@ final class GitManagerTests: XCTestCase {
      tail
     """
     let rows = GitManager.diffRows(diff)
-    XCTAssertEqual(rows.count, 5)
+    XCTAssertEqual(rows.count, 6)
     XCTAssertEqual(rows[0].kind, .header)
     XCTAssertTrue(rows[0].leftText.hasPrefix("diff --git"))
     XCTAssertEqual(rows[1].kind, .header)
@@ -437,14 +439,17 @@ final class GitManagerTests: XCTestCase {
     XCTAssertEqual(rows[2].kind, .context)
     XCTAssertEqual(rows[2].oldLine, 1)
     XCTAssertEqual(rows[2].newLine, 1)
-    XCTAssertEqual(rows[3].kind, .change)
+    XCTAssertEqual(rows[3].kind, .deletion)
     XCTAssertEqual(rows[3].oldLine, 2)
-    XCTAssertEqual(rows[3].newLine, 2)
+    XCTAssertNil(rows[3].newLine)
     XCTAssertEqual(rows[3].leftText, "old value")
-    XCTAssertEqual(rows[3].rightText, "new value")
-    XCTAssertEqual(rows[4].kind, .context)
-    XCTAssertEqual(rows[4].oldLine, 3)
-    XCTAssertEqual(rows[4].newLine, 3)
+    XCTAssertEqual(rows[4].kind, .addition)
+    XCTAssertNil(rows[4].oldLine)
+    XCTAssertEqual(rows[4].newLine, 2)
+    XCTAssertEqual(rows[4].rightText, "new value")
+    XCTAssertEqual(rows[5].kind, .context)
+    XCTAssertEqual(rows[5].oldLine, 3)
+    XCTAssertEqual(rows[5].newLine, 3)
   }
 
   func testDiffParserKeepsContentBeginningWithDiffHeaderCharacters() {
@@ -457,12 +462,13 @@ final class GitManagerTests: XCTestCase {
     +++new-leading
     """
     let rows = GitManager.diffRows(diff)
-    XCTAssertEqual(rows.count, 3)
+    XCTAssertEqual(rows.count, 4)
     XCTAssertEqual(rows[0].kind, .header)
     XCTAssertEqual(rows[1].kind, .header)
-    XCTAssertEqual(rows[2].kind, .change)
+    XCTAssertEqual(rows[2].kind, .deletion)
     XCTAssertEqual(rows[2].leftText, "--old-leading")
-    XCTAssertEqual(rows[2].rightText, "++new-leading")
+    XCTAssertEqual(rows[3].kind, .addition)
+    XCTAssertEqual(rows[3].rightText, "++new-leading")
   }
 
   func testDiffParserPreservesAddedAndRemovedLineNumbers() {
@@ -474,13 +480,46 @@ final class GitManagerTests: XCTestCase {
     +extra
     """
     let rows = GitManager.diffRows(diff)
-    XCTAssertEqual(rows.count, 3)
-    XCTAssertEqual(rows[1].kind, .change)
-    XCTAssertEqual(rows[1].oldLine, 9)
-    XCTAssertEqual(rows[1].newLine, 9)
-    XCTAssertEqual(rows[2].kind, .addition)
-    XCTAssertNil(rows[2].oldLine)
-    XCTAssertEqual(rows[2].newLine, 10)
+    XCTAssertEqual(rows.map(\.kind), [.header, .context, .deletion, .addition, .addition])
+    XCTAssertEqual(rows.map(\.oldLine), [nil, 8, 9, nil, nil])
+    XCTAssertEqual(rows.map(\.newLine), [nil, 8, nil, 9, 10])
+  }
+
+  func testDiffPresentationPreservesPatchIDsAndHunkBoundaries() async {
+    let patch = """
+    diff --git a/file b/file
+    @@ -10,2 +10,2 @@
+     same
+    -removed
+    +added
+    @@ -80 +80,0 @@
+    -last
+    diff --git a/other b/other
+    @@ -0,0 +1 @@
+    +new
+    """
+    let view = await GitDiffPresentation.parse(patch)
+    XCTAssertEqual(view.rows.map(\.id), [1, 2, 3, 4, 5, 6, 8, 9])
+    XCTAssertEqual(view.changes(inHunk: 1).map(\.id), [3, 4])
+    XCTAssertEqual(view.changes(inHunk: 5).map(\.id), [6])
+    XCTAssertEqual(view.changes(inHunk: 8).map(\.id), [9])
+    XCTAssertTrue(view.changes(inHunk: 0).isEmpty)
+    XCTAssertTrue(view.changes(inHunk: 2).isEmpty)
+    XCTAssertTrue(view.hasChanges(inHunk: 1))
+    XCTAssertFalse(view.hasChanges(inHunk: 2))
+    XCTAssertEqual(view.changes(inHunk: 5, selection: [4, 6]).map(\.id), [4, 6])
+    XCTAssertTrue(view.changes(inHunk: 1, selection: [3, 900]).isEmpty)
+    XCTAssertTrue(view.changes(inHunk: 1, selection: [1, 2]).isEmpty)
+    XCTAssertTrue(GitDiffPresentation().changes(inHunk: 1).isEmpty)
+  }
+
+  func testLargeDiffPresentationIndexesEveryHunk() async {
+    let patch = (1...2000).map { "@@ -\($0) +\($0) @@\n-old\n+new\n" }.joined()
+    let view = await GitDiffPresentation.parse(patch)
+    XCTAssertEqual(view.rows.count, 6000)
+    for id in stride(from: 0, to: 6000, by: 3) {
+      XCTAssertEqual(view.changes(inHunk: id).map(\.id), [id + 1, id + 2])
+    }
   }
 
   func testParsesCommitFileListIncludingRenames() {
@@ -593,12 +632,12 @@ final class GitManagerTests: XCTestCase {
   }
 
   func testUnstagedModificationIsNotClassifiedAsStaged() {
-    let changes = GitManager.parseStatusOutput(" M Activity.java\\0")
+    let changes = GitManager.parseStatusOutput(" M Activity.java\0")
     XCTAssertEqual(changes.count, 1)
     XCTAssertEqual(changes[0].path, "Activity.java")
     XCTAssertFalse(changes[0].isStaged)
     XCTAssertTrue(changes[0].isUnstaged)
-    XCTAssertEqual(GitManager.parseStatusOutput("M  Activity.java\\0").first?.isStaged, true)
+    XCTAssertEqual(GitManager.parseStatusOutput("M  Activity.java\0").first?.isStaged, true)
   }
   func testIncrementalWorkingTreeRefreshPreservesRepositoryMetadata() async throws {
     let root = FileManager.default.temporaryDirectory

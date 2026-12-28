@@ -93,6 +93,18 @@
       weak var terminal: LocalProcessTerminalView?
       private var focusGeneration = 0
 
+      override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if terminal?.frame.size != newSize { needsLayout = true }
+      }
+
+      override func layout() {
+        super.layout()
+        guard let terminal, terminal.superview === self, bounds.width > 0, bounds.height > 0,
+              terminal.frame != bounds else { return }
+        terminal.frame = bounds
+      }
+
       override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         focusGeneration += 1
@@ -112,8 +124,9 @@
       let container = FocusContainer()
       container.terminal = terminal
       terminal.removeFromSuperview()
-      terminal.frame = container.bounds
-      terminal.autoresizingMask = [.width, .height]
+      // Do not resize a running PTY to zero while moving it between tabs.
+      container.autoresizesSubviews = false
+      terminal.autoresizingMask = []
       container.addSubview(terminal)
       return container
     }
@@ -226,6 +239,16 @@
   }
 
   @MainActor struct TerminalPanel: View {
+    private struct GitPageRevision: Equatable {
+      let projectName: String
+      let repository: Repository
+      let gitExecutable: String
+      let directoryPath: String
+      let modelID: ObjectIdentifier
+      let size: CGSize
+    }
+
+    @Environment(\.workspaceSize) private var workspaceSize
     @ObservedObject var tab: ProjectDetailSession
     let repositoryTools: RepositoryToolAvailability
     let project: Project?
@@ -306,18 +329,25 @@
             if let project,
                let gitExecutable = repositoryTools.gitExecutable,
                let repository = project.repositories.first(where: { $0.id == gitTab.repositoryID }) {
-              GitWorkspace(
-                projectName: project.name,
-                repository: repository,
-                directory: URL(fileURLWithPath: gitTab.directoryPath, isDirectory: true),
-                gitExecutable: gitExecutable,
-                isActive: selectedWorkspaceTabID == gitTab.id,
-                model: gitTab.model
-              )
+              let selected = selectedWorkspaceTabID == gitTab.id
+              let revision = GitPageRevision(projectName: project.name, repository: repository,
+                gitExecutable: gitExecutable, directoryPath: gitTab.directoryPath,
+                modelID: ObjectIdentifier(gitTab.model), size: workspaceSize)
+              WorkspacePage(active: selected, revision: revision) {
+                GitWorkspace(
+                  projectName: project.name,
+                  repository: repository,
+                  directory: URL(fileURLWithPath: gitTab.directoryPath, isDirectory: true),
+                  gitExecutable: gitExecutable,
+                  isActive: selected,
+                  model: gitTab.model
+                )
+                .environment(\.workspaceSize, workspaceSize)
+                .id(ObjectIdentifier(gitTab.model))
+              }
               .id(gitTab.id)
-              .opacity(selectedWorkspaceTabID == gitTab.id ? 1 : 0)
-              .allowsHitTesting(selectedWorkspaceTabID == gitTab.id)
-              .accessibilityHidden(selectedWorkspaceTabID != gitTab.id)
+              .allowsHitTesting(selected)
+              .accessibilityHidden(!selected)
             } else {
               WorkspaceEmptySection(
                 title: "Git 仓库不可用",

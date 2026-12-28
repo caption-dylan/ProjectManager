@@ -1337,6 +1337,20 @@
     }
   }
 
+  /// The panes have independent SwiftUI roots. Forward window dimensions for
+  /// sheets without replacing either root when only the window frame changes.
+  @MainActor private final class SplitDimensions: ObservableObject {
+    @Published var size: CGSize
+    init(_ size: CGSize) { self.size = size }
+  }
+
+  private struct SplitEnvironment: ViewModifier {
+    @ObservedObject var dimensions: SplitDimensions
+    func body(content: Content) -> some View {
+      content.environment(\.workspaceSize, dimensions.size)
+    }
+  }
+
   @MainActor struct ProjectDetail: View {
     let session: ProjectDetailSession
     let isActive: Bool
@@ -1356,6 +1370,7 @@
     @State private var internationalizationTabs: [ProjectInternationalizationTab] = []
     @State private var gitTabs: [ProjectGitTab] = []
     @State private var resourceWidth: CGFloat = 320
+    @State private var splitDimensions = SplitDimensions(CGSize(width: 1050, height: 760))
     init(session: ProjectDetailSession, isActive: Bool, onClose: @escaping () -> Void) {
       self.session = session
       self.isActive = isActive
@@ -1418,9 +1433,9 @@
           if workspaceSize.width >= 800 && showResources {
             ProjectDetailResizableSplit(
               leading: AnyView(resourcePanel.environmentObject(m).environmentObject(cloneHistory)
-                .environment(\.workspaceSize, workspaceSize).environment(\.colorScheme, colorScheme)),
+                .modifier(SplitEnvironment(dimensions: splitDimensions)).environment(\.colorScheme, colorScheme)),
               trailing: AnyView(terminalPanel.environmentObject(m).environmentObject(cloneHistory)
-                .environment(\.workspaceSize, workspaceSize).environment(\.colorScheme, colorScheme)),
+                .modifier(SplitEnvironment(dimensions: splitDimensions)).environment(\.colorScheme, colorScheme)),
               leadingWidth: resourceWidth,
               leadingRevision: resourceContentRevision,
               trailingRevision: workspaceContentRevision
@@ -1446,15 +1461,19 @@
         detailVisible = isActive
         session.section = section
       }
+      .onChange(of: workspaceSize, initial: true) { _, size in
+        if splitDimensions.size != size { splitDimensions.size = size }
+      }
       .onChange(of: isActive) { _, active in
         detailVisible = active
+        if active && loadedRevision != m.detailRevision { retryID = UUID() }
         if !active {
           loginAttempt = UUID()
           toast = nil
         }
       }
       .onChange(of: m.detailRevision) { _, revision in
-        guard loadedRevision != revision else { return }
+        guard isActive, loadedRevision != revision else { return }
         retryID = UUID()
       }
       .onChange(of: section) { _, value in
@@ -1489,14 +1508,12 @@
       }
     }
     private var splitSharedRevision: [String] {
-      // Width is already quantized by the window. The AppKit split defers
-      // installing new roots until a live resize or divider drag ends.
+      // Native layout owns pane geometry. Only content affects these revisions.
       [
         String(projectID), String(describing: session.revision),
         String(describing: m.detailRevision), String(describing: loadedRevision),
         snapshot == nil ? "no-snapshot" : "snapshot",
-        loadError ?? "", String(describing: colorScheme),
-        String(Int(workspaceSize.width)), String(Int(workspaceSize.height))
+        loadError ?? "", String(describing: colorScheme)
       ]
     }
 

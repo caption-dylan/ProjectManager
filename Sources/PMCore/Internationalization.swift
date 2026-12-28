@@ -22,24 +22,31 @@ public enum I18nResourceDiscovery {
   private static let ignored = Set([".git", ".svn", ".hg", "node_modules", "vendor", "Pods", "build", "dist", ".build", ".idea", ".gradle", "DerivedData", "target"])
   public static func discover(in projectRoot: URL, maxDepth: Int = 8) throws -> [I18nDirectoryCandidate] {
     let root = projectRoot.standardizedFileURL.resolvingSymlinksInPath()
-    var grouped: [String: [URL]] = [:]
+    var grouped: [String: [String]] = [:]
     guard let iterator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey], options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
     for case let url as URL in iterator {
-      let relative = String(url.path.dropFirst(root.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-      let parts = relative.split(separator: "/").map(String.init)
-      if parts.count > maxDepth || parts.contains(where: { ignored.contains($0) }) { iterator.skipDescendants(); continue }
+      let level = iterator.level
+      if level > maxDepth || ignored.contains(url.lastPathComponent) {
+        iterator.skipDescendants()
+        continue
+      }
       let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
-      if values?.isDirectory == true { continue }
+      if values?.isDirectory == true {
+        if level >= maxDepth { iterator.skipDescendants() }
+        continue
+      }
       guard values?.isRegularFile == true, url.pathExtension.lowercased() == "properties" else { continue }
-      grouped[url.deletingLastPathComponent().path, default: []].append(url)
+      // The enumerator can return /private/var for /var. Use its traversal
+      // depth instead of stripping a character count from every file URL.
+      let relative = url.pathComponents.dropLast().suffix(max(0, level - 1)).joined(separator: "/")
+      grouped[relative, default: []].append(url.lastPathComponent)
     }
     var found: [I18nDirectoryCandidate] = []
-    for (path, urls) in grouped {
-      let names = urls.map(\.lastPathComponent).sorted()
+    for (relative, files) in grouped {
+      let names = files.sorted()
       let locales = names.filter { $0.range(of: "(?:^|[_-])[a-z]{2,3}[_-][A-Z]{2}(?:\\.|$)", options: .regularExpression) != nil }
       guard locales.count >= 2 else { continue }
-      let relative = String(path.dropFirst(root.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-      let leaf = URL(fileURLWithPath: path).lastPathComponent.lowercased()
+      let leaf = (relative.split(separator: "/").last.map(String.init) ?? root.lastPathComponent).lowercased()
       let preferred = ["i18n","l10n","locales","locale","lang","languages","messages","translations"]
       let base = names.first(where: { $0.lowercased().contains("zh_cn") || $0.lowercased().contains("zh-cn") })
       let score = (preferred.contains(leaf) ? 50 : 0) + min(locales.count * 4, 40) + (base == nil ? 0 : 10)

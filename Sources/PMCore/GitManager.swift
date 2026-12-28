@@ -147,6 +147,57 @@ public struct GitDiffRow: Identifiable, Hashable, Sendable {
   public let kind: Kind
 }
 
+/// Prepared once with the diff, off the main thread. Row IDs are the original
+/// patch offsets, including any hidden file headers. Never renumber them.
+public struct GitDiffPresentation: Sendable {
+  public let rows: [GitDiffRow]
+  private let hunks: [Int: Range<Int>]
+
+  public init(_ parsed: [GitDiffRow] = []) {
+    var visible: [GitDiffRow] = []
+    var ranges: [Int: Range<Int>] = [:]
+    var header: (id: Int, start: Int)?
+    var hasChanges = false
+    visible.reserveCapacity(parsed.count)
+    for row in parsed {
+      if row.kind == .header {
+        if let header, hasChanges { ranges[header.id] = header.start..<visible.count }
+        header = nil
+        hasChanges = false
+        guard row.leftText.hasPrefix("@@") else { continue }
+        header = (row.id, visible.count + 1)
+      } else if row.kind != .context {
+        hasChanges = true
+      }
+      visible.append(row)
+    }
+    if let header, hasChanges { ranges[header.id] = header.start..<visible.count }
+    rows = visible
+    hunks = ranges
+  }
+
+  public func hasChanges(inHunk id: Int) -> Bool { hunks[id] != nil }
+
+  /// Resolve a cross-hunk selection only when an action is invoked. An
+  /// invalid selection must never fall back to applying an entire hunk.
+  public func changes(inHunk id: Int, selection: Set<Int> = []) -> [GitDiffRow] {
+    if !selection.isEmpty {
+      let changes = rows.filter { row in
+        row.kind != .header && row.kind != .context && selection.contains(row.id)
+      }
+      return changes.count == selection.count ? changes : []
+    }
+    guard let range = hunks[id] else { return [] }
+    return rows[range].filter { $0.kind != .context }
+  }
+
+  public static func parse(_ patch: String) async -> Self {
+    await Task.detached(priority: .userInitiated) {
+      Self(GitManager.diffRows(patch))
+    }.value
+  }
+}
+
 public struct GitConflictVersions: Sendable {
   public let base: String?
   public let ours: String?
@@ -1024,6 +1075,10 @@ public enum GitManager {
     }.value
   }
 
+  private static let hunkHeader = try? NSRegularExpression(
+    pattern: #"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@"#
+  )
+
   public static func diffRows(_ diff: String) -> [GitDiffRow] {
     var rows: [GitDiffRow] = []
     var oldLine = 0
@@ -1061,8 +1116,7 @@ public enum GitManager {
       if line.hasPrefix("@@") {
         flushChanges()
         inHunk = true
-        let pattern = #"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@"#
-        if let regex = try? NSRegularExpression(pattern: pattern),
+        if let regex = hunkHeader,
            let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
            let oldRange = Range(match.range(at: 1), in: line),
            let newRange = Range(match.range(at: 2), in: line) {
