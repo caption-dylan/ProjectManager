@@ -1049,14 +1049,22 @@
         Group {
           HStack(spacing: 4) {
             Button { tabs.selectedID = nil } label: {
-              Label("全部项目", systemImage: "square.grid.2x2")
-                .font(.callout.weight(tabs.selectedID == nil ? .semibold : .regular))
-                .padding(.horizontal, 10).frame(width: homeWidth, height: 28)
-                .background(tabs.selectedID == nil ? Color.accentColor.opacity(0.15) : Color.clear,
-                            in: tabShape(first: true, last: tabs.items.isEmpty))
-                .workspaceTabHover(selected: tabs.selectedID == nil, in: tabShape(first: true, last: tabs.items.isEmpty))
-                .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityAddTraits(tabs.selectedID == nil ? .isSelected : [])
+              ZStack {
+                tabShape(first: true, last: tabs.items.isEmpty)
+                  .fill(tabs.selectedID == nil ? Color.accentColor.opacity(0.15) : Color.clear)
+                Label("全部项目", systemImage: "square.grid.2x2")
+                  .font(.callout.weight(tabs.selectedID == nil ? .semibold : .regular))
+                  .lineLimit(1)
+                  .padding(.horizontal, 10)
+              }
+              .frame(width: homeWidth, height: 28)
+              .contentShape(Rectangle())
+              .workspaceTabHover(selected: tabs.selectedID == nil, in: tabShape(first: true, last: tabs.items.isEmpty))
+            }
+            .buttonStyle(.plain)
+            .frame(width: homeWidth, height: 28)
+            .contentShape(Rectangle())
+            .accessibilityAddTraits(tabs.selectedID == nil ? .isSelected : [])
               .contextMenu {
                 Button("关闭全部") { tabs.closeAll() }.disabled(tabs.items.isEmpty)
               }
@@ -1310,28 +1318,39 @@
     static let defaultValue = CGSize(width: 1050, height: 760)
   }
 
-  /// Native frames track the window continuously. Coalesce the much more
-  /// expensive toolbar, grid column and compact/split decisions separately.
+  /// Publish a bounded stream of live viewport updates while resizing.
+  /// A leading update keeps layout responsive, intermediate updates are
+  /// coalesced to at most 20 Hz, and the final settled size is always applied.
+  /// This avoids both the old end-only jump and per-frame SwiftUI invalidation.
   @MainActor private final class WorkspaceViewport: ObservableObject {
     @Published private(set) var size = WorkspaceSizeKey.defaultValue
+    private var lastPublish = ContinuousClock.now
     private var pending: Task<Void, Never>?
-    private var measured = false
+    private let minimumInterval: Duration = .milliseconds(50)
 
     func measure(_ value: CGSize) {
-      guard value.width > 0, value.height > 0 else { return }
+      guard value.width > 0, value.height > 0, value != size else { return }
       PerformanceDiagnostics.shared.recordGeometryUpdate(value)
+      let now = ContinuousClock.now
+      let elapsed = lastPublish.duration(to: now)
       pending?.cancel()
-      guard measured else {
-        measured = true
-        size = value
+      if elapsed >= minimumInterval {
+        publish(value, at: now)
         return
       }
-      guard value != size else { return }
+      let delay = minimumInterval - elapsed
       pending = Task { [weak self] in
-        do { try await Task.sleep(for: .milliseconds(75)) } catch { return }
+        do { try await Task.sleep(for: delay) } catch { return }
         guard !Task.isCancelled else { return }
-        self?.size = value
+        self?.publish(value, at: .now)
       }
+    }
+
+    private func publish(_ value: CGSize, at instant: ContinuousClock.Instant) {
+      pending = nil
+      lastPublish = instant
+      guard value != size else { return }
+      size = value
     }
   }
 
