@@ -446,7 +446,9 @@
         Button { if let select { select() } else { selectedWorkspaceTabID = id } } label: {
           Label(title, systemImage: symbol)
             .font(.callout.weight(selectedWorkspaceTabID == id ? .semibold : .regular))
-            .lineLimit(1).frame(maxWidth: 160).contentShape(Rectangle())
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selectedWorkspaceTabID == id ? .isSelected : [])
