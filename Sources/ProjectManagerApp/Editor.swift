@@ -1669,7 +1669,9 @@
         .padding(.horizontal, 10).frame(height: 28)
         .background(selected ? Color.accentColor.opacity(0.15) : Color.clear, in: shape)
         .workspaceTabHover(selected: selected, in: shape)
-        .contentShape(shape)
+        // Use the complete rectangular button bounds as the hit target,
+        // including the rounded capsule's corner and padding areas.
+        .contentShape(Rectangle())
       }.buttonStyle(.plain).help(title).accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
