@@ -1039,7 +1039,42 @@ private struct GitReferenceTreeNode: Identifiable {
         model.pendingDeleteBranch = nil
       }
     } message: {
-      Text(!model.pendingDiscardChanges.isEmpty ? "新增的未跟踪文件将被删除，其他选中文件的未暂存修改将被丢弃。此操作无法撤销。\n" + model.pendingDiscardChanges.prefix(10).map(\.path).joined(separator: "\n") : (model.pendingDiscardChange?.path ?? model.pendingDeleteBranch ?? "此操作无法撤销。"))
+      if !model.pendingDiscardChanges.isEmpty {
+        VStack(alignment: .leading, spacing: 8) {
+          Text("新增的未跟踪文件将被删除，其他选中文件的未暂存修改将被丢弃。此操作无法撤销。")
+          ScrollView([.horizontal, .vertical]) {
+            VStack(alignment: .leading, spacing: 4) {
+              ForEach(Array(model.pendingDiscardChanges.prefix(10).enumerated()), id: \.offset) { item in
+                let change = item.element
+                HStack(spacing: 8) {
+                  Text(URL(fileURLWithPath: change.path).lastPathComponent)
+                    .fontWeight(.medium)
+                  Text(change.path).foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+              }
+            }
+            .padding(.trailing, 8)
+          }
+          .frame(maxWidth: 520, maxHeight: 150, alignment: .leading)
+          .scrollIndicators(.visible)
+        }
+      } else if let change = model.pendingDiscardChange {
+        VStack(alignment: .leading, spacing: 8) {
+          Text("此操作无法撤销。")
+          ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+              Text(URL(fileURLWithPath: change.path).lastPathComponent).fontWeight(.medium)
+              Text(change.path).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+          }
+          .frame(maxWidth: 520, alignment: .leading)
+          .scrollIndicators(.visible)
+        }
+      } else {
+        Text(model.pendingDeleteBranch ?? "此操作无法撤销。")
+      }
     }
     .sheet(isPresented: $model.showConflictResolver) {
       conflictResolverSheet
